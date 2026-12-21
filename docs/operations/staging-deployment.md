@@ -84,6 +84,30 @@ npm run build:vinext && npx cf deploy --prebuilt
 5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
 6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
 
+## Live Remote Cloudflare Staging Deployment — Office UI Redesign (`office-ui-8c93517`, 2026-12-21)
+
+- **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
+- **Live Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`8789aca9-0dbf-448d-9347-6a62972ce2c9`** (tag: `office-ui-8c93517`, deployed `2026-12-21T12:29:51Z`)
+- **Rollback Version IDs:**
+  - Prior Phase 2 deploy: **`53e25167-269b-40eb-a410-89a7ea0b574d`** (tag: `phase2-50a9816`)
+  - Phase 1 baseline: **`08a30d98-f1d0-4ee6-8ba4-71aed033ad4a`** (tag: `phase1-2db87e8`)
+- **Source Revision:** `phase2/registry-migration` (`8c93517`, CI [`50800294405`](https://github.com/infinity-me/SKP-SPS/actions/runs/50800294405) + [`50800294384`](https://github.com/infinity-me/SKP-SPS/actions/runs/50800294384) both `success`)
+- **Build & Upload:** `190` assets read (`43` uploaded, `133` already uploaded), `3730.02 KiB` raw / `959.55 KiB` gzip, Worker startup **`36 ms`**, binding `env.ASSETS` only, **`PUBLIC_ASSET_SECRET_HITS=0`**, **`domains: []`** (unrelated Workers `businnexx` and `businnex-api-gateway` untouched; `skpsps.in` untouched).
+- **Remote Verification (`node tools/verify/verify-preview-or-remote.mjs --base=https://skp-school-os-staging.mauryaman2005.workers.dev --phase2`):**
+  - **Run 1 (transient slow link — `logo.png` took `67.7s`):** `total=59 pass=51 fail=8` (7 `fetch failed` undici timeouts + 1 payload assertion below).
+  - **Run 2 (after link cleared):** **`total=59 pass=58 fail=1`** — every route, auth gate (`401 private, no-store`), CSRF block (`403 private, no-store`), SSR redirect (`307 private, no-store`), chatbot EN/HI/private check, forged payment validator (`422`), and asset `HEAD /images/logo.png` (`200`) passed.
+  - **Single remaining check (`GET /api/v1/public/school`):** Returned HTTP **`200`** (`4,015 ms`, `public, s-maxage=300, stale-while-revalidate=600`) with `publishedRowPresent: true` and the owner's legitimately published phone/principal values (`school_settings_public.update` at `2026-12-21T11:31:20Z`). The verifier's pre-edit assertion expects `phone === null` (which remains green against fresh bootstrap in CI: `59/59`). Note: minor observation — `school_settings_public.updated_at` remained `2026-12-21T06:25:11Z` after the owner's update.
+  - **Extra spot-checks:** `GET /admin/students` → `307 /login?next=%2Fadmin%2Fstudents`; `GET /staff/registry/:id` → `307`; `POST /api/v1/registry/imports` without `Origin` → `403`, with `Origin` → **`401 AUTH_REQUIRED`** (`private, no-store`); `HEAD /images/logo.png` → `200` (`1,237 ms`).
+- **Measured Remote Latency (Run 2, India → `SIN`/`MRS` → Supabase `eu-west-1`):**
+  - `COLD GET /api/v1/health`: `200`, **`1,961 ms`** (`WARM1`: `912 ms`, `WARM2`: `954 ms`) — stable 3-call check: `2.47s` (`SIN`), `1.65s` (`SIN`), `1.10s` (`MRS`).
+  - Public SSR (`/`, `/about`, `/admission`, `/contact`, `/gallery`, `/store`, `/login`, `/signup`, `/auth/*`): `200`, `205–7,187 ms` (`/` `560 ms`, `/login` `205 ms`).
+  - Public APIs (`/public/{school,notices,calendar}`): `200`, `1,005–4,357 ms`.
+  - Chatbot EN / HI / private: `200`, `1,055–1,885 ms`.
+  - Anon APIs (`/me*`, `/auth/mfa`, `/admin/*`, `/registry/*`): `401` `private, no-store` (`256–4,903 ms`).
+  - Anon SSR (`/dashboard`, `/admin/*`, `/student`, `/teacher`, `/staff/registry/*`): `307` `private, no-store` (`240–767 ms`).
+- **Live Hosted DB State Note (`pbabwsihoffmlujgykdp`, read-only check 2026-12-21):** `auth_users=1`, `mfa_verified=1`, `academic_years=1`, `classes=2`, `sections=0`, `subjects=0`, `students=0`, `guardians=0`, `enrolments=0`, `invoices=0`, `payments=0`, `audit_events=18`, `school_settings_public.status='published'`.
+
 ## Live Remote Cloudflare Staging Deployment — Phase 2 (`P2-F` Anon/Infra Verified, 2026-12-21)
 
 - **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
