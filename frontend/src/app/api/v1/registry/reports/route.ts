@@ -59,8 +59,8 @@ export async function GET(request: NextRequest) {
     const { data, error } = await supabase.rpc("registry_get_roster_as_of", {
       p_school_id: schoolId,
       p_as_of: asOfCheck.value,
-      p_academic_year_id: yearId,
-      p_section_id: sectionId,
+      p_academic_year_id: yearId ?? undefined,
+      p_section_id: sectionId ?? undefined,
     });
     if (error) return mapPgError(error, guard.requestId, guard.routeCtx);
     rows = (data ?? []).map((r) => ({

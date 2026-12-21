@@ -827,6 +827,27 @@ export type Database = {
             referencedRelation: "students"
             referencedColumns: ["school_id", "id"]
           },
+          {
+            foreignKeyName: "fk_enrolments_branch"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "fk_enrolments_class"
+            columns: ["school_id", "class_id"]
+            isOneToOne: false
+            referencedRelation: "classes"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "fk_enrolments_source"
+            columns: ["school_id", "source_enrolment_id"]
+            isOneToOne: false
+            referencedRelation: "enrolments"
+            referencedColumns: ["school_id", "id"]
+          },
         ]
       }
       examinations: {
@@ -1180,6 +1201,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "guardian_student_links_revoked_by_fkey"
+            columns: ["revoked_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "guardian_student_links_school_id_guardian_id_fkey"
             columns: ["school_id", "guardian_id"]
             isOneToOne: false
@@ -1268,6 +1296,13 @@ export type Database = {
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "guardians_verified_by_fkey"
+            columns: ["verified_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -1865,7 +1900,22 @@ export type Database = {
           source_system?: string
           version_tag?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "migration_mapping_versions_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "migration_mapping_versions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       migration_merge_reviews: {
         Row: {
@@ -1920,7 +1970,43 @@ export type Database = {
           updated_at?: string
           version?: number
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "migration_merge_reviews_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "migration_merge_reviews_proposed_by_fkey"
+            columns: ["proposed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "migration_merge_reviews_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "migration_merge_reviews_school_id_source_student_id_fkey"
+            columns: ["school_id", "source_student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "migration_merge_reviews_school_id_target_student_id_fkey"
+            columns: ["school_id", "target_student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
       }
       migration_staging_rows: {
         Row: {
@@ -1983,10 +2069,24 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "fk_mig_staging_target_student"
+            columns: ["school_id", "target_student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
             foreignKeyName: "migration_staging_rows_batch_id_fkey"
             columns: ["batch_id"]
             isOneToOne: false
             referencedRelation: "migration_batches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "migration_staging_rows_decided_by_fkey"
+            columns: ["decided_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -3443,7 +3543,22 @@ export type Database = {
           target_id?: string
           target_table?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "source_crosswalks_school_id_batch_id_fkey"
+            columns: ["school_id", "batch_id"]
+            isOneToOne: false
+            referencedRelation: "migration_batches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "source_crosswalks_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       student_documents: {
         Row: {
@@ -3498,7 +3613,22 @@ export type Database = {
           uploaded_by?: string | null
           version?: number
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "student_documents_school_id_student_id_fkey"
+            columns: ["school_id", "student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "student_documents_uploaded_by_fkey"
+            columns: ["uploaded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       student_events: {
         Row: {
@@ -3538,7 +3668,22 @@ export type Database = {
           school_id?: string
           student_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "student_events_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_events_school_id_student_id_fkey"
+            columns: ["school_id", "student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
       }
       students: {
         Row: {
@@ -3615,6 +3760,13 @@ export type Database = {
           version?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "fk_students_merged_into"
+            columns: ["school_id", "merged_into_student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
           {
             foreignKeyName: "students_profile_id_fkey"
             columns: ["profile_id"]
@@ -3869,21 +4021,21 @@ export type Database = {
       }
       registry_get_roster_as_of: {
         Args: {
-          p_academic_year_id?: string | null
+          p_academic_year_id?: string
           p_as_of: string
           p_school_id: string
-          p_section_id?: string | null
+          p_section_id?: string
         }
         Returns: {
           academic_year_id: string
           admission_no: string
-          class_id: string | null
+          class_id: string
           effective_from: string
-          effective_to: string | null
+          effective_to: string
           enrolment_id: string
           enrolment_status: string
           full_name: string
-          roll_no: number | null
+          roll_no: number
           section_id: string
           student_id: string
           student_status: string
