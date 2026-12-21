@@ -78,16 +78,27 @@ export function createSupabaseRouteClient(request: NextRequest) {
   if (!config) return null;
 
   const pendingCookies: CookieToSet[] = [];
+  // Overlay map ensures follow-up calls inside the same Route Handler (e.g., signInWithPassword -> getUser,
+  // mfa.verify -> resolveServerIdentity, signOut -> getUser) immediately observe updated HttpOnly cookies!
+  const cookieOverlay = new Map<string, string>();
+  for (const c of request.cookies.getAll()) {
+    cookieOverlay.set(c.name, c.value);
+  }
   const isHttps = isRequestHttps(request);
 
   const supabase = createServerClient<Database>(config.url, config.publishableKey, {
     cookies: {
       getAll() {
-        return request.cookies.getAll();
+        return Array.from(cookieOverlay.entries()).map(([name, value]) => ({ name, value }));
       },
       setAll(cookiesToSet: CookieToSet[]) {
         for (const cookie of cookiesToSet) {
           pendingCookies.push(cookie);
+          if (!cookie.value || cookie.options?.maxAge === 0) {
+            cookieOverlay.delete(cookie.name);
+          } else {
+            cookieOverlay.set(cookie.name, cookie.value);
+          }
         }
       },
     },

@@ -400,8 +400,10 @@ async function main() {
   };
   writeReport(report);
 
-  for (const uid of createdUserIds) await adminClient.auth.admin.deleteUser(uid).catch(() => {});
-  await adminClient.from('schools').delete().eq('id', schoolB.id).catch(() => {});
+  for (const uid of createdUserIds) {
+    try { await adminClient.auth.admin.deleteUser(uid); } catch { /* ignore cleanup errors */ }
+  }
+  try { await adminClient.from('schools').delete().eq('id', schoolB.id); } catch { /* ignore cleanup errors */ }
 
   console.log(`\nSummary: executed=${results.length} passed=${passed} failed=${failed} skipped=0`);
   if (failed > 0 || results.length < 24) process.exit(1);
