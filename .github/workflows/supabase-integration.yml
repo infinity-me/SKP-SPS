@@ -38,7 +38,7 @@ jobs:
       - name: Set up official Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.7.0
 
       - name: Start isolated local Supabase stack (never connects to hosted DB)
         run: |
