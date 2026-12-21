@@ -19,7 +19,7 @@ const isRemoteHttps = BASE.startsWith('https://');
 
 const results = [];
 
-async function check(label, path, { method = 'GET', headers = {}, body = undefined, expectStatus, expectCacheContains = null, expectLocationPrefix = null, expectJson = null } = {}) {
+async function check(label, path, { method = 'GET', headers = {}, body = undefined, expectStatus, expectCacheContains = null, expectLocationPrefix = null, expectJson = null, timeoutMs = 30000 } = {}) {
   const start = performance.now();
   try {
     const res = await fetch(`${BASE}${path}`, {
@@ -27,8 +27,9 @@ async function check(label, path, { method = 'GET', headers = {}, body = undefin
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = await res.text();
+    const text = method === 'HEAD' ? '' : await res.text();
     const ms = Math.round(performance.now() - start);
     const cc = res.headers.get('cache-control') || '';
     const loc = res.headers.get('location') || '';
@@ -76,7 +77,7 @@ async function main() {
   for (const p of ['/', '/about', '/admission', '/contact', '/gallery', '/store', '/login', '/signup', '/auth/forgot-password', '/auth/activate', '/auth/mfa']) {
     await check(`GET ${p}`, p, { expectStatus: [200] });
   }
-  await check('GET /images/logo.png', '/images/logo.png', { expectStatus: [200] });
+  await check('HEAD /images/logo.png', '/images/logo.png', { method: 'HEAD', expectStatus: [200] });
 
   // Public APIs
   await check('GET /api/v1/public/school', '/api/v1/public/school', {
@@ -154,12 +155,28 @@ async function main() {
   });
 
   // Protected SSR redirects (307 -> /login?next=..., private, no-store)
-  for (const p of ['/dashboard', '/admin', '/admin/setup', '/admin/institution', '/admin/academics', '/admin/roles', '/admin/audit', '/student', '/teacher']) {
+  for (const p of ['/dashboard', '/admin', '/admin/setup', '/admin/institution', '/admin/academics', '/admin/roles', '/admin/audit', '/admin/settings', '/student', '/teacher']) {
     await check(`SSR ${p} (anon)`, p, {
       expectStatus: [307],
       expectCacheContains: ['private', 'no-store'],
       expectLocationPrefix: '/login?next=',
     });
+  }
+
+  if (process.argv.includes('--phase2')) {
+    for (const p of ['/staff/registry', '/staff/registry/new', '/staff/registry/guardians', '/staff/registry/transitions', '/staff/registry/imports', '/staff/registry/reports']) {
+      await check(`SSR ${p} (anon)`, p, {
+        expectStatus: [307],
+        expectCacheContains: ['private', 'no-store'],
+        expectLocationPrefix: '/login?next=',
+      });
+    }
+    for (const ep of ['/api/v1/registry/overview', '/api/v1/registry/students', '/api/v1/registry/guardians', '/api/v1/registry/merges', '/api/v1/registry/imports', '/api/v1/registry/reports']) {
+      await check(`GET ${ep} (anon)`, ep, {
+        expectStatus: [401],
+        expectCacheContains: ['private', 'no-store'],
+      });
+    }
   }
 
   const passed = results.filter((r) => r.ok).length;

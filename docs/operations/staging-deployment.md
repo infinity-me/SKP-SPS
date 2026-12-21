@@ -84,13 +84,40 @@ npm run build:vinext && npx cf deploy --prebuilt
 5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
 6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
 
-## Status (2026-12-21 — Post-CI `2db87e8`)
+## Live Remote Cloudflare Staging Deployment (2026-12-21 — Gate G6 `PASS`)
 
-- **Local build & `cf deploy --dry-run --prebuilt`:** `LOCALLY VERIFIED` (exit `0`, rebuilt after `2128097` `cookieOverlay` fix: **`180` assets**, **`3410.09 KiB` raw / `885.10 KiB` gzip**, `env.ASSETS`).
-- **Local `workerd` runtime verification:** `LOCALLY VERIFIED` (`46/46` checks, exit `0`, plus `46/46` in CI against `next start`).
-- **Remote Cloudflare deployment (`skp-school-os-staging`):** `BLOCKED` / `PENDING OWNER ACTION` (`npx cf auth whoami` returns `authenticated: false`; run `cd frontend && npx cf auth login`, then `npx cf deploy --prebuilt`).
-- **Remote endpoint verification:** `BLOCKED` (awaits remote deployment).
-- **`skpsps.in` Cloudflare zone (read-only check):** **`active`** (Zone ID `d548e117b511dbfcedb6168db74a8063`, NS `cheryl.ns.cloudflare.com`, `houston.ns.cloudflare.com`), `6` Google Workspace mail/verification records intact, **NO apex `A` or `www` `CNAME` web record configured yet** (must decide whether to keep email-only until P9 cutover or add a temporary web record).
+- **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
+- **Live Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Deployed Version ID:** **`08a30d98-f1d0-4ee6-8ba4-71aed033ad4a`** (tag: `phase1-2db87e8`)
+- **Source Revision:** `phase1/staging-acceptance` (`14acf1b`, green CI code `2db87e8a74cd486a2c1d7729ce6b137668940735`)
+- **Build & Upload:** `166` uploaded static assets (`180` total), `3410.36 KiB` raw / `885.11 KiB` gzip, Worker startup **`78 ms`**, binding `env.ASSETS`.
+- **Custom Domains Bound:** **NONE** (`skpsps.in` and `www.skpsps.in` untouched; unrelated Workers `businnexx` and `businnex-api-gateway` untouched).
+- **Build/Runtime Config:** `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` baked from local config, `NEXT_PUBLIC_APP_ORIGIN=https://skp-school-os-staging.mauryaman2005.workers.dev`, `ENABLE_EXTERNAL_DELIVERY=false`. Public asset secret scan: **`PUBLIC_ASSET_SECRET_HITS=0`**.
+- **Remote Verification (`node tools/verify/verify-preview-or-remote.mjs --base=https://skp-school-os-staging.mauryaman2005.workers.dev`):** **`SUMMARY: total=46 pass=46 fail=0`** (`exit 0`).
+
+### Measured Live Remote Latency (India → Cloudflare `SIN`/`MRS` → Supabase `eu-west-1`)
+
+| Endpoint | Status | Measured Time | Cache-Control |
+| :--- | :---: | :---: | :--- |
+| `GET /api/v1/health` (cold #1 / initial deploy) | `200` | `7,843 ms` (`3,862 ms` next run) | `no-store` |
+| `GET /api/v1/health` (warm #1 / #2) | `200` | `380–462 ms` / `264–965 ms` | `no-store` |
+| `GET /api/v1/public/{school,notices,calendar}` | `200` | `2,012–2,196 ms` | `no-store` (draft) / `s-maxage=60` / `s-maxage=300` |
+| `POST /api/v1/bot/respond` (EN / HI / private) | `200` | `1,009–1,946 ms` | `no-store` |
+| `POST /api/v1/payment-claims/validate` (forged) | `422` | `511 ms` | `private, no-cache, no-store, max-age=0, must-revalidate` |
+| `GET /api/v1/admin/*` (anon) | `401` | `158–3,341 ms` | `private, no-store` |
+| `SSR /dashboard,/admin/*,/student,/teacher` (anon) | `307` | `140–1,290 ms` | `private, no-store` |
+| `HEAD /images/logo.png` | `200` | `291 ms` | `public, max-age=0, must-revalidate` |
+
+**Real Asset & Placement Findings:**
+1. **Large Public Images:** `logo.png` is **`7.35 MB`** (`7,349,947` bytes), `school-img3.jpeg` is **`3.57 MB`**, `about-bg.jpg` is **`3.04 MB`** (`bot-icon.png` is `394 KB`). Downloading the full `7.35 MB` logo over slower links exceeded 10s; optimize to compressed PNG/WebP in Phase 3 without altering brand identity!
+2. **Smart Placement Evaluation:** `CF-RAY` intermittently hit Singapore (`SIN`) and Marseille (`MRS`) while Supabase `skpsps` sits in `eu-west-1` (Ireland). Enabling **Cloudflare Smart Placement** (`placement: { mode: "smart" }`) is recommended once Phase 2 deploys to staging so multi-query SSR/API routes execute closer to `eu-west-1`. No DB region change performed.
+
+## Status (2026-12-21 — Post-Deploy `G6 PASS`)
+
+- **Local build & `cf deploy --dry-run --prebuilt`:** `LOCALLY VERIFIED` (exit `0`).
+- **Remote Cloudflare deployment (`skp-school-os-staging`):** **`PASS` / `REMOTELY DEPLOYED`** (Version ID `08a30d98-f1d0-4ee6-8ba4-71aed033ad4a`).
+- **Remote endpoint verification (Phase 1):** **`PASS` / `REMOTELY VERIFIED`** (`46/46`, exit `0`).
+- **`skpsps.in` Cloudflare zone (read-only check):** **`active`** (Zone ID `d548e117b511dbfcedb6168db74a8063`, NS `cheryl.ns.cloudflare.com`, `houston.ns.cloudflare.com`), `6` Google Workspace mail/verification records intact, **NO apex `A` or `www` `CNAME` web record** — owner explicitly decided to wait for Cloudflare deployment and **NOT** temporarily restore Vercel DNS.
 
 ## Worker Runtime & Build-Time Config Check + `sb_secret_` Verification (2026-12-21)
 
