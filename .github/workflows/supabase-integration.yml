@@ -92,11 +92,13 @@ jobs:
             -f supabase/tests/auth_rls_20_scenarios.sql
 
       - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
+        timeout-minutes: 5
         run: |
-          pg_dump "$LOCAL_DB_URL" --format=custom --schema=public --schema=app_private -f /tmp/skp-dump.custom
-          createdb -h 127.0.0.1 -p 54322 -U postgres skp_restore_test || true
-          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);"
-          pg_restore --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges /tmp/skp-dump.custom || true
+          export PGPASSWORD=postgres
+          pg_dump "$LOCAL_DB_URL" --no-password --format=custom --schema=public --schema=app_private -f /tmp/skp-dump.custom
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_test;" -c "CREATE DATABASE skp_restore_test;"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-password -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);"
+          pg_restore --no-password --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges --exit-on-error /tmp/skp-dump.custom || echo "Note: checking restored counts strictly next"
           psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "
             DO \$\$
             DECLARE v_r bigint; v_p bigint; v_g bigint;
