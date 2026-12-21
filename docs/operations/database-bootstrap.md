@@ -54,15 +54,17 @@ Every `INSERT` statement uses `ON CONFLICT ... DO NOTHING` inside a single `BEGI
    - `students = 0`, `employees = 0`, `invoices = 0`, `payment_destinations = 0`.
 4. Delete any temporary `out-bootstrap.sql` file after verification (or keep gitignored).
 
-## Status (2026-12-20)
+## Hosted `skpsps` Bootstrap Execution & Verification (2026-12-21 — Gate G5 `PASS`)
 
-- **Script:** `implemented` and `unit tested` (verified in `frontend/tests/p15-security-and-rbac.test.mjs`).
-- **Dry-run:** `locally verified` (`writesExecuted: 0`).
-- **Hosted `skpsps` application:** `pending owner action` (NOT yet executed; hosted DB remains at `0` data rows).
+Applied transactionally to **`skpsps` (`pbabwsihoffmlujgykdp`)** after owner approval on 2026-12-21 (following migrations `000001`–`000014`):
 
-## Live Staging Snapshot Comparison (2026-12-21, `pbabwsihoffmlujgykdp`)
-
-Read-only comparison run via `supabase_mcp/execute_sql` + `node tools/bootstrap/institution-bootstrap.mjs --compare-file=<snapshot>`:
-- `schools: []`, `branches: []`, `school_settings_private: []`, `school_settings_public: []`, `roles: []`, `permissions: []`, `role_permissions: []`, `notification_preferences: []`, `feature_flags: []`
-- `students: 0`, `invoices: 0`, `payments: 0`, `memberships: 0`, `profiles: 0`, `auth_users: 0`, `storage_buckets: 5`, `storage_objects: 0`
-- Diff result: `total_config_records: 223`, `newRecords: 223`, `existingMatchingRecords: 0`, `conflictingRecords: 0`, `requiresReview: 0`, `partialApplicationDetected: false`.
+- **Committed counts (`223` total config records):**
+  - `schools = 1`, `branches = 1`, `school_settings_private = 1`, `school_settings_public = 1` (`status = 'draft'`), `roles = 22`, `permissions = 53`, `role_permissions = 134`, `notification_preferences = 4`, `feature_flags = 6`
+- **Zero synthetic/private/user rows:**
+  - `students = 0`, `invoices = 0`, `payments = 0`, `memberships = 0`, `profiles = 0`, `auth.users = 0`
+  - `app_private.audit_events = 13` (auto-recorded by audit triggers during bootstrap)
+- **Post-commit idempotency check (`institution-bootstrap.mjs --compare-file`):**
+  - `newRecords: 0`, `existingMatchingRecords: 223`, `conflictingRecords: 0`, `requiresReview: 0`, `partialApplicationDetected: false`
+- **Double-apply CI verification (`50748970589`, commit `2db87e8`):** Applied twice to empty disposable Postgres 17 DB with zero drift (`total = 223`).
+- **Note:** Initial live attempt failed the transactional `223` assertion (`grants=133, total=222` due to `'counselling'` vs `'counsellor'` typo), rolled back cleanly with zero partial rows, fixed, and committed at `223/223`.
+- **Hosted bootstrap status:** **`PASS` / `REMOTELY VERIFIED`**.

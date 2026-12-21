@@ -74,7 +74,8 @@ To send an invitation email instead (after SMTP is approved): switch `--mode=inv
 - **Wrong email linked:** Set `memberships.status = 'revoked'` and `profiles.status = 'suspended'` via Supabase SQL Editor, then re-run with the confirmed email.
 - **Lost MFA device:** Owner recovers via Supabase Dashboard → Authentication → Users → MFA Factors, revokes the lost factor, and re-enrolls at `/auth/mfa`.
 
-## Status (2026-12-20)
+## Status (2026-12-21)
 
-- **Script:** `implemented` and `locally verified` in dry-run mode (`writesExecuted: 0`).
-- **First real admin created on `skpsps`:** `pending owner action` (blocked on bootstrap approval + owner providing exact email).
+- **Script:** `IMPLEMENTED`, `UNIT TESTED` (`p16` lock tests), and `LOCALLY VERIFIED` in dry-run mode (`writesExecuted: 0`, lazy dynamic SDK import fixed in `35b64e0`).
+- **Bootstrap prerequisite (G5):** **`PASS`** (`223` records committed on `pbabwsihoffmlujgykdp`; `schools` & `roles` rows exist).
+- **First real admin created on `skpsps` (G7):** **`BLOCKED` / `PENDING OWNER ACTION`** (`auth.users = 0`; owner must create & email-verify their account in Supabase Dashboard → Authentication → Users, add staging `/auth/callback` redirect URL, run `--apply --confirm-provision=SKP_FIRST_ADMIN` privately, and enroll TOTP at `/auth/mfa`).

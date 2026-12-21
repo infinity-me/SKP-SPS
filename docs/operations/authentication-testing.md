@@ -71,10 +71,27 @@ node tests/integration/supabase-auth-e2e.mjs
 
 > **Honesty Guarantee:** Mocked or unit-tested auth checks are **never** counted as real Supabase authenticated integration passes. Hosted `skpsps` (`pbabwsihoffmlujgykdp`) contains zero synthetic fixtures.
 
-## P1.6 Hardening Additions (2026-12-21)
+## Remote GitHub Actions CI Verification (2026-12-21 — Commit `2db87e8`)
 
-- **Dedicated isolated CI workflow:** [`.github/workflows/supabase-integration.yml`](../../.github/workflows/supabase-integration.yml) starts an ephemeral local Supabase stack (`supabase/setup-cli@v1`), replays migrations `000001`–`000012`, applies `institution-bootstrap.mjs --emit-sql` twice (asserting `223` records and idempotency), runs `supabase/tests/auth_rls_20_scenarios.sql` (`RAISE EXCEPTION` on failure, `ON_ERROR_STOP=1`), builds & starts `frontend/` locally, runs `REQUIRE_LIVE_SUPABASE=true node tests/integration/supabase-auth-e2e.mjs` (fails non-zero if unreachable, `<20` executed, or any skipped), uploads sanitized JSON report, and tears down infrastructure (`if: always()`).
-- **Verified fail-closed behavior locally:**
-  - Default local run (`node tests/integration/supabase-auth-e2e.mjs`): `SKIPPED`, exit `0`.
-  - Strict CI mode (`REQUIRE_LIVE_SUPABASE=true`): `FAIL`, **exit `1`** (skipped runs can never pass CI).
-- **CI execution status:** `IMPLEMENTED` / `BLOCKED` locally (`docker`, `supabase` CLI, `psql` absent) / `PENDING OWNER ACTION` (push branch to GitHub to run workflow).
+All 24 real authenticated Supabase E2E scenarios, SQL RLS/Storage/outbox/delegation assertions, strict `T15` backup/restore, dual builds, regression suites, and preview checks **PASSED on GitHub Actions** (branch `phase1/staging-acceptance`, commit `2db87e8a74cd486a2c1d7729ce6b137668940735`, **`0` failures, `0` skipped**):
+
+- **`SKP School OS 2.0 CI`:** [`50748970517`](https://github.com/infinity-me/SKP-SPS/actions/runs/50748970517) — **`4/4` jobs `success`** (`backend-p0-containment`, `domain-and-bot-tests`, `student-fee-app-build`, `frontend-build`).
+- **`Isolated Supabase Integration Tests`:** [`50748970589`](https://github.com/infinity-me/SKP-SPS/actions/runs/50748970589) — **`success`** (`3m2s`):
+  - Clean empty DB migration replay: **`000001..000014`**
+  - Double idempotent institution bootstrap: **`223` rows, zero drift**
+  - SQL RLS/Storage/outbox/delegation/AAL2/same-second session assertions (`supabase/tests/auth_rls_20_scenarios.sql`): **`PASS [1]` + `PASS [2]`**
+  - Strict `T15` `pg_restore --exit-on-error` (`roles=22, perms=53, grants=134`) + Storage SHA-256 roundtrip (`8f986866c5d23bda74bb1ec7d18cd456dbcab314a2d6f1aa9555e4438a2c8615`)
+  - Frontend typegen, `tsc --noEmit`, `build:vinext`, `next build`: **`PASS`**
+  - Real authenticated Supabase E2E (`REQUIRE_LIVE_SUPABASE=true node tests/integration/supabase-auth-e2e.mjs`): **`executed=24 passed=24 failed=0 skipped=0`** (including RFC 6238 TOTP `aal1→aal2`, 2-session local vs global logout, `/signup` + GoTrue signup lockout, all 5 admin workspace flows & audit log, and external delivery flag lock)
+  - Unit/contract/legacy regression suites: **`tests 43, pass 43, fail 0, skipped 0`**
+  - Endpoint verifier (`tools/verify/verify-preview-or-remote.mjs`): **`total=46 pass=46 fail=0`**
+
+### Real Bugs Caught & Fixed by CI Runs
+
+1. `000014_explicit_revoke_anon_private_tables.sql` (`35b64e0`): Supabase CLI Docker image left default `anon` `SELECT` on `public.branches`; fixed globally with `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon` + explicit 8-table public grant + `ALTER DEFAULT PRIVILEGES` (also applied live to hosted `skpsps`).
+2. `createSupabaseRouteClient()` `cookieOverlay` `Map` (`2128097`): `setAll()` buffered cookies without updating `getAll()` within the same request, causing post-login/post-MFA `getUser()` to miss fresh tokens. Fixed with in-request `cookieOverlay` `Map` (verified by `24/24` E2E pass).
+3. `supabase/config.toml` (`739dc76` + `2db87e8`): Replaced deprecated `[auth.email] enable_signup = false` (which disabled email logins in Supabase CLI `3.7.0`) with `[auth.email] enabled = true` while keeping `[auth] enable_signup = false`, and explicitly set `[auth.mfa.totp] enroll_enabled = true` / `verify_enabled = true`.
+4. `tools/bootstrap/provision-first-admin.mjs` (`35b64e0`): Lazy dynamic `await import(...)` for `@supabase/supabase-js` inside `--apply` so dry-run works without `frontend/node_modules`.
+5. `supabase-integration.yml` (`458151c`): Pinned `supabase/setup-cli@v1` to `version: 3.7.0` to avoid unauthenticated GitHub API rate limits on `latest`, and added non-secret preflight/MFA diagnostics (`6d602b3`, `2db87e8`).
+
+- **CI execution status:** **`PASS` / `INTEGRATION TESTED` (2026-12-21, `0` skips)** — local Docker remains absent, so execution runs via GitHub Actions.

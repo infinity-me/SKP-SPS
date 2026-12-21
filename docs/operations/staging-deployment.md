@@ -84,12 +84,13 @@ npm run build:vinext && npx cf deploy --prebuilt
 5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
 6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
 
-## Status (2026-12-21)
+## Status (2026-12-21 — Post-CI `2db87e8`)
 
-- **Local build & `cf deploy --dry-run --prebuilt`:** `locally verified` (exit `0`).
-- **Local `workerd` runtime verification:** `locally verified` (`31/31` checks).
-- **Remote Cloudflare deployment (`skp-school-os-staging`):** `blocked` / `pending owner action` (`cf auth login` required).
-- **Remote endpoint verification:** `blocked` (awaits remote deployment).
+- **Local build & `cf deploy --dry-run --prebuilt`:** `LOCALLY VERIFIED` (exit `0`, rebuilt after `2128097` `cookieOverlay` fix: **`180` assets**, **`3410.09 KiB` raw / `885.10 KiB` gzip**, `env.ASSETS`).
+- **Local `workerd` runtime verification:** `LOCALLY VERIFIED` (`46/46` checks, exit `0`, plus `46/46` in CI against `next start`).
+- **Remote Cloudflare deployment (`skp-school-os-staging`):** `BLOCKED` / `PENDING OWNER ACTION` (`npx cf auth whoami` returns `authenticated: false`; run `cd frontend && npx cf auth login`, then `npx cf deploy --prebuilt`).
+- **Remote endpoint verification:** `BLOCKED` (awaits remote deployment).
+- **`skpsps.in` Cloudflare zone (read-only check):** **`active`** (Zone ID `d548e117b511dbfcedb6168db74a8063`, NS `cheryl.ns.cloudflare.com`, `houston.ns.cloudflare.com`), `6` Google Workspace mail/verification records intact, **NO apex `A` or `www` `CNAME` web record configured yet** (must decide whether to keep email-only until P9 cutover or add a temporary web record).
 
 ## Worker Runtime & Build-Time Config Check + `sb_secret_` Verification (2026-12-21)
 
