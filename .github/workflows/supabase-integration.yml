@@ -97,8 +97,8 @@ jobs:
           export PGPASSWORD=postgres
           pg_dump "$LOCAL_DB_URL" --no-password --format=custom --schema=public --schema=app_private -f /tmp/skp-dump.custom
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_test;" -c "CREATE DATABASE skp_restore_test;"
-          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-password -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);"
-          pg_restore --no-password --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges --exit-on-error /tmp/skp-dump.custom || echo "Note: checking restored counts strictly next"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';"
+          pg_restore --no-password --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges --exit-on-error /tmp/skp-dump.custom
           psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "
             DO \$\$
             DECLARE v_r bigint; v_p bigint; v_g bigint;
