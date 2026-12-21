@@ -1,12 +1,10 @@
 # SKP Sainik Public School — Web Platform & Management Suite
 
-![SKP Sainik Public School Logo](scl%20logo.png)
+![SKP Sainik Public School Crest](frontend/public/brand/logo.svg)
 
-Full-stack digital platform for **SKP Sainik Public School** (`skpsps.in`), Manihari, Salempur, Deoria, Uttar Pradesh — 274509.
+Full-stack digital platform for **SKP Sainik Public School** (`skpsps.in`), Vill. Manihari, Deoria Road, Salempur, Deoria, Uttar Pradesh — 274509, India.
 
-This repository brings together the **official public website**, a **multi-role management portal** (`admin`, `teacher`, `student`, `guest`), a **standalone back-office staff suite** (`student-fee-app/`), a **centralized Express + Prisma + Neon PostgreSQL API**, a **hybrid Groq AI chatbot**, and a **VIDYAOne legacy data export script**.
-
-> **SKP School OS 2.0 Transformation (In Progress):** Hosting is pivoting from legacy Render/Neon/Vercel to **Cloudflare Workers (`vinext` + `cf`, custom domain `skpsps.in`)** and **Supabase** — see **[`docs/plan/status.md`](docs/plan/status.md)** and **[`docs/decisions/0001-cloudflare-over-vercel.md`](docs/decisions/0001-cloudflare-over-vercel.md)**. External AI (Groq/Gemini) and mock payment settlement are removed in favor of deterministic `packages/school-bot` and manual bank-transfer verification.
+Active platform: **Cloudflare Workers (`vinext` + `cf`)** + **Supabase PostgreSQL, Auth & Storage** + **deterministic local school chatbot** (`packages/school-bot`). Legacy **Neon**, **Groq/Gemini**, **Google OAuth**, **NextAuth**, and **Razorpay** integrations have been retired from active code (see **[`docs/plan/status.md`](docs/plan/status.md)** and **[`docs/decisions/0001-cloudflare-over-vercel.md`](docs/decisions/0001-cloudflare-over-vercel.md)**).
 >
 > **Complete Documentation:** Start with **[`docs/README.md`](docs/README.md)** for deep technical guides covering architecture, all 113 API endpoints, all 24 Prisma models, both frontends, the chatbot pipeline, VIDYAOne migration, setup, and a source-verified technical audit.
 
@@ -31,9 +29,10 @@ This repository brings together the **official public website**, a **multi-role 
   - `frontend/`: Tailwind CSS v4, Radix UI / shadcn, Framer Motion 12, Lucide Icons, Recharts 3, Chart.js 4, Zod 4
   - `student-fee-app/`: Custom CSS, Lucide Icons, Recharts 3, `date-fns`, `react-hot-toast`
 - **Backend:** Node.js, Express 5.2, Prisma ORM 6.19, Multer 2 (memory storage), `csv-parse`, Nodemailer 8
-- **Database:** PostgreSQL (**Neon Serverless Postgres**) connected via `@prisma/adapter-neon` over secure WebSockets (WSS port `443`)
-- **Authentication:** 7-day JWT (`jsonwebtoken` + `bcryptjs`) & Google OAuth 2.0 (`passport-google-oauth20` + `google-auth-library`)
-- **AI Assistant:** Hybrid pipeline — PostgreSQL `BotRule` overrides → bilingual English/Hindi/Hinglish intent matching → live DB context → **Groq API (`llama-3.1-8b-instant`)** *(note: `@google/generative-ai` remains installed only for legacy diagnostic scripts)*
+- **Database:** **Supabase PostgreSQL** (`@supabase/ssr`, RLS default-deny, versioned SQL migrations `000001`–`000016`)
+- **Hosting:** **Cloudflare Workers** (`vinext` + `cf`)
+- **Authentication:** Server-managed HttpOnly Supabase Auth sessions with TOTP MFA (`aal1` → `aal2`)
+- **Assistant:** Local deterministic multilingual school chatbot (`packages/school-bot`, EN/HI/Hinglish, zero external AI)
 
 ---
 

@@ -2,7 +2,7 @@ name: Isolated Supabase Integration Tests
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**']
     paths:
       - 'supabase/**'
       - 'tests/integration/**'
@@ -56,26 +56,26 @@ jobs:
           echo "NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000" >> "$GITHUB_ENV"
           echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000015 (incl. Phase 1 baseline 000014 upgrade check)
+      - name: Replay migrations 000001..000016 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000015 succeeded."
+          echo "PASS: Clean replay of 000001..000016 succeeded."
 
-      - name: Verify upgrade path from Phase 1 baseline (000014) to 000015
+      - name: Verify upgrade path from Phase 2 baseline (000015) to Phase 3 (000016)
         run: |
           export PGPASSWORD=postgres
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
           UPG_URL="postgresql://postgres:postgres@127.0.0.1:54322/skp_upgrade_test"
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY, email text); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb'; CREATE SCHEMA IF NOT EXISTS storage; CREATE TABLE IF NOT EXISTS storage.objects (id uuid PRIMARY KEY, bucket_id text, name text); ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY; CREATE OR REPLACE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql AS 'SELECT string_to_array(name, ''/'')'; CREATE TABLE IF NOT EXISTS storage.buckets (id text PRIMARY KEY, name text, public boolean DEFAULT false, file_size_limit bigint, allowed_mime_types text[]);"
-          for f in supabase/migrations/20261220*.sql supabase/migrations/2026122100001[1-4]*.sql; do
+          for f in supabase/migrations/20261220*.sql supabase/migrations/2026122100001[1-5]*.sql; do
             psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f "$f" > /dev/null
           done
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261221000015_phase2_registry_and_migration.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261221000016_phase3_website_cms_admissions.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 134 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 1 (000014 + 223 bootstrap) -> Phase 2 (000015) upgrade succeeded with zero drift."
+          echo "PASS: Phase 2 (000015 + 223 bootstrap) -> Phase 3 (000016) upgrade succeeded with zero drift."
 
       - name: Verify idempotent institution bootstrap (apply twice, 223 rows, zero drift)
         run: |
@@ -111,6 +111,9 @@ jobs:
           psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
             -c "SET skp.allow_synthetic_tests = 'yes';" \
             -f supabase/tests/phase2_registry_rls.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
+            -c "SET skp.allow_synthetic_tests = 'yes';" \
+            -f supabase/tests/phase3_website_cms_admissions.sql
 
       - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
         timeout-minutes: 5
@@ -203,10 +206,11 @@ jobs:
             frontend/tests/p15-security-and-rbac.test.mjs \
             frontend/tests/p16-admin-and-bootstrap.test.mjs \
             frontend/tests/office-labels-and-ui.test.mjs \
+            frontend/tests/phase3-assets-blocks-and-neon.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
-      - name: Verify live preview endpoint script passes against local app
-        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase2
+      - name: Verify live preview endpoint script passes against local app (Phases 1-3)
+        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase3 --expect-draft-school
 
       - name: Upload sanitized E2E report artifacts
         if: always()

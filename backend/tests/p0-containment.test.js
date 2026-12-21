@@ -14,6 +14,8 @@ const path = require('node:path');
 
 // Stub ../db in require cache so NO real database is ever touched during P0 tests!
 const dbPath = path.resolve(__dirname, '../db.js');
+// Ensure process.env overrides local backend/.env when dotenv runs inside server.js
+process.env.GOOGLE_CLIENT_ID = '';
 const fakePrisma = {
   $queryRaw: async () => [{ '?column?': 1 }],
   user: {

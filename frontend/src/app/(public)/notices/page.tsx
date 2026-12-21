@@ -1,171 +1,130 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { motion, AnimatePresence } from "framer-motion"
-import { Megaphone, Calendar, ArrowRight, Bell, Tag, Search, X, FileText } from "lucide-react"
-import { noticeService } from "@/lib/api"
-import { cn } from "@/lib/utils"
+import { useEffect, useState } from "react";
+import { Bell, Search, Printer } from "lucide-react";
+
+interface NoticeItem {
+  id: string;
+  title: string;
+  body: string;
+  category: string;
+  locale: string;
+  publishedAt: string;
+  expiresAt: string | null;
+}
 
 export default function NoticesPage() {
-    const [notices, setNotices] = useState<any[]>([])
-    const [loading, setLoading] = useState(true)
-    const [searchTerm, setSearchTerm] = useState("")
+  const [items, setItems] = useState<NoticeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [category, setCategory] = useState("");
+  const [q, setQ] = useState("");
 
-    useEffect(() => {
-        fetchNotices()
-    }, [])
-
-    const fetchNotices = async () => {
-        try {
-            const res = await noticeService.getAll()
-            setNotices(res.data.data)
-        } catch (error) {
-            console.error("Failed to fetch notices")
-        } finally {
-            setLoading(false)
-        }
+  const load = async (cat: string) => {
+    setLoading(true);
+    setError(false);
+    try {
+      const p = new URLSearchParams({ limit: "40" });
+      if (cat) p.set("category", cat);
+      const res = await fetch(`/api/v1/public/notices?${p.toString()}`);
+      if (!res.ok) throw new Error("failed");
+      const json = await (res.json() as Promise<any>);
+      setItems(json.items ?? []);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    const filteredNotices = notices.filter(n => 
-        n.message.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        n.type.toLowerCase().includes(searchTerm.toLowerCase())
-    )
+  useEffect(() => {
+    load("");
+  }, []);
 
-    const getTypeColor = (type: string) => {
-        switch (type) {
-            case 'urgent': return "bg-red-50 text-red-600 border-red-100"
-            case 'warning': return "bg-amber-50 text-amber-600 border-amber-100"
-            case 'success': return "bg-emerald-50 text-emerald-600 border-emerald-100"
-            default: return "bg-sky-50 text-sky-600 border-sky-100"
-        }
-    }
+  const filtered = items.filter((n) =>
+    !q.trim() ? true : `${n.title} ${n.body}`.toLowerCase().includes(q.trim().toLowerCase())
+  );
 
-    return (
-        <div className="min-h-screen bg-white pt-32 pb-20 px-6">
-            <div className="max-w-5xl mx-auto space-y-12">
-                {/* Page Switcher */}
-                <div className="flex justify-center mb-12">
-                    <div className="inline-flex p-1 bg-slate-50 border border-slate-100 rounded-2xl shadow-sm">
-                        <a 
-                            href="/circulars" 
-                            className="px-8 py-3 rounded-xl text-slate-400 text-xs font-black uppercase tracking-widest hover:text-primary transition-all"
-                        >
-                            Circulars
-                        </a>
-                        <a 
-                            href="/notices" 
-                            className="px-8 py-3 rounded-xl bg-primary text-gold-500 text-xs font-black uppercase tracking-widest shadow-lg shadow-primary/20 transition-all"
-                        >
-                            Notices
-                        </a>
-                    </div>
-                </div>
-
-                {/* Header */}
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 border-b border-slate-100 pb-12">
-                    <div className="space-y-4">
-                        <motion.div 
-                            initial={{ opacity: 0, x: -20 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            className="inline-flex items-center gap-2 px-4 py-1.5 bg-gold-500/10 text-gold-600 rounded-full text-[10px] font-black uppercase tracking-widest"
-                        >
-                            <Bell size={12} /> Live Announcements
-                        </motion.div>
-                        <motion.h1 
-                            initial={{ opacity: 0, y: 20 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="text-4xl md:text-6xl font-heading font-black text-primary uppercase italic tracking-tighter"
-                        >
-                            Notice <span className="text-gold-500">Board</span>
-                        </motion.h1>
-                        <div className="flex gap-4 pt-2">
-                             <a href="/circulars" className="text-xs font-black uppercase text-gold-500 border-b-2 border-gold-500 pb-1 flex items-center gap-2 hover:text-primary hover:border-primary transition-all">
-                                <FileText size={14} /> View School Circulars
-                             </a>
-                        </div>
-                    </div>
-                    <div className="relative w-full md:w-80">
-                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                        <input 
-                            type="text" 
-                            placeholder="Filter notices..." 
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border-none rounded-2xl text-xs font-bold outline-none ring-0 transition-all focus:bg-white focus:ring-2 focus:ring-gold-500/10"
-                        />
-                    </div>
-                </div>
-
-                {/* Notices List */}
-                <div className="space-y-6">
-                    {loading ? (
-                        [1,2,3].map(i => (
-                            <div key={i} className="h-24 bg-slate-50 rounded-3xl animate-pulse" />
-                        ))
-                    ) : (
-                        <AnimatePresence>
-                            {filteredNotices.map((notice, i) => (
-                                <motion.div
-                                    key={notice.id}
-                                    initial={{ opacity: 0, x: -20 }}
-                                    animate={{ opacity: 1, x: 0 }}
-                                    transition={{ delay: i * 0.05 }}
-                                    className={cn(
-                                        "group p-6 md:p-8 rounded-[2.5rem] border-2 transition-all duration-300 hover:shadow-2xl hover:shadow-primary/5",
-                                        notice.isActive ? "bg-white border-slate-50" : "bg-slate-50 border-transparent opacity-60"
-                                    )}
-                                >
-                                    <div className="flex flex-col md:flex-row gap-6 md:items-center">
-                                        <div className={cn(
-                                            "w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 shadow-sm transition-transform group-hover:scale-110 duration-500",
-                                            getTypeColor(notice.type)
-                                        )}>
-                                            <Megaphone size={24} />
-                                        </div>
-                                        <div className="flex-grow space-y-2">
-                                            <div className="flex items-center gap-3">
-                                                <span className={cn(
-                                                    "text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md border",
-                                                    getTypeColor(notice.type)
-                                                )}>
-                                                    {notice.type}
-                                                </span>
-                                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1">
-                                                    <Calendar size={12} />
-                                                    {new Date(notice.createdAt).toLocaleDateString()}
-                                                </span>
-                                            </div>
-                                            <p className="text-lg md:text-xl font-heading font-bold text-primary leading-tight lowercase first-letter:uppercase">
-                                                {notice.message}
-                                            </p>
-                                        </div>
-                                        <div className="shrink-0 flex items-center gap-4">
-                                             {!notice.isActive && (
-                                                <span className="text-[10px] font-black uppercase text-slate-400 bg-slate-200 px-3 py-1 rounded-full">Archive</span>
-                                             )}
-                                             <div className="w-10 h-10 rounded-full border border-slate-100 flex items-center justify-center text-slate-300 group-hover:text-gold-500 group-hover:border-gold-500 transition-all duration-500">
-                                                <ArrowRight size={18} />
-                                             </div>
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            ))}
-                        </AnimatePresence>
-                    )}
-
-                    {!loading && filteredNotices.length === 0 && (
-                        <div className="py-20 text-center space-y-4">
-                            <h2 className="text-2xl font-heading font-black text-primary uppercase italic tracking-tighter">No notices found</h2>
-                            <p className="text-slate-400 font-medium lowercase">The notice board is clear at the moment.</p>
-                        </div>
-                    )}
-                </div>
-
-                {/* Footer Info */}
-                <div className="pt-20 text-center">
-                    <p className="text-slate-400 text-xs font-bold uppercase tracking-[0.2em]">Contact the administration for more details regarding any announcement.</p>
-                </div>
-            </div>
+  return (
+    <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="font-heading text-3xl font-bold text-[#183451]">Notices &amp; Announcements</h1>
+            <p className="mt-2 text-slate-600">Current published notices from the school office.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="print:hidden inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-[#183451]"
+          >
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            Print
+          </button>
         </div>
-    )
+
+        <div className="print:hidden flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" aria-hidden="true" />
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search notices..."
+              aria-label="Search notices"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-base"
+            />
+          </div>
+          <select
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              load(e.target.value);
+            }}
+            aria-label="Filter category"
+            className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+          >
+            <option value="">All categories</option>
+            <option value="urgent">Urgent</option>
+            <option value="general">General</option>
+            <option value="academic">Academic</option>
+            <option value="admission">Admission</option>
+            <option value="exam">Exam</option>
+            <option value="holiday">Holiday</option>
+          </select>
+        </div>
+
+        {loading ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">Loading notices...</div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900">
+            Could not load notices right now.
+            <button type="button" onClick={() => load(category)} className="ml-3 underline font-semibold">Retry</button>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+            No matching published notices right now.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filtered.map((n) => (
+              <article key={n.id} className="rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Bell className="h-4 w-4 text-[#c59b27]" aria-hidden="true" />
+                  <span className="rounded-md bg-[#f3f6fa] px-2.5 py-0.5 text-xs font-semibold capitalize text-[#183451]">
+                    {n.category}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {n.publishedAt ? new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : ""}
+                  </span>
+                </div>
+                <h2 className="mt-2 font-heading text-lg font-bold text-[#183451]">{n.title}</h2>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{n.body}</p>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }

@@ -9,7 +9,6 @@
 
 param(
     [string]$VidyaoneCsv = "",
-    [string]$NeonSnapshotJson = "",
     [string]$OutputDir = "",
     [switch]$SyntheticDemo,
     [switch]$NonInteractive
@@ -83,21 +82,7 @@ if ($SyntheticDemo) {
         exit 1
     }
 
-    if ([string]::IsNullOrWhiteSpace($NeonSnapshotJson) -and -not $NonInteractive) {
-        Write-Host ""
-        Write-Host "Optional: Enter the FULL path to the read-only Neon JSON snapshot (press Enter to skip):"
-        $NeonSnapshotJson = Read-Host "Neon JSON path"
-    }
-
     $ArgsList = @($Runner, "--mode=dry-run", "--vidyaone-csv=$VidyaoneCsv", "--out-summary=$SummaryPath")
-    if (-not [string]::IsNullOrWhiteSpace($NeonSnapshotJson)) {
-        $NeonSnapshotJson = $NeonSnapshotJson.Trim().Trim('"')
-        if (-not (Test-Path $NeonSnapshotJson)) {
-            Write-Host "PROBLEM: Neon snapshot file not found: $NeonSnapshotJson" -ForegroundColor Red
-            exit 1
-        }
-        $ArgsList += "--neon-json=$NeonSnapshotJson"
-    }
 
     Write-Host ""
     Write-Host "Validating files in read-only dry-run mode..." -ForegroundColor Cyan

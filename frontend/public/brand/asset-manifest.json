@@ -1,0 +1,40 @@
+{
+  "generated": {
+    "/brand/logo-transparent.svg": 69321,
+    "/brand/logo.svg": 69368,
+    "/brand/favicon.svg": 24569,
+    "/favicon.ico": 10449,
+    "/brand/apple-touch-icon.png": 42617,
+    "/brand/icon-192.png": 48447,
+    "/brand/icon-512.png": 50449,
+    "/brand/icon-512-maskable.png": 37039,
+    "/brand/crest-128.png": 7403,
+    "/images/campus-hero-480.webp": 28530,
+    "/images/campus-hero-768.webp": 67954,
+    "/images/campus-hero-1280.webp": 157084,
+    "/images/campus-hero-1920.webp": 269894,
+    "/brand/og-campus.jpg": 183552,
+    "/images/campus-front-480.webp": 23468,
+    "/images/campus-front-768.webp": 58466,
+    "/images/campus-front-1280.webp": 155052,
+    "/images/campus-vertical-480.webp": 40292,
+    "/images/campus-vertical-768.webp": 96814,
+    "/images/bot-icon-128.webp": 2396,
+    "/images/bot-icon-256.webp": 5306
+  },
+  "superseded": {
+    "frontend/public/images/school-img3.jpeg": 3570707,
+    "school img1.jpeg": 4568411,
+    "frontend/public/images/about-bg.jpg": 3041165,
+    "school img2.jpeg": 3041165,
+    "frontend/public/images/bot-icon.png": 394328,
+    "frontend/public/images/logo.png": 7349947,
+    "scl logo.png": 7349947
+  },
+  "crest": {
+    "masterBytes": 8981014,
+    "embeddedMaskBytes": 61971,
+    "embeddedRgbBytes": 6672943,
+    "croppedSquareSize": 3132
+  }
+}

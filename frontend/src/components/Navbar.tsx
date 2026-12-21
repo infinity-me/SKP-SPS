@@ -1,250 +1,228 @@
-"use client"
+"use client";
 
-import Link from "next/link"
-import Image from "next/image"
-import { useState, useEffect, useRef } from "react"
-import { usePathname, useRouter } from "next/navigation"
-import { cn } from "@/lib/utils"
-import { Menu, X, User, LogOut, ChevronDown, GraduationCap, BookOpen, Trophy, Shield, Users, FileText } from "lucide-react"
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { ChevronDown, Menu, X, Globe, Search } from "lucide-react";
+import { BrandLogo } from "@/components/brand/BrandLogo";
+import { cn } from "@/lib/utils";
 
-const aboutDropdown = [
-    { name: "Why SKP School", href: "/about", icon: <Shield size={15} /> },
-    { name: "Principal's Desk", href: "/principal", icon: <User size={15} /> },
-    { name: "Our Faculty", href: "/about#faculty", icon: <Users size={15} /> },
-    { name: "Topper Students", href: "/toppers", icon: <Trophy size={15} /> },
-    { name: "Rules & Regulations", href: "/rules", icon: <BookOpen size={15} /> },
-    { name: "Admission Process", href: "/admission#process", icon: <FileText size={15} /> },
-]
+const MORE_LINKS = [
+  { name: "About Us", hi: "हमारे बारे में", href: "/about" },
+  { name: "Principal's Desk", hi: "प्रधानाचार्य संदेश", href: "/principal" },
+  { name: "Academics", hi: "शिक्षण कार्यक्रम", href: "/academics" },
+  { name: "Facilities", hi: "सुविधाएं", href: "/facilities" },
+  { name: "Faculty", hi: "शिक्षक वर्ग", href: "/faculty" },
+  { name: "Gallery", hi: "गैलरी", href: "/gallery" },
+  { name: "Achievements", hi: "उपलब्धियाँ", href: "/achievements" },
+  { name: "Calendar", hi: "कैलेंडर", href: "/calendar" },
+  { name: "Circulars", hi: "परिपत्र", href: "/circulars" },
+  { name: "Disclosures & Policies", hi: "प्रकटीकरण व नीतियाँ", href: "/disclosures" },
+  { name: "Careers", hi: "भर्ती", href: "/careers" },
+  { name: "Stationery Store", hi: "स्टेशनरी स्टोर", href: "/store" },
+];
 
-const navLinks = [
-    { name: "Home", href: "/" },
-    { name: "About Us", href: "/about", dropdown: true },
-    { name: "Notices", href: "/notices" },
-    { name: "Fee Structure", href: "/fees" },
-    { name: "Gallery", href: "/gallery" },
-    { name: "Store", href: "/store" },
-    { name: "Contact", href: "/contact" },
-]
+const PRIMARY_LINKS = [
+  { name: "Home", hi: "होम", href: "/" },
+  { name: "Admissions", hi: "प्रवेश", href: "/admission" },
+  { name: "Notices", hi: "सूचनाएँ", href: "/notices" },
+  { name: "Fees", hi: "शुल्क", href: "/fees" },
+  { name: "Contact", hi: "संपर्क", href: "/contact" },
+];
 
 export default function Navbar() {
-    const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-    const [aboutOpen, setAboutOpen] = useState(false)
-    const [mobileAboutOpen, setMobileAboutOpen] = useState(false)
-    const [user, setUser] = useState<any>(null)
-    const [profileDropdownOpen, setProfileDropdownOpen] = useState(false)
-    const [mounted, setMounted] = useState(false)
-    const pathname = usePathname()
-    const router = useRouter()
-    const dropdownRef = useRef<HTMLDivElement>(null)
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [lang, setLang] = useState<"en" | "hi">("en");
+  const [signedIn, setSignedIn] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        setMounted(true)
-        const storedUser = localStorage.getItem("user")
-        if (storedUser) setUser(JSON.parse(storedUser))
-    }, [pathname])
-
-    // Close dropdown on outside click
-    useEffect(() => {
-        const handler = (e: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-                setAboutOpen(false)
-                setProfileDropdownOpen(false)
-            }
-        }
-        document.addEventListener("mousedown", handler)
-        return () => document.removeEventListener("mousedown", handler)
-    }, [])
-
-    const handleLogout = () => {
-        localStorage.removeItem("token")
-        localStorage.removeItem("user")
-        setUser(null)
-        router.push("/")
-        setProfileDropdownOpen(false)
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("skp_public_lang");
+      if (saved === "hi") setTimeout(() => setLang("hi"), 0);
+    } catch {
+      // Ignore storage access errors.
     }
+    let active = true;
+    fetch("/api/v1/me", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => {
+        if (active) setSignedIn(res.ok);
+      })
+      .catch(() => {
+        if (active) setSignedIn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-    return (
-        <nav className="transition-all duration-300 px-4 md:px-6 py-2 md:py-3 relative z-50 bg-primary/95 backdrop-blur-md border-b border-gold-500/20 shadow-lg">
-            <div className="max-w-7xl mx-auto flex items-center justify-between" ref={dropdownRef}>
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMoreOpen(false);
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
-                {/* Logo */}
-                <Link href="/" className="flex items-center gap-2 md:gap-3 shrink-0">
-                    <div className="relative w-9 h-9 md:w-11 md:h-11 bg-white rounded-full p-1 overflow-hidden shrink-0">
-                        <Image src="/images/logo.png" alt="SKP School Logo" fill sizes="(max-width: 768px) 36px, 44px" className="object-contain" />
-                    </div>
-                    <div className="block">
-                        <h1 className="text-white font-heading font-black text-[10px] sm:text-xs md:text-sm tracking-tighter leading-tight uppercase">
-                            <span className="text-[11px] sm:text-sm md:text-base tracking-normal not-italic font-black">SKP SAINIK</span><br />
-                            <span className="text-gold-500 font-bold not-italic tracking-normal">PUBLIC SCHOOL</span>
-                        </h1>
-                        <p className="text-white/30 text-[8px] font-medium tracking-widest hidden md:block">Affil. No. 2131950 | CBSE</p>
-                    </div>
-                </Link>
+  const toggleLang = () => {
+    const next = lang === "en" ? "hi" : "en";
+    setLang(next);
+    try {
+      window.localStorage.setItem("skp_public_lang", next);
+      document.documentElement.lang = next;
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
-                {/* Desktop Navigation */}
-                <div className="hidden lg:flex items-center gap-1">
-                    {navLinks.map((link) =>
-                        link.dropdown ? (
-                            <div key={link.name} className="relative">
-                                <button
-                                    onClick={() => { setAboutOpen(!aboutOpen); setProfileDropdownOpen(false) }}
-                                    className={cn(
-                                        "flex items-center gap-1 px-3 py-2 rounded-lg text-white/80 hover:text-gold-500 transition-colors font-medium text-[13px]",
-                                        pathname.startsWith("/about") || pathname.startsWith("/principal") || pathname.startsWith("/toppers") || pathname.startsWith("/rules") ? "text-gold-500" : ""
-                                    )}
-                                >
-                                    {link.name} <ChevronDown size={14} className={cn("transition-transform duration-200", aboutOpen && "rotate-180")} />
-                                </button>
+  return (
+    <nav
+      aria-label="Primary navigation"
+      className="relative z-50 border-b border-[#c59b27]/25 bg-[#183451] text-white"
+    >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-[100] focus:rounded-lg focus:bg-[#c59b27] focus:px-4 focus:py-2 focus:font-semibold focus:text-[#172b40]"
+      >
+        Skip to main content
+      </a>
 
-                                {aboutOpen && (
-                                    <div className="absolute top-full left-0 mt-2 w-56 bg-white rounded-2xl shadow-2xl border border-slate-100 py-2 overflow-hidden z-[100] animate-in fade-in zoom-in-95 duration-150">
-                                        {aboutDropdown.map((item) => (
-                                            <Link
-                                                key={item.name}
-                                                href={item.href}
-                                                onClick={() => setAboutOpen(false)}
-                                                className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-primary transition-all"
-                                            >
-                                                <span className="text-gold-500">{item.icon}</span>
-                                                {item.name}
-                                            </Link>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        ) : (
-                            <Link
-                                key={link.name}
-                                href={link.href}
-                                className={cn(
-                                    "px-3 py-2 rounded-lg text-white/80 hover:text-gold-500 transition-colors font-medium text-[13px]",
-                                    pathname === link.href ? "text-gold-500" : ""
-                                )}
-                            >
-                                {link.name}
-                            </Link>
-                        )
-                    )}
-                </div>
+      <div ref={menuRef} className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 md:px-6">
+        <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-[#c59b27]">
+          <BrandLogo variant="transparent" size={44} alt="" priority className="h-10 w-10 md:h-11 md:w-11" />
+          <div className="min-w-0">
+            <span className="block truncate font-heading text-sm font-bold tracking-tight text-white md:text-base">
+              SKP Sainik Public School
+            </span>
+            <span className="block truncate text-[11px] font-medium text-white/75">
+              Manihari, Salempur, Deoria
+            </span>
+          </div>
+        </Link>
 
-                {/* Desktop CTA */}
-                <div className="hidden lg:flex items-center gap-3">
-                    {!mounted ? (
-                        <div className="w-40" />
-                    ) : !user ? (
-                        <>
-                            <Link href="/pay-fees" className="px-5 py-2 rounded-full border border-gold-500 text-gold-500 text-xs font-black uppercase tracking-widest hover:bg-gold-500 hover:text-primary transition-all duration-300">
-                                Pay Fees
-                            </Link>
-                            <Link href="/admission" className="px-5 py-2 rounded-full bg-gold-500 text-primary text-xs font-black uppercase tracking-widest hover:bg-gold-400 transition-all duration-300 shadow-[0_0_15px_rgba(212,175,55,0.3)]">
-                                Apply Now
-                            </Link>
-                            <Link href="/login" className="px-5 py-2 rounded-full border border-white/20 text-white text-xs font-black uppercase tracking-widest hover:bg-white hover:text-primary transition-all duration-300 ml-1">
-                                Login
-                            </Link>
-                        </>
-                    ) : (
-                        <div className="relative flex items-center gap-4">
-                            <Link href="/admission" className="px-5 py-2 rounded-full bg-gold-500 text-primary text-xs font-black uppercase tracking-widest hover:bg-gold-400 transition-all duration-300 shadow-[0_0_15px_rgba(212,175,55,0.3)]">
-                                Apply Now
-                            </Link>
-                            <Link href="/pay-fees" className="px-5 py-2 rounded-full border border-gold-500 text-gold-500 text-xs font-black uppercase tracking-widest hover:bg-gold-500 hover:text-primary transition-all duration-300">
-                                Pay Fees
-                            </Link>
-                            <div className="relative">
-                                <button
-                                    onClick={() => { setProfileDropdownOpen(!profileDropdownOpen); setAboutOpen(false) }}
-                                    className="flex items-center gap-2 p-1 pr-3 bg-white/5 hover:bg-white/10 rounded-full border border-white/10 transition-all group"
-                                >
-                                    <div className="relative w-8 h-8 rounded-full overflow-hidden border border-gold-500/50 bg-primary/40">
-                                        {user.profilePic ? (
-                                            <img src={user.profilePic} alt={user.name} className="w-full h-full object-cover" />
-                                        ) : (
-                                            <div className="w-full h-full flex items-center justify-center text-gold-500">
-                                                <User size={16} />
-                                            </div>
-                                        )}
-                                    </div>
-                                    <span className="text-white text-xs font-bold truncate max-w-[100px]">{user.name.split(' ')[0]}</span>
-                                    <ChevronDown size={14} className={cn("text-white/40 group-hover:text-gold-500 transition-all", profileDropdownOpen && "rotate-180")} />
-                                </button>
+        <div className="hidden items-center gap-1 lg:flex">
+          {PRIMARY_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className={cn(
+                "flex min-h-[40px] items-center rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#c59b27]",
+                pathname === link.href ? "bg-white/10 text-[#e5c158]" : "text-white/90 hover:bg-white/10 hover:text-white"
+              )}
+            >
+              {lang === "hi" ? link.hi : link.name}
+            </Link>
+          ))}
 
-                                {profileDropdownOpen && (
-                                    <div className="absolute top-full right-0 mt-2 w-56 bg-white rounded-2xl shadow-2xl border border-slate-100 py-2 overflow-hidden animate-in fade-in zoom-in-95 duration-200 z-50">
-                                        <div className="px-4 py-3 border-b border-slate-50 mb-1">
-                                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Authenticated as</p>
-                                            <p className="text-sm font-bold text-primary truncate">{user.email}</p>
-                                        </div>
-                                        <Link href="/profile" onClick={() => setProfileDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-primary transition-all">
-                                            <User size={16} className="text-gold-500" /> My Digital Profile
-                                        </Link>
-                                        {user.role === 'admin' && (
-                                            <Link href="/admin" onClick={() => setProfileDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-primary transition-all">
-                                                <div className="w-4 h-4 bg-primary text-white rounded flex items-center justify-center text-[8px] font-black">A</div> Admin Dashboard
-                                            </Link>
-                                        )}
-                                        <button onClick={handleLogout} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-red-500 hover:bg-red-50 transition-all border-t border-slate-50 mt-1">
-                                            <LogOut size={16} /> Logout
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-
-                {/* Mobile Toggle */}
-                <button className="lg:hidden text-white p-2" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
-                    {mobileMenuOpen ? <X size={26} /> : <Menu size={26} />}
-                </button>
-            </div>
-
-            {/* Mobile Menu */}
-            {mobileMenuOpen && (
-                <div className="lg:hidden absolute top-full left-0 right-0 bg-primary border-t border-gold-500/20 p-6 flex flex-col gap-2 animate-in slide-in-from-top duration-300 z-50 shadow-2xl max-h-[80vh] overflow-y-auto">
-                    {navLinks.map((link) =>
-                        link.dropdown ? (
-                            <div key={link.name}>
-                                <button
-                                    onClick={() => setMobileAboutOpen(!mobileAboutOpen)}
-                                    className="w-full flex items-center justify-between text-white/80 text-base font-medium py-3 border-b border-white/5"
-                                >
-                                    {link.name} <ChevronDown size={16} className={cn("transition-transform", mobileAboutOpen && "rotate-180")} />
-                                </button>
-                                {mobileAboutOpen && (
-                                    <div className="pl-4 flex flex-col gap-1 mt-2">
-                                        {aboutDropdown.map((item) => (
-                                            <Link key={item.name} href={item.href} onClick={() => setMobileMenuOpen(false)}
-                                                className="flex items-center gap-3 text-white/60 text-sm py-2 hover:text-gold-500 transition-colors">
-                                                <span className="text-gold-500">{item.icon}</span> {item.name}
-                                            </Link>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        ) : (
-                            <Link key={link.name} href={link.href} className="text-white/80 text-base font-medium py-3 border-b border-white/5 hover:text-gold-500 transition-colors"
-                                onClick={() => setMobileMenuOpen(false)}>
-                                {link.name}
-                            </Link>
-                        )
-                    )}
-                    <div className="flex flex-col gap-3 pt-4 mt-2 border-t border-white/10">
-                        {user ? (
-                            <>
-                                <Link href="/profile" className="w-full py-3 text-center rounded-xl bg-white/5 text-white font-bold" onClick={() => setMobileMenuOpen(false)}>My Profile</Link>
-                                <button onClick={handleLogout} className="w-full py-3 text-center rounded-xl bg-red-500/10 text-red-500 font-bold">Logout</button>
-                            </>
-                        ) : (
-                            <>
-                                <Link href="/admission" className="w-full py-3 text-center rounded-xl bg-gold-500 text-primary font-bold" onClick={() => setMobileMenuOpen(false)}>Apply Now</Link>
-                                <Link href="/pay-fees" className="w-full py-3 text-center rounded-xl border border-gold-500 text-gold-500 font-bold" onClick={() => setMobileMenuOpen(false)}>Pay Fees</Link>
-                                <Link href="/login" className="w-full py-3 text-center rounded-xl border border-white/20 text-white font-bold" onClick={() => setMobileMenuOpen(false)}>Login</Link>
-                            </>
-                        )}
-                    </div>
-                </div>
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((v) => !v)}
+              className="flex min-h-[40px] items-center gap-1 rounded-lg px-3 text-sm font-medium text-white/90 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#c59b27]"
+            >
+              {lang === "hi" ? "अधिक" : "Explore"}
+              <ChevronDown className={cn("h-4 w-4 transition-transform", moreOpen && "rotate-180")} aria-hidden="true" />
+            </button>
+            {moreOpen && (
+              <div className="absolute right-0 top-full mt-2 grid w-64 grid-cols-1 rounded-xl border border-slate-200 bg-white py-2 text-[#172b40] shadow-xl">
+                {MORE_LINKS.map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMoreOpen(false)}
+                    className="flex min-h-[40px] items-center px-4 text-sm font-medium hover:bg-[#f3f6fa] hover:text-[#183451]"
+                  >
+                    {lang === "hi" ? item.hi : item.name}
+                  </Link>
+                ))}
+              </div>
             )}
-        </nav>
-    )
+          </div>
+        </div>
+
+        <div className="hidden items-center gap-2 lg:flex">
+          <Link
+            href="/notices?search=1"
+            aria-label={lang === "hi" ? "खोजें" : "Search notices and documents"}
+            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-white/85 hover:bg-white/10"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </Link>
+          <button
+            type="button"
+            onClick={toggleLang}
+            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/25 px-3 text-xs font-semibold text-white hover:bg-white/10"
+          >
+            <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+            {lang === "en" ? "हिन्दी" : "EN"}
+          </button>
+          <Link
+            href={signedIn ? "/dashboard" : "/login"}
+            className="flex min-h-[40px] items-center rounded-lg bg-[#c59b27] px-4 text-sm font-semibold text-[#172b40] hover:bg-[#d4af37]"
+          >
+            {signedIn ? (lang === "hi" ? "मेरा पोर्टल" : "Dashboard") : (lang === "hi" ? "साइन इन" : "Sign In")}
+          </Link>
+        </div>
+
+        <div className="flex items-center gap-2 lg:hidden">
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label="Switch language"
+            className="flex min-h-[44px] items-center rounded-lg border border-white/25 px-2.5 text-xs font-semibold"
+          >
+            {lang === "en" ? "हिं" : "EN"}
+          </button>
+          <button
+            type="button"
+            aria-expanded={mobileOpen}
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            onClick={() => setMobileOpen((v) => !v)}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg hover:bg-white/10"
+          >
+            {mobileOpen ? <X className="h-6 w-6" aria-hidden="true" /> : <Menu className="h-6 w-6" aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+
+      {mobileOpen && (
+        <div className="max-h-[80vh] overflow-y-auto border-t border-white/15 bg-[#183451] px-4 pb-6 pt-3 lg:hidden">
+          <div className="flex flex-col gap-1">
+            {[...PRIMARY_LINKS, ...MORE_LINKS].map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={() => setMobileOpen(false)}
+                className="flex min-h-[44px] items-center rounded-lg px-3 text-base font-medium text-white/90 hover:bg-white/10"
+              >
+                {lang === "hi" ? link.hi : link.name}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-col gap-2 border-t border-white/15 pt-4">
+            <Link
+              href={signedIn ? "/dashboard" : "/login"}
+              onClick={() => setMobileOpen(false)}
+              className="flex min-h-[44px] items-center justify-center rounded-lg bg-[#c59b27] text-base font-semibold text-[#172b40]"
+            >
+              {signedIn ? (lang === "hi" ? "मेरा पोर्टल" : "Dashboard") : (lang === "hi" ? "साइन इन" : "Sign In")}
+            </Link>
+          </div>
+        </div>
+      )}
+    </nav>
+  );
 }

@@ -293,8 +293,12 @@ export default function ChatWidget() {
                             className="relative z-10 w-full h-full flex items-center justify-center"
                         >
                             <img
-                                src="/images/bot-icon.png"
+                                src="/images/bot-icon-128.webp"
+                                srcSet="/images/bot-icon-128.webp 128w, /images/bot-icon-256.webp 256w"
+                                sizes="64px"
                                 alt="Chat with SKP Assistant"
+                                width={64}
+                                height={64}
                                 className="w-full h-full object-cover"
                                 onError={(e) => {
                                     // Fallback if bot icon doesn't exist

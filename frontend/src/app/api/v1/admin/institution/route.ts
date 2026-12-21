@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { flattenFieldErrors, privateJson, requireAdminApi } from "@/lib/auth/admin-guard";
+import { asAnyClient } from "@/lib/phase3/server-db";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 
 export const dynamic = "force-dynamic";
@@ -25,20 +26,23 @@ const InstitutionPatchSchema = z.object({
   affiliation_code: z.string().trim().max(80).nullable().optional(),
   academic_session: z.string().trim().max(40).nullable().optional(),
   status: z.enum(["draft", "published"]).default("draft"),
+  expected_version: z.number().int().positive().optional(),
 });
 
 export async function GET(request: NextRequest) {
   const guard = await requireAdminApi(request, ["settings.manage"], { requireAal2: true });
   if (!guard.ok) return guard.response;
 
-  const { supabase } = guard.routeCtx;
+  const supabase = asAnyClient(guard.routeCtx.supabase);
   const schoolId = guard.schoolId;
 
   const [schoolRes, pubRes, privRes, branchesRes] = await Promise.all([
     supabase.from("schools").select("id, slug, name, timezone, status").eq("id", schoolId).maybeSingle(),
     supabase
       .from("school_settings_public")
-      .select("id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version")
+      .select(
+        "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at"
+      )
       .eq("school_id", schoolId)
       .maybeSingle(),
     supabase
@@ -104,8 +108,44 @@ export async function PATCH(request: NextRequest) {
   const normalizeNull = (v: string | null | undefined) =>
     v === undefined || v === null || v.trim() === "" ? null : v.trim();
 
-  const payload = {
-    school_id: guard.schoolId,
+  const supabase = asAnyClient(guard.routeCtx.supabase);
+  const { data: existing, error: readErr } = await supabase
+    .from("school_settings_public")
+    .select("id, status, version")
+    .eq("school_id", guard.schoolId)
+    .maybeSingle();
+
+  if (readErr) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not verify the current school profile version.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  if (
+    existing &&
+    parsed.data.expected_version !== undefined &&
+    existing.version !== parsed.data.expected_version
+  ) {
+    return privateJson(
+      errorEnvelope({
+        code: "VERSION_CONFLICT",
+        message: "Someone else updated the school profile. Please refresh to see the latest version before saving.",
+        requestId: guard.requestId,
+      }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const cleanFields = {
     school_name: parsed.data.school_name,
     short_name: normalizeNull(parsed.data.short_name),
     domain: normalizeNull(parsed.data.domain),
@@ -122,17 +162,63 @@ export async function PATCH(request: NextRequest) {
     principal_name: normalizeNull(parsed.data.principal_name),
     affiliation_code: normalizeNull(parsed.data.affiliation_code),
     academic_session: normalizeNull(parsed.data.academic_session),
-    status: parsed.data.status,
-    updated_by: guard.identity.profile?.id ?? null,
   };
 
-  const { data, error } = await guard.routeCtx.supabase
-    .from("school_settings_public")
-    .upsert(payload, { onConflict: "school_id" })
-    .select("id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version")
-    .single();
+  const nowIso = new Date().toISOString();
+  const selectCols =
+    "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at";
 
-  if (error) {
+  let result;
+  if (!existing) {
+    result = await supabase
+      .from("school_settings_public")
+      .insert({
+        school_id: guard.schoolId,
+        ...cleanFields,
+        status: parsed.data.status,
+        draft_payload: null,
+        draft_updated_at: null,
+        draft_updated_by: null,
+        updated_by: guard.identity.profile?.id ?? null,
+      })
+      .select(selectCols)
+      .single();
+  } else if (parsed.data.status === "draft" && existing.status === "published") {
+    // Preserve live published values untouched while saving a separate draft!
+    let upd = supabase
+      .from("school_settings_public")
+      .update({
+        draft_payload: cleanFields,
+        draft_updated_at: nowIso,
+        draft_updated_by: guard.identity.profile?.id ?? null,
+        updated_by: guard.identity.profile?.id ?? null,
+      })
+      .eq("id", existing.id)
+      .eq("school_id", guard.schoolId);
+    if (parsed.data.expected_version !== undefined) {
+      upd = upd.eq("version", parsed.data.expected_version);
+    }
+    result = await upd.select(selectCols).maybeSingle();
+  } else {
+    let upd = supabase
+      .from("school_settings_public")
+      .update({
+        ...cleanFields,
+        status: parsed.data.status,
+        draft_payload: null,
+        draft_updated_at: null,
+        draft_updated_by: null,
+        updated_by: guard.identity.profile?.id ?? null,
+      })
+      .eq("id", existing.id)
+      .eq("school_id", guard.schoolId);
+    if (parsed.data.expected_version !== undefined) {
+      upd = upd.eq("version", parsed.data.expected_version);
+    }
+    result = await upd.select(selectCols).maybeSingle();
+  }
+
+  if (result.error) {
     return privateJson(
       errorEnvelope({
         code: "UPDATE_FAILED",
@@ -145,8 +231,26 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  if (!result.data) {
+    return privateJson(
+      errorEnvelope({
+        code: "VERSION_CONFLICT",
+        message: "Someone else updated the school profile. Please refresh and try again.",
+        requestId: guard.requestId,
+      }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
   return privateJson(
-    { success: true, requestId: guard.requestId, publicSettings: data },
+    {
+      success: true,
+      requestId: guard.requestId,
+      publicSettings: result.data,
+      draftSeparated: parsed.data.status === "draft" && existing?.status === "published",
+    },
     200,
     guard.requestId,
     guard.routeCtx

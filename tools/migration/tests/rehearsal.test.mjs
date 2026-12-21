@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { assertTargetSafeForWrite } from '../target-guard.mjs';
 import { parseVidyaoneCsv } from '../vidyaone-adapter.mjs';
-import { parseNeonSnapshot } from '../neon-adapter.mjs';
 import { buildMigrationPlan, buildSanitisedSummary } from '../reconcile-engine.mjs';
 import { generateSyntheticRoster } from '../run-migration.mjs';
 
-test('R18: target-guard rejects hosted Supabase, Neon, prod domains, missing flags, and external delivery', () => {
+test('R18: target-guard rejects hosted Supabase, legacy cloud DB hosts, prod domains, missing flags, and external delivery', () => {
   assert.throws(() => assertTargetSafeForWrite({
     mode: 'rehearse',
     targetUrl: 'https://pbabwsihoffmlujgykdp.supabase.co',
@@ -56,23 +55,19 @@ test('R18: target-guard rejects hosted Supabase, Neon, prod domains, missing fla
   );
 });
 
-test('R11/R14: VIDYAOne + Neon overlap flags CONFLICT, strips passwords/sensitive cols, never mints receipts from mock-paid flags', () => {
+test('R11/R14: overlapping provider-neutral CSV sources flag CONFLICT, strip sensitive cols, retain missing active rows, zero fabricated receipts', () => {
   const syn = generateSyntheticRoster(10);
   const v = parseVidyaoneCsv(syn.csvText, { sourceSession: '2026-27' });
-  const n = parseNeonSnapshot(syn.neon, { sourceSession: 'legacy_neon' });
+  const s = parseVidyaoneCsv(syn.secondaryCsv, { sourceSession: 'secondary_synthetic' });
+  const secondaryRows = s.rows.map((r) => ({ ...r, sourceSystem: 'manual_csv', sourceKey: `sec:${r.sourceKey}` }));
 
   assert.equal(v.ok, true);
   assert.deepEqual(v.excludedHeaders, ['Category', 'Religion', 'AadharNo']);
-  assert.equal(n.ok, true);
-  assert.equal(n.feeEvidence.receiptsMinted, 0);
-  assert.equal(n.feeEvidence.unverifiedPaidFlagCount, 1);
-  assert.equal(n.historicalAcademics.results.zeroScore, 1);
-  assert.equal(n.historicalAcademics.results.absent, 1);
-  assert.equal(JSON.stringify(n.rows).includes('DROP_ME_HASH'), false);
+  assert.equal(s.ok, true);
 
   const plan = buildMigrationPlan({
     vidyaoneRows: v.rows,
-    neonRows: n.rows,
+    secondaryRows,
     existingStudents: [{ id: 'keep-me', admissionNo: '88888', fullName: 'Missing From Export', status: 'active' }],
   });
 
@@ -84,7 +79,6 @@ test('R11/R14: VIDYAOne + Neon overlap flags CONFLICT, strips passwords/sensitiv
   assert.equal(plan.missingFromExport[0].disposition, 'RETAINED_MISSING_FROM_ACTIVE_EXPORT');
 
   const summary = buildSanitisedSummary(plan);
-  // Zero student names or admission numbers leaked in sanitised summary!
   const nonDigest = { ...summary, planDigest: '', targetSchemaVersion: '' };
   assert.equal(JSON.stringify(nonDigest).includes('Synthetic Pupil'), false);
   assert.equal(JSON.stringify(nonDigest).includes('00001'), false);
@@ -93,7 +87,6 @@ test('R11/R14: VIDYAOne + Neon overlap flags CONFLICT, strips passwords/sensitiv
 
 test('R12/R13: row reordering yields identical plan digest and handles realistic 500-pupil scale', () => {
   const t0 = performance.now();
-  // Reverse logical CSV records (preserving quoted multiline row 2 intact!) & compare plan identity
   const header = 'AdmissionNo,StudentName,ClassName,Section,DateOfBirth';
   const rowsList = Array.from({ length: 500 }, (_, i) => {
     const adm = String(i + 1).padStart(5, '0');

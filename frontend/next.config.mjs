@@ -1,4 +1,5 @@
 import path from "path";
+import { LEGACY_IMAGE_REDIRECTS } from "./legacy-redirects.mjs";
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
@@ -8,20 +9,16 @@ const nextConfig = {
     root: path.resolve(import.meta.dirname, ".."),
   },
   images: {
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "www.gstatic.com",
-      },
-      {
-        protocol: "https",
-        hostname: "images.unsplash.com",
-      },
-      {
-        protocol: "https",
-        hostname: "**.onrender.com", // Legacy Render avatars — remove after P9 Supabase Storage migration
+        hostname: "**.supabase.co",
       },
     ],
+  },
+  async redirects() {
+    return LEGACY_IMAGE_REDIRECTS;
   },
 };
 

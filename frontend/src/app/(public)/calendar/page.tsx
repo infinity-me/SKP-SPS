@@ -1,93 +1,128 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { calendarService } from "@/lib/api"
-import { Calendar as CalendarIcon, Clock, MapPin, ChevronRight } from "lucide-react"
-import { motion } from "framer-motion"
-import { cn } from "@/lib/utils"
+import { useEffect, useState } from "react";
+import { CalendarDays, Printer } from "lucide-react";
+
+interface CalendarItem {
+  id: string;
+  title: string;
+  description: string | null;
+  type: string;
+  startsOn: string;
+  endsOn: string;
+  isSchoolClosed: boolean;
+}
 
 export default function CalendarPage() {
-    const [events, setEvents] = useState<any[]>([])
-    const [isLoading, setIsLoading] = useState(true)
+  const [items, setItems] = useState<CalendarItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [type, setType] = useState("");
 
-    useEffect(() => {
-        fetchEvents()
-    }, [])
-
-    const fetchEvents = async () => {
-        try {
-            const res = await calendarService.getAll()
-            setEvents(res.data.data)
-        } catch (error) {
-            console.error("Failed to fetch events")
-        } finally {
-            setIsLoading(false)
-        }
+  const load = async (evType: string) => {
+    setLoading(true);
+    setError(false);
+    try {
+      const p = new URLSearchParams({ limit: "100" });
+      if (evType) p.set("type", evType);
+      const res = await fetch(`/api/v1/public/calendar?${p.toString()}`);
+      if (!res.ok) throw new Error("failed");
+      const json = await (res.json() as Promise<any>);
+      setItems(json.items ?? []);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    return (
-        <div className="min-h-screen bg-slate-50">
-            <header className="bg-primary pt-32 pb-24 px-6 relative overflow-hidden">
-                <div className="max-w-7xl mx-auto relative z-10 text-center">
-                    <motion.h1 
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        className="text-4xl md:text-6xl font-heading font-black text-white mb-6 uppercase tracking-tighter italic"
-                    >
-                        Academic <span className="text-gold-500">Calendar</span>
-                    </motion.h1>
-                    <p className="text-white/70 max-w-2xl mx-auto font-medium">Keep track of school events, holidays, examinations, and important dates.</p>
-                </div>
-            </header>
+  useEffect(() => {
+    load("");
+  }, []);
 
-            <main className="max-w-4xl mx-auto px-6 py-16">
-                <div className="space-y-8">
-                    {events.length === 0 && !isLoading ? (
-                        <div className="py-24 text-center border-2 border-dashed border-slate-200 rounded-[3rem] bg-white">
-                            <CalendarIcon size={64} className="mx-auto text-slate-100 mb-6" />
-                            <p className="text-slate-400 font-bold italic">No upcoming events scheduled.</p>
-                        </div>
-                    ) : (
-                        events.map((event, index) => (
-                            <motion.div 
-                                key={event.id}
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: index * 0.1 }}
-                                className="bg-white rounded-3xl border border-slate-200 shadow-sm p-8 flex flex-col md:flex-row items-start md:items-center gap-8 group hover:border-gold-500/50 hover:shadow-xl hover:shadow-primary/5 transition-all duration-500"
-                            >
-                                <div className="flex-shrink-0 w-24 h-24 bg-slate-50 rounded-[2rem] flex flex-col items-center justify-center text-primary group-hover:bg-primary group-hover:text-white transition-all duration-500">
-                                    <span className="text-[10px] font-black uppercase tracking-widest opacity-60">
-                                        {new Date(event.date).toLocaleDateString(undefined, { month: 'short' })}
-                                    </span>
-                                    <span className="text-3xl font-heading font-black leading-none">
-                                        {new Date(event.date).getDate()}
-                                    </span>
-                                </div>
-                                <div className="flex-grow">
-                                    <div className="flex flex-wrap items-center gap-3 mb-2">
-                                        <h3 className="text-xl font-heading font-black text-primary uppercase italic group-hover:text-gold-500 transition-colors">{event.title}</h3>
-                                        <span className={cn(
-                                            "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest",
-                                            event.type === "holiday" ? "bg-red-100 text-red-700" :
-                                            event.type === "exam" ? "bg-blue-100 text-blue-700" :
-                                            event.type === "academic" ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"
-                                        )}>
-                                            {event.type}
-                                        </span>
-                                    </div>
-                                    <p className="text-slate-500 text-sm font-medium leading-relaxed">{event.description || "School event scheduled for all students."}</p>
-                                </div>
-                                <div className="flex-shrink-0">
-                                    <button className="p-4 rounded-2xl bg-slate-50 text-slate-400 group-hover:bg-primary group-hover:text-gold-500 transition-all duration-500">
-                                        <ChevronRight size={20} />
-                                    </button>
-                                </div>
-                            </motion.div>
-                        ))
-                    )}
-                </div>
-            </main>
+  return (
+    <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="font-heading text-3xl font-bold text-[#183451]">School Calendar</h1>
+            <p className="mt-2 text-slate-600">Published holidays, exams, meetings, and school events.</p>
+          </div>
+          <div className="print:hidden flex gap-2">
+            <select
+              value={type}
+              onChange={(e) => {
+                setType(e.target.value);
+                load(e.target.value);
+              }}
+              aria-label="Filter event type"
+              className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+            >
+              <option value="">All events</option>
+              <option value="holiday">Holidays</option>
+              <option value="exam">Exams</option>
+              <option value="event">Events</option>
+              <option value="meeting">Meetings</option>
+              <option value="vacation">Vacations</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-[#183451]"
+            >
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              Print
+            </button>
+          </div>
         </div>
-    )
+
+        {loading ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">Loading calendar...</div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900">
+            Could not load calendar right now.
+            <button type="button" onClick={() => load(type)} className="ml-3 underline font-semibold">Retry</button>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+            No published calendar events yet. Confirm holiday dates directly with the school office.
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#f3f6fa] text-[#183451]">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 font-semibold">Event</th>
+                  <th className="px-4 py-3 font-semibold">Type</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {items.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="whitespace-nowrap px-4 py-3 font-medium">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CalendarDays className="h-4 w-4 text-[#c59b27]" aria-hidden="true" />
+                        {ev.startsOn}{ev.endsOn && ev.endsOn !== ev.startsOn ? ` – ${ev.endsOn}` : ""}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold text-[#172b40]">{ev.title}</p>
+                      {ev.description && <p className="text-xs text-slate-600">{ev.description}</p>}
+                    </td>
+                    <td className="px-4 py-3 capitalize">
+                      {ev.type}
+                      {ev.isSchoolClosed && (
+                        <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Closed</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }

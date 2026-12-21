@@ -72,14 +72,16 @@ function LoginForm() {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-white overflow-hidden">
-      <div className="hidden md:flex w-1/2 bg-primary relative items-center justify-center p-12">
-        <div className="absolute inset-0 z-0 opacity-40">
-          <Image src="/images/school-img3.jpeg" alt="SKP Sainik Public School campus" fill className="object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/50 to-transparent" />
-        </div>
+      <div className="hidden md:flex w-1/2 bg-[#183451] relative items-center justify-center p-12">
+        <picture className="absolute inset-0 z-0 opacity-35">
+          <source media="(min-width: 768px)" srcSet="/images/campus-front-768.webp 768w, /images/campus-front-1280.webp 1280w" sizes="50vw" />
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" className="h-full w-full object-cover" />
+        </picture>
+        <div className="absolute inset-0 z-0 bg-gradient-to-t from-[#183451] via-[#183451]/60 to-transparent" />
         <div className="relative z-10 text-center max-w-md">
-          <div className="w-24 h-24 bg-white rounded-full p-2 mx-auto mb-8 shadow-2xl">
-            <Image src="/images/logo.png" alt="SKP Sainik Public School logo" width={100} height={100} className="object-contain" />
+          <div className="w-24 h-24 mx-auto mb-8 flex items-center justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/logo-transparent.svg?v=3" alt="SKP Sainik Public School crest" width={96} height={96} className="w-24 h-24 object-contain drop-shadow-xl" />
           </div>
           <h2 className="text-4xl font-heading font-black text-white mb-4 tracking-tight">
             SKP SAINIK <br />

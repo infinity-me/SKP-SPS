@@ -23,12 +23,12 @@ function sha256Hex(text) {
  */
 export function buildMigrationPlan({
   vidyaoneRows = [],
-  neonRows = [],
+  secondaryRows = [],
   existingStudents = [],
   existingCrosswalks = [],
   reviewedDecisions = {},
   mappingVersion = 'v2.0.0',
-  targetSchemaVersion = '20261221000015',
+  targetSchemaVersion = '20261221000016',
   checkpointSize = 50,
 } = {}) {
   const crosswalkBySourceKey = new Map();
@@ -42,10 +42,10 @@ export function buildMigrationPlan({
     if (key) existingByAdmKey.set(key, st);
   }
 
-  // Track seen admission keys across sources to detect overlapping VIDYAOne + Neon entries
+  // Track seen admission keys across sources to detect overlapping primary + secondary entries
   const seenInPlan = new Map();
   const outcomes = [];
-  const allRows = [...vidyaoneRows, ...neonRows];
+  const allRows = [...vidyaoneRows, ...secondaryRows];
 
   // Deterministic order by sourceKey + rowHash so row reordering produces identical plan identity!
   const sortedRows = [...allRows].sort(

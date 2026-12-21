@@ -114,6 +114,9 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
   const canSeeRoles = hasAny(["roles.assign", "audit.read", "settings.manage"]);
   const canSeeActivity = hasAny(["audit.read"]);
   const canSeeSettings = hasAny(["settings.manage"]);
+  const canSeeCms = hasAny(["cms.edit", "cms.review", "cms.publish"]);
+  const canSeeAdmissions = hasAny(["admission.review", "admission.decide", "admission.enrol"]);
+  const canSeeHr = hasAny(["hr.read", "hr.manage"]);
 
   const inStudents = pathname.startsWith("/staff/registry");
   const inSetup =
@@ -189,8 +192,10 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/images/logo.png"
+              src="/brand/logo-transparent.svg?v=3"
               alt=""
+              width={40}
+              height={40}
               className="h-10 w-10 shrink-0 rounded-full object-contain bg-white border border-slate-200 p-0.5"
             />
             <div className="min-w-0">
@@ -296,6 +301,39 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
                 </Link>
               </div>
             </div>
+          )}
+
+          {canSeeCms && (
+            <Link
+              href="/cms/pages"
+              onClick={() => setSidebarOpen(false)}
+              className={navLinkClass(pathname.startsWith("/cms"))}
+            >
+              <Globe size={18} aria-hidden="true" />
+              <span>{t("Website", "वेबसाइट")}</span>
+            </Link>
+          )}
+
+          {canSeeAdmissions && (
+            <Link
+              href="/staff/admissions"
+              onClick={() => setSidebarOpen(false)}
+              className={navLinkClass(pathname.startsWith("/staff/admissions"))}
+            >
+              <CheckSquare size={18} aria-hidden="true" />
+              <span>{t("Admissions", "प्रवेश")}</span>
+            </Link>
+          )}
+
+          {(canSeeAdmissions || canSeeHr) && (
+            <Link
+              href="/staff/operations"
+              onClick={() => setSidebarOpen(false)}
+              className={navLinkClass(pathname.startsWith("/staff/operations"))}
+            >
+              <CalendarDays size={18} aria-hidden="true" />
+              <span>{t("Enquiries & staff", "पूछताछ व भर्ती")}</span>
+            </Link>
           )}
 
           {canSeeRoles && (

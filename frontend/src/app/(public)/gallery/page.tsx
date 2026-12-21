@@ -1,106 +1,122 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { photoService } from "@/lib/api"
-import { Image as ImageIcon, Search, Filter, Camera } from "lucide-react"
-import { motion, AnimatePresence } from "framer-motion"
-import { cn } from "@/lib/utils"
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 
-export default function GalleryPublicPage() {
-    const [photos, setPhotos] = useState<any[]>([])
-    const [isLoading, setIsLoading] = useState(true)
-    const [filter, setFilter] = useState("All")
-    const categories = ["All", "Campus", "Sports", "Academic", "Events", "General"]
+interface MediaItem {
+  id: string;
+  object_key: string;
+  category: string;
+  year_label: string | null;
+  alt_en: string;
+  caption_en: string | null;
+}
 
-    useEffect(() => {
-        fetchPhotos()
-    }, [])
+const VERIFIED_CAMPUS_PHOTOS = [
+  {
+    id: "static-hero",
+    src: "/images/campus-hero-1280.webp",
+    thumb: "/images/campus-hero-768.webp",
+    alt: "SKP Sainik Public School main building view",
+    caption: "SKP Sainik Public School — Main Academic Building, Manihari",
+    category: "campus",
+  },
+  {
+    id: "static-front",
+    src: "/images/campus-front-1280.webp",
+    thumb: "/images/campus-front-768.webp",
+    alt: "SKP Sainik Public School campus front entrance and signboard",
+    caption: "Campus entrance from Deoria Road, Salempur",
+    category: "campus",
+  },
+  {
+    id: "static-vertical",
+    src: "/images/campus-vertical-768.webp",
+    thumb: "/images/campus-vertical-480.webp",
+    alt: "SKP Sainik Public School street-side elevation",
+    caption: "School building elevation — Manihari, Deoria",
+    category: "campus",
+  },
+];
 
-    const fetchPhotos = async () => {
-        try {
-            const res = await photoService.getAll()
-            setPhotos(res.data.data)
-        } catch (error) {
-            console.error("Failed to fetch gallery")
-        } finally {
-            setIsLoading(false)
-        }
-    }
+export default function GalleryPage() {
+  const [dbItems, setDbItems] = useState<MediaItem[]>([]);
+  const [selected, setSelected] = useState<{ src: string; alt: string; caption: string } | null>(null);
 
-    const filteredPhotos = filter === "All" 
-        ? photos 
-        : photos.filter(p => p.category === filter)
+  useEffect(() => {
+    fetch("/api/v1/public/directory?kind=media")
+      .then((res) => (res.ok ? (res.json() as Promise<any>) : { items: [] }))
+      .then((json) => setDbItems(json.items ?? []))
+      .catch(() => setDbItems([]));
+  }, []);
 
-    return (
-        <div className="min-h-screen bg-white">
-            <header className="bg-primary pt-32 pb-24 px-6 relative overflow-hidden">
-                <div className="absolute inset-0 bg-[radial-gradient(rgba(212,175,55,0.22)_1px,transparent_1px)] [background-size:24px_24px] opacity-60"></div>
-                <div className="max-w-7xl mx-auto relative z-10 text-center">
-                    <motion.div 
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        className="inline-flex items-center gap-2 px-6 py-2 bg-gold-500/10 border border-gold-500/20 text-gold-500 text-[10px] font-black uppercase tracking-[0.3em] rounded-full mb-6"
-                    >
-                        <Camera size={14} /> School Moments
-                    </motion.div>
-                    <h1 className="text-4xl md:text-6xl font-heading font-black text-white mb-6 uppercase tracking-tighter italic">
-                        Visual <span className="text-gold-500">Chronicles</span>
-                    </h1>
-                    <p className="text-white/70 max-w-2xl mx-auto font-medium">Explore the vibrant life and activities at SKP Sainik Public School.</p>
-                </div>
-            </header>
+  const supaBase = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 
-            <main className="max-w-7xl mx-auto px-6 py-16">
-                <div className="flex flex-wrap items-center justify-center gap-3 mb-16">
-                    {categories.map((cat) => (
-                        <button
-                            key={cat}
-                            onClick={() => setFilter(cat)}
-                            className={cn(
-                                "px-8 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all",
-                                filter === cat 
-                                    ? "bg-primary text-white shadow-xl shadow-primary/20 scale-105" 
-                                    : "bg-slate-50 text-slate-400 hover:bg-slate-100"
-                            )}
-                        >
-                            {cat}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
-                    <AnimatePresence mode='popLayout'>
-                        {filteredPhotos.map((photo, index) => (
-                            <motion.div
-                                layout
-                                key={photo.id}
-                                initial={{ opacity: 0, scale: 0.8 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.8 }}
-                                transition={{ duration: 0.4 }}
-                                className="aspect-square rounded-[2.5rem] overflow-hidden group relative cursor-pointer"
-                            >
-                                <img
-                                    src={photo.url}
-                                    alt={photo.caption}
-                                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 flex flex-col justify-end p-8">
-                                    <span className="text-gold-500 text-[10px] font-black uppercase tracking-widest mb-2">{photo.category}</span>
-                                    <h3 className="text-white font-heading font-black italic uppercase tracking-tight">{photo.caption}</h3>
-                                </div>
-                            </motion.div>
-                        ))}
-                    </AnimatePresence>
-                </div>
-
-                {filteredPhotos.length === 0 && !isLoading && (
-                    <div className="py-24 text-center">
-                        <ImageIcon size={64} className="mx-auto text-slate-100 mb-6" />
-                        <p className="text-slate-300 font-bold italic tracking-tighter uppercase text-xl">No frames captured yet.</p>
-                    </div>
-                )}
-            </main>
+  return (
+    <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div>
+          <h1 className="font-heading text-3xl font-bold text-[#183451]">Campus Gallery</h1>
+          <p className="mt-2 text-slate-600">
+            Approved campus photography only. To request removal of any image, please contact the school office.
+          </p>
         </div>
-    )
+
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {VERIFIED_CAMPUS_PHOTOS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setSelected({ src: p.src, alt: p.alt, caption: p.caption })}
+              className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-left focus-visible:outline-2 focus-visible:outline-[#183451]"
+            >
+              <img
+                src={p.thumb}
+                alt={p.alt}
+                loading="lazy"
+                className="aspect-[4/3] w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+              />
+              <p className="p-3 text-sm text-slate-700">{p.caption}</p>
+            </button>
+          ))}
+          {dbItems.map((item) => {
+            const src = item.object_key.startsWith("/") ? item.object_key : `${supaBase}/storage/v1/object/public/public-media/${item.object_key}`;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSelected({ src, alt: item.alt_en, caption: item.caption_en || item.alt_en })}
+                className="overflow-hidden rounded-xl border border-slate-200 bg-white text-left"
+              >
+                <img src={src} alt={item.alt_en} loading="lazy" className="aspect-[4/3] w-full object-cover" />
+                <p className="p-3 text-sm text-slate-700">{item.caption_en || item.alt_en}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {selected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setSelected(null)}
+        >
+          <div className="relative max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              aria-label="Close image viewer"
+              onClick={() => setSelected(null)}
+              className="absolute right-2 top-2 flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#172b40]"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <img src={selected.src} alt={selected.alt} className="max-h-[80vh] w-auto rounded-xl object-contain" />
+            <p className="mt-2 text-center text-sm text-white">{selected.caption}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

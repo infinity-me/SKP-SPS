@@ -1,151 +1,89 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { motion } from "framer-motion"
-import { CreditCard, BadgeIndianRupee, Check, ShieldCheck, HelpCircle, ArrowRight, Loader2 } from "lucide-react"
-import { feeStructureService } from "@/lib/api"
-import Link from "next/link"
+import { useEffect, useState } from "react";
+import Link from "next/link";
 
-export default function FeesPublicPage() {
-    const [feeStructure, setFeeStructure] = useState<any[]>([])
-    const [isLoading, setIsLoading] = useState(true)
+interface FeePlan { id: string; label: string; effective_from: string | null; effective_until: string | null }
+interface FeeItem { fee_plan_id: string; fee_head: string; frequency: string; amount_paise: number; due_note: string | null }
 
-    useEffect(() => {
-        const fetchStructure = async () => {
-            try {
-                const res = await feeStructureService.getAll()
-                setFeeStructure(res.data.data)
-            } catch (error) {
-                console.error("Failed to fetch fee structure")
-            } finally {
-                setIsLoading(false)
-            }
-        }
-        fetchStructure()
-    }, [])
+export default function FeesPage() {
+  const [plans, setPlans] = useState<FeePlan[]>([]);
+  const [items, setItems] = useState<FeeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-    return (
-        <div className="min-h-screen bg-slate-50">
-            <header className="bg-primary pt-32 pb-24 px-6 relative overflow-hidden">
-                <div className="absolute inset-0 opacity-10">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-gold-500/20 via-transparent to-transparent" />
-                </div>
-                <div className="max-w-7xl mx-auto relative z-10 text-center">
-                    <motion.h1 
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="text-4xl md:text-6xl font-heading font-black text-white mb-6 uppercase tracking-tighter italic"
-                    >
-                        Fee <span className="text-gold-500">Structure</span>
-                    </motion.h1>
-                    <p className="text-white/70 max-w-2xl mx-auto font-medium text-sm md:text-base">Transparent and merit-based education at SKP Sainik Public School. Invest in your cadet's future today.</p>
-                </div>
-            </header>
+  useEffect(() => {
+    fetch("/api/v1/public/directory?kind=fees")
+      .then((res) => (res.ok ? (res.json() as Promise<any>) : Promise.reject()))
+      .then((json) => {
+        setPlans(json.plans ?? []);
+        setItems(json.items ?? []);
+      })
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
+  }, []);
 
-            <main className="max-w-6xl mx-auto px-6 py-16">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
-                    {/* Fee Table or Loading */}
-                    <div className="lg:col-span-2 space-y-8">
-                        <section className="bg-white rounded-[3rem] border border-slate-200 shadow-sm overflow-hidden min-h-[400px] flex flex-col">
-                            <div className="p-10 border-b border-slate-50">
-                                <h3 className="text-2xl font-heading font-black text-primary uppercase italic">Academic Session 2026-27</h3>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Class-wise fee distribution for new and existing students.</p>
-                            </div>
-                            
-                            {isLoading ? (
-                                <div className="flex-grow flex items-center justify-center">
-                                    <Loader2 className="animate-spin text-gold-500" size={40} />
-                                </div>
-                            ) : feeStructure.length > 0 ? (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left">
-                                        <thead className="bg-slate-50">
-                                            <tr>
-                                                <th className="px-10 py-6 text-[10px] font-black text-slate-400 uppercase tracking-widest">Class / Grade</th>
-                                                <th className="px-10 py-6 text-[10px] font-black text-slate-400 uppercase tracking-widest">Fee Component</th>
-                                                <th className="px-10 py-6 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Amount (₹)</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-50 font-medium">
-                                            {feeStructure.map((row, i) => (
-                                                <tr key={i} className="hover:bg-slate-50/50 transition-colors">
-                                                    <td className="px-10 py-6 font-bold text-primary">{row.className}</td>
-                                                    <td className="px-10 py-6 text-slate-500 text-sm">{row.feeType}</td>
-                                                    <td className="px-10 py-6 text-right font-heading font-black text-primary italic">₹{row.amount.toLocaleString()}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            ) : (
-                                <div className="flex-grow flex items-center justify-center text-slate-400 italic text-sm font-medium">
-                                    No fee structure information available currently.
-                                </div>
-                            )}
-                        </section>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div className="p-8 bg-gold-500/10 border border-gold-500/20 rounded-[2rem]">
-                                <ShieldCheck className="text-gold-500 mb-4" size={32} />
-                                <h4 className="text-primary font-black uppercase text-sm mb-2 italic">Secure Payments</h4>
-                                <p className="text-slate-600 text-xs font-medium leading-relaxed">All transactions are processed through encrypted gateways. Receipts are generated instantly for your records.</p>
-                            </div>
-                            <div className="p-8 bg-primary text-white rounded-[2rem]">
-                                <HelpCircle className="text-gold-500 mb-4" size={32} />
-                                <h4 className="text-white font-black uppercase text-sm mb-2 italic">Fee Concessions</h4>
-                                <p className="text-white/60 text-xs font-medium leading-relaxed">Concessions are available for siblings and meritorious students. Contact the admin office for details.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Pay Section */}
-                    <aside className="space-y-8">
-                        <motion.div 
-                            initial={{ opacity: 0, scale: 0.9 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            className="bg-primary rounded-[3rem] p-10 text-center relative overflow-hidden"
-                        >
-                            <div className="absolute top-0 right-0 p-8 text-gold-500 opacity-10">
-                                <CreditCard size={120} />
-                            </div>
-                            <div className="relative z-10">
-                                <h3 className="text-2xl font-heading font-black text-white italic uppercase mb-4">Online Payment</h3>
-                                <p className="text-white/60 text-sm mb-8 font-medium">Quickly settle your cadet's dues through our secure portal.</p>
-                                <Link href="/pay-fees">
-                                    <button className="w-full py-5 bg-gold-500 text-primary font-black text-xs uppercase tracking-[0.2em] rounded-2xl hover:bg-gold-400 transition-all shadow-xl shadow-gold-500/20 mb-4 flex items-center justify-center gap-2 group">
-                                        Pay Fees Now <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                                    </button>
-                                </Link>
-                                <p className="text-[10px] text-white/40 font-black uppercase tracking-widest italic">Supports Cards, UPI, Netbanking</p>
-                            </div>
-                        </motion.div>
-
-                        <div className="bg-white rounded-[3rem] border border-slate-200 p-10 space-y-6">
-                            <h4 className="text-xs font-black text-primary uppercase italic tracking-widest border-b border-slate-50 pb-4">Required Documents</h4>
-                            <ul className="space-y-4">
-                                <li className="flex items-start gap-4">
-                                    <div className="mt-1 w-5 h-5 bg-green-100 flex items-center justify-center text-green-600 rounded-full flex-shrink-0">
-                                        <Check size={12} strokeWidth={3} />
-                                    </div>
-                                    <div>
-                                        <p className="text-xs font-bold text-primary">Admission Receipt</p>
-                                        <p className="text-[10px] text-slate-400 font-medium">For new enrollments.</p>
-                                    </div>
-                                </li>
-                                <li className="flex items-start gap-4">
-                                    <div className="mt-1 w-5 h-5 bg-green-100 flex items-center justify-center text-green-600 rounded-full flex-shrink-0">
-                                        <Check size={12} strokeWidth={3} />
-                                    </div>
-                                    <div>
-                                        <p className="text-xs font-bold text-primary">Previous Fee Slip</p>
-                                        <p className="text-[10px] text-slate-400 font-medium">For monthly clearances.</p>
-                                    </div>
-                                </li>
-                            </ul>
-                        </div>
-                    </aside>
-                </div>
-            </main>
+  return (
+    <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="font-heading text-3xl font-bold text-[#183451]">Published Fee Structure</h1>
+            <p className="mt-2 text-slate-600">
+              Only approved class-wise fee schedules are shown here. Individual student dues are strictly private after sign-in.
+            </p>
+          </div>
+          <Link href="/pay-fees" className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
+            Fee Payment Info
+          </Link>
         </div>
-    )
+
+        {loading ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">Loading fee schedules...</div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900">Could not load fee schedules right now.</div>
+        ) : plans.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+            No approved fee schedules are published online yet. Please contact the school office for current session fees.
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {plans.map((plan) => {
+              const planItems = items.filter((i) => i.fee_plan_id === plan.id);
+              return (
+                <section key={plan.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div className="border-b border-slate-200 bg-[#f3f6fa] px-5 py-3">
+                    <h2 className="font-heading text-lg font-bold text-[#183451]">{plan.label}</h2>
+                  </div>
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-100 text-slate-600">
+                      <tr>
+                        <th className="px-5 py-2.5 font-semibold">Fee head</th>
+                        <th className="px-5 py-2.5 font-semibold">Frequency</th>
+                        <th className="px-5 py-2.5 text-right font-semibold">Amount (INR)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {planItems.map((it, idx) => (
+                        <tr key={idx}>
+                          <td className="px-5 py-3 font-medium">
+                            {it.fee_head}
+                            {it.due_note && <span className="block text-xs text-slate-500">{it.due_note}</span>}
+                          </td>
+                          <td className="px-5 py-3 capitalize">{it.frequency.replace("_", " ")}</td>
+                          <td className="px-5 py-3 text-right font-semibold">
+                            ₹{(it.amount_paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }

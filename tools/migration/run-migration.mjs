@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Safe Phase 2 Migration Rehearsal & Reconciliation CLI (outside public web bundle).
+ * Safe Provider-Neutral Migration Rehearsal & Reconciliation CLI (outside public web bundle).
+ * Neon snapshot adapter retired in Phase 3 (no Neon data migration required by owner decision).
  *
  * Modes:
  *   --mode=dry-run     (default) Read inputs, validate, emit sanitised plan summary. ZERO writes!
@@ -17,17 +18,15 @@ import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { assertTargetSafeForWrite } from './target-guard.mjs';
 import { parseVidyaoneCsv } from './vidyaone-adapter.mjs';
-import { parseNeonSnapshot } from './neon-adapter.mjs';
 import { buildMigrationPlan, buildSanitisedSummary } from './reconcile-engine.mjs';
 
 function parseArgs(argv) {
-  const args = { mode: 'dry-run', confirmDisposable: '', targetUrl: '', vidyaoneCsv: '', neonJson: '', outSummary: '', syntheticScale: 0, failAtGroup: 0, resumeFromGroup: 0 };
+  const args = { mode: 'dry-run', confirmDisposable: '', targetUrl: '', vidyaoneCsv: '', outSummary: '', syntheticScale: 0, failAtGroup: 0, resumeFromGroup: 0 };
   for (const a of argv) {
     if (a.startsWith('--mode=')) args.mode = a.slice(7);
     else if (a.startsWith('--confirm-disposable=')) args.confirmDisposable = a.slice(21);
     else if (a.startsWith('--target-url=')) args.targetUrl = a.slice(13);
     else if (a.startsWith('--vidyaone-csv=')) args.vidyaoneCsv = a.slice(15);
-    else if (a.startsWith('--neon-json=')) args.neonJson = a.slice(12);
     else if (a.startsWith('--out-summary=')) args.outSummary = a.slice(14);
     else if (a.startsWith('--synthetic-scale=')) args.syntheticScale = Number.parseInt(a.slice(18), 10) || 0;
     else if (a.startsWith('--fail-at-group=')) args.failAtGroup = Number.parseInt(a.slice(16), 10) || 0;
@@ -52,14 +51,13 @@ export function generateSyntheticRoster(count = 50) {
   lines.push('99901,SR-99901,Rejected Missing Class,Parent,12/05/2015,male,9000099901,Addr,Salempur,UP,274509,,A,2025-04-01,,,');
   lines.push('00001,SR-00001,Duplicate Row,Parent,2015-04-12,male,9000000001,Addr,Salempur,UP,274509,Nursery,A,2025-04-01,,,');
 
-  const neon = {
-    users: [{ id: 501, name: 'आरव शर्मा (Synthetic)', email: 'synth@local.test', phone: '9000000001', role: 'student', password: 'DROP_ME_HASH' }],
-    students: [{ id: 901, userId: 501, admissionNo: '00001', class: 'LKG', section: 'B', parentName: 'Synthetic Parent', dob: '2015-04-12' }],
-    attendance: [{ studentId: 901, status: 'present' }, { studentId: 901, status: 'absent' }],
-    results: [{ studentId: 901, marks: 0, total: 100 }, { studentId: 901, marks: null, outcome: 'absent', total: 100 }],
-    fees: [{ studentId: 901, amount: 1500, status: 'paid' }],
-  };
-  return { csvText: lines.join('\n'), neon };
+  // Provider-neutral overlapping synthetic secondary fixture (tests cross-source conflict detection,
+  // zero receipt minting, and credential stripping without tying tests to any legacy vendor).
+  const secondaryCsv = [
+    header,
+    '00001,SR-SEC-00001,"आरव शर्मा (Synthetic)",Synthetic Parent,2015-04-12,male,9000000001,Alt Street,Salempur,Uttar Pradesh,274509,LKG,B,2025-04-01,EXCLUDED_CAT,EXCLUDED_REL,0000-0000-0000',
+  ].join('\n');
+  return { csvText: lines.join('\n'), secondaryCsv };
 }
 
 async function main() {
@@ -75,29 +73,25 @@ async function main() {
   }
 
   let vidRes;
-  let neonRes = { ok: true, rows: [], feeEvidence: { receiptsMinted: 0 }, historicalAcademics: {} };
+  let secondaryRows = [];
 
   if (args.syntheticScale > 0) {
     const syn = generateSyntheticRoster(args.syntheticScale);
     vidRes = parseVidyaoneCsv(syn.csvText, { sourceSession: '2026-27' });
-    neonRes = parseNeonSnapshot(syn.neon, { sourceSession: 'legacy_neon' });
+    const secRes = parseVidyaoneCsv(syn.secondaryCsv, { sourceSession: 'secondary_synthetic' });
+    secondaryRows = secRes.rows.map((r) => ({ ...r, sourceSystem: 'manual_csv', sourceKey: `sec:${r.sourceKey}` }));
   } else if (args.vidyaoneCsv) {
     const text = fs.readFileSync(path.resolve(args.vidyaoneCsv), 'utf8');
     vidRes = parseVidyaoneCsv(text, { sourceSession: '2026-27' });
-    if (args.neonJson) {
-      const neonObj = JSON.parse(fs.readFileSync(path.resolve(args.neonJson), 'utf8'));
-      neonRes = parseNeonSnapshot(neonObj, { sourceSession: 'legacy_neon' });
-    }
   } else {
     throw new Error('Provide --vidyaone-csv=<path> or --synthetic-scale=<N>.');
   }
 
-  if (!vidRes.ok) throw new Error(`VIDYAOne parse failed (${vidRes.code}): ${vidRes.message}`);
-  if (!neonRes.ok) throw new Error(`Neon snapshot failed (${neonRes.code}): ${neonRes.message}`);
+  if (!vidRes.ok) throw new Error(`School CSV parse failed (${vidRes.code}): ${vidRes.message}`);
 
   const plan = buildMigrationPlan({
     vidyaoneRows: vidRes.rows,
-    neonRows: neonRes.rows,
+    secondaryRows,
     checkpointSize: 50,
   });
 
@@ -107,8 +101,7 @@ async function main() {
     writesExecuted: 0,
     excludedSensitiveHeaders: vidRes.excludedHeaders,
     vidyaoneDigest: vidRes.digest,
-    neonDigest: neonRes.digest || null,
-    legacyFeeReceiptsMinted: neonRes.feeEvidence?.receiptsMinted ?? 0,
+    legacyFeeReceiptsMinted: 0,
     durationMs: elapsedMs,
     peakRssMB: Math.round(process.memoryUsage().rss / 1024 / 1024),
   });

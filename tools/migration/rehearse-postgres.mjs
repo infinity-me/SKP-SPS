@@ -19,7 +19,6 @@ import { performance } from 'node:perf_hooks';
 import { createClient } from '../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
 import { assertTargetSafeForWrite } from './target-guard.mjs';
 import { parseVidyaoneCsv } from './vidyaone-adapter.mjs';
-import { parseNeonSnapshot } from './neon-adapter.mjs';
 import { buildMigrationPlan, buildSanitisedSummary } from './reconcile-engine.mjs';
 import { generateSyntheticRoster } from './run-migration.mjs';
 
@@ -86,14 +85,15 @@ async function main() {
     return { students: st.count ?? 0, enrolments: en.count ?? 0, crosswalks: cw.count ?? 0, guardians: gu.count ?? 0, payments: py.count ?? 0, receipts: rc.count ?? 0 };
   }
 
-  // Generate 60-pupil synthetic roster (2 checkpoint groups of 30) + deliberate rejected + duplicate + Neon overlap
+  // Generate 60-pupil synthetic roster (2 checkpoint groups of 30) + deliberate rejected + duplicate + secondary overlap
   const syn = generateSyntheticRoster(60);
   const vRes = parseVidyaoneCsv(syn.csvText, { sourceSession: `REH-${stamp}` });
-  const nRes = parseNeonSnapshot(syn.neon, { sourceSession: `NEON-${stamp}` });
-  assert(vRes.ok && nRes.ok, 'Adapter parse failed');
+  const secRes = parseVidyaoneCsv(syn.secondaryCsv, { sourceSession: `SEC-${stamp}` });
+  assert(vRes.ok && secRes.ok, 'Adapter parse failed');
+  const secondaryRows = secRes.rows.map((r) => ({ ...r, sourceSystem: 'manual_csv', sourceKey: `sec:${r.sourceKey}` }));
 
   const beforeDry = await snapshotCounts();
-  const plan = buildMigrationPlan({ vidyaoneRows: vRes.rows, neonRows: nRes.rows, checkpointSize: 30 });
+  const plan = buildMigrationPlan({ vidyaoneRows: vRes.rows, secondaryRows, checkpointSize: 30 });
   const afterDry = await snapshotCounts();
   assert(JSON.stringify(beforeDry) === JSON.stringify(afterDry), 'Dry run mutated database!');
 

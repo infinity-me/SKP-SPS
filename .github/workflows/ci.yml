@@ -2,7 +2,7 @@ name: SKP School OS 2.0 CI
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**']
   pull_request:
 
 jobs:
@@ -27,6 +27,8 @@ jobs:
         run: node --test frontend/tests/p16-admin-and-bootstrap.test.mjs
       - name: Run plain-language office labels, i18n, date/IST, and audit redaction tests
         run: node --test frontend/tests/office-labels-and-ui.test.mjs
+      - name: Run Phase 3 asset size, SVG safety, CMS guard, and Neon retirement tests
+        run: node --test frontend/tests/phase3-assets-blocks-and-neon.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 

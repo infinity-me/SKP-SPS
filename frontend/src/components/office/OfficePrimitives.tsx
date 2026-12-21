@@ -381,7 +381,7 @@ export function PrintHeader({
       )}
       <div className="flex items-center gap-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/images/logo.png" alt="" className="h-14 w-14 object-contain" />
+        <img src="/brand/logo.svg?v=3" alt="" className="h-14 w-14 object-contain" />
         <div className="flex-1 min-w-0">
           <p className="text-lg font-bold leading-tight">{schoolName}</p>
           <p className="text-xs leading-snug">{address || CONFIRMED_ADDRESS_FALLBACK}</p>
