@@ -4,6 +4,15 @@
 
 \set ON_ERROR_STOP on
 
+DO $$
+BEGIN
+  IF COALESCE(current_setting('skp.allow_synthetic_tests', true), '') <> 'yes' THEN
+    RAISE EXCEPTION 'SAFETY_ABORT: Set skp.allow_synthetic_tests = yes on a disposable local database only.';
+  END IF;
+END $$;
+
+BEGIN;
+
 -- 1. Verify the 2 duplicate indexes are gone and zero anon write / auth DELETE grants exist
 DO $$
 DECLARE
@@ -45,6 +54,7 @@ DECLARE
   v_yr uuid;
   v_cls uuid;
   v_sec uuid;
+  v_auth uuid := gen_random_uuid();
   v_prof uuid;
   v_app1 uuid;
   v_app2 uuid;
@@ -88,8 +98,10 @@ BEGIN
   VALUES (v_school, 'P3C1', 'P3 Class', 99) RETURNING id INTO v_cls;
   INSERT INTO public.sections (school_id, class_id, name, capacity)
   VALUES (v_school, v_cls, 'A', 10) RETURNING id INTO v_sec;
-  INSERT INTO public.profiles (display_name, status)
-  VALUES ('P3 Synthetic Officer', 'active') RETURNING id INTO v_prof;
+  INSERT INTO auth.users (id, email)
+  VALUES (v_auth, 'officer@p3.test');
+  INSERT INTO public.profiles (auth_user_id, display_name, status)
+  VALUES (v_auth, 'P3 Synthetic Officer', 'active') RETURNING id INTO v_prof;
 
   -- Last-seat quota lock (total_seats = 1)
   INSERT INTO public.seat_quotas (school_id, academic_year_id, class_id, total_seats)
@@ -166,3 +178,5 @@ BEGIN
 
   RAISE NOTICE 'P3_PASS [2]: Versioning, reserved slugs, last-seat race, hold release, unpaid block, idempotent conversion, visit lock, and store stock lock verified.';
 END $$;
+
+ROLLBACK;
