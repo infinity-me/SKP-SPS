@@ -16,7 +16,7 @@
  *  - Prevents duplicate profiles/memberships and guides append-only audit recording.
  */
 
-import { createClient } from '../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+// Dynamic import inside `--apply` keeps `--dry-run` and unit tests zero-dependency!
 
 export function evaluateFirstAdminLock({ existingActiveAdminCount, recoveryOverride, reason }) {
   if (existingActiveAdminCount > 0 && !recoveryOverride) {
@@ -105,11 +105,11 @@ if (isDirectRun) {
     process.exit(1);
   }
 
-  const supabase = createClient(supabaseUrl, secretKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
   (async () => {
+    const { createClient } = await import('../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs');
+    const supabase = createClient(supabaseUrl, secretKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
     const { data: school, error: schoolErr } = await supabase
       .from('schools')
       .select('id, slug')
