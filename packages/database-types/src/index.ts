@@ -752,13 +752,17 @@ export type Database = {
       enrolments: {
         Row: {
           academic_year_id: string
+          branch_id: string | null
+          class_id: string | null
           created_at: string
           effective_from: string
           effective_to: string | null
+          exit_reason: string | null
           id: string
           roll_no: number | null
           school_id: string
           section_id: string
+          source_enrolment_id: string | null
           status: string
           student_id: string
           updated_at: string
@@ -767,13 +771,17 @@ export type Database = {
         ComputedFields: never
         Insert: {
           academic_year_id: string
+          branch_id?: string | null
+          class_id?: string | null
           created_at?: string
           effective_from: string
           effective_to?: string | null
+          exit_reason?: string | null
           id?: string
           roll_no?: number | null
           school_id: string
           section_id: string
+          source_enrolment_id?: string | null
           status?: string
           student_id: string
           updated_at?: string
@@ -781,13 +789,17 @@ export type Database = {
         }
         Update: {
           academic_year_id?: string
+          branch_id?: string | null
+          class_id?: string | null
           created_at?: string
           effective_from?: string
           effective_to?: string | null
+          exit_reason?: string | null
           id?: string
           roll_no?: number | null
           school_id?: string
           section_id?: string
+          source_enrolment_id?: string | null
           status?: string
           student_id?: string
           updated_at?: string
@@ -1114,8 +1126,11 @@ export type Database = {
           evidence_object_key: string | null
           guardian_id: string
           id: string
+          notes_private: string | null
           relationship: string
+          revoke_reason: string | null
           revoked_at: string | null
+          revoked_by: string | null
           school_id: string
           scopes: string[]
           starts_at: string
@@ -1131,8 +1146,11 @@ export type Database = {
           evidence_object_key?: string | null
           guardian_id: string
           id?: string
+          notes_private?: string | null
           relationship: string
+          revoke_reason?: string | null
           revoked_at?: string | null
+          revoked_by?: string | null
           school_id: string
           scopes?: string[]
           starts_at?: string
@@ -1147,8 +1165,11 @@ export type Database = {
           evidence_object_key?: string | null
           guardian_id?: string
           id?: string
+          notes_private?: string | null
           relationship?: string
+          revoke_reason?: string | null
           revoked_at?: string | null
+          revoked_by?: string | null
           school_id?: string
           scopes?: string[]
           starts_at?: string
@@ -1184,39 +1205,54 @@ export type Database = {
       guardians: {
         Row: {
           created_at: string
+          custody_restrictions: string | null
           email_candidate: string | null
           full_name: string
           id: string
           phone_candidate: string | null
           profile_id: string | null
+          rejection_reason: string | null
+          relationship_hint: string | null
           school_id: string
           updated_at: string
           verification_status: string
+          verified_at: string | null
+          verified_by: string | null
           version: number
         }
         ComputedFields: never
         Insert: {
           created_at?: string
+          custody_restrictions?: string | null
           email_candidate?: string | null
           full_name: string
           id?: string
           phone_candidate?: string | null
           profile_id?: string | null
+          rejection_reason?: string | null
+          relationship_hint?: string | null
           school_id: string
           updated_at?: string
           verification_status?: string
+          verified_at?: string | null
+          verified_by?: string | null
           version?: number
         }
         Update: {
           created_at?: string
+          custody_restrictions?: string | null
           email_candidate?: string | null
           full_name?: string
           id?: string
           phone_candidate?: string | null
           profile_id?: string | null
+          rejection_reason?: string | null
+          relationship_hint?: string | null
           school_id?: string
           updated_at?: string
           verification_status?: string
+          verified_at?: string | null
+          verified_by?: string | null
           version?: number
         }
         Relationships: [
@@ -1687,50 +1723,98 @@ export type Database = {
       }
       migration_batches: {
         Row: {
+          checkpoint_group: number
           checksum_sha256: string
           committed_at: string | null
+          conflict_count: number
+          create_count: number
           created_at: string
           created_by: string
           created_count: number
+          duplicate_count: number
+          excluded_count: number
           id: string
+          link_count: number
+          mapping_version: string | null
           matched_count: number
+          mode: string
+          plan_digest: string | null
+          reject_count: number
           rejected_count: number
           school_id: string
+          snapshot_taken_at: string | null
           source: string
+          source_session: string | null
           status: string
+          summary_json: NonNullable<Json>
+          target_schema_version: string | null
           total_rows: number
+          unchanged_count: number
           unresolved_count: number
+          update_count: number
         }
         ComputedFields: never
         Insert: {
+          checkpoint_group?: number
           checksum_sha256: string
           committed_at?: string | null
+          conflict_count?: number
+          create_count?: number
           created_at?: string
           created_by: string
           created_count?: number
+          duplicate_count?: number
+          excluded_count?: number
           id?: string
+          link_count?: number
+          mapping_version?: string | null
           matched_count?: number
+          mode?: string
+          plan_digest?: string | null
+          reject_count?: number
           rejected_count?: number
           school_id: string
+          snapshot_taken_at?: string | null
           source: string
+          source_session?: string | null
           status?: string
+          summary_json?: NonNullable<Json>
+          target_schema_version?: string | null
           total_rows?: number
+          unchanged_count?: number
           unresolved_count?: number
+          update_count?: number
         }
         Update: {
+          checkpoint_group?: number
           checksum_sha256?: string
           committed_at?: string | null
+          conflict_count?: number
+          create_count?: number
           created_at?: string
           created_by?: string
           created_count?: number
+          duplicate_count?: number
+          excluded_count?: number
           id?: string
+          link_count?: number
+          mapping_version?: string | null
           matched_count?: number
+          mode?: string
+          plan_digest?: string | null
+          reject_count?: number
           rejected_count?: number
           school_id?: string
+          snapshot_taken_at?: string | null
           source?: string
+          source_session?: string | null
           status?: string
+          summary_json?: NonNullable<Json>
+          target_schema_version?: string | null
           total_rows?: number
+          unchanged_count?: number
           unresolved_count?: number
+          update_count?: number
         }
         Relationships: [
           {
@@ -1749,36 +1833,152 @@ export type Database = {
           },
         ]
       }
+      migration_mapping_versions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          digest_sha256: string
+          id: string
+          mapping_json: NonNullable<Json>
+          school_id: string
+          source_system: string
+          version_tag: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          digest_sha256: string
+          id?: string
+          mapping_json: NonNullable<Json>
+          school_id: string
+          source_system: string
+          version_tag: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          digest_sha256?: string
+          id?: string
+          mapping_json?: NonNullable<Json>
+          school_id?: string
+          source_system?: string
+          version_tag?: string
+        }
+        Relationships: []
+      }
+      migration_merge_reviews: {
+        Row: {
+          applied_at: string | null
+          approved_at: string | null
+          approved_by: string | null
+          created_at: string
+          dependency_preview: NonNullable<Json>
+          id: string
+          proposed_by: string
+          reason: string
+          reverted_at: string | null
+          school_id: string
+          source_student_id: string
+          status: string
+          target_student_id: string
+          updated_at: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          applied_at?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          created_at?: string
+          dependency_preview?: NonNullable<Json>
+          id?: string
+          proposed_by: string
+          reason: string
+          reverted_at?: string | null
+          school_id: string
+          source_student_id: string
+          status?: string
+          target_student_id: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          applied_at?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          created_at?: string
+          dependency_preview?: NonNullable<Json>
+          id?: string
+          proposed_by?: string
+          reason?: string
+          reverted_at?: string | null
+          school_id?: string
+          source_student_id?: string
+          status?: string
+          target_student_id?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: []
+      }
       migration_staging_rows: {
         Row: {
           batch_id: string
+          checkpoint_group: number | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_reason: string | null
+          decision_status: string
+          field_errors: NonNullable<Json>
           id: string
           raw_data: NonNullable<Json>
           reason: string | null
           row_hash: string
           school_id: string
           source_key: string
+          source_session: string
+          target_student_id: string | null
+          terminal_label: string | null
           validation_status: string
         }
         ComputedFields: never
         Insert: {
           batch_id: string
+          checkpoint_group?: number | null
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_reason?: string | null
+          decision_status?: string
+          field_errors?: NonNullable<Json>
           id?: string
           raw_data: NonNullable<Json>
           reason?: string | null
           row_hash: string
           school_id: string
           source_key: string
+          source_session?: string
+          target_student_id?: string | null
+          terminal_label?: string | null
           validation_status: string
         }
         Update: {
           batch_id?: string
+          checkpoint_group?: number | null
+          decided_at?: string | null
+          decided_by?: string | null
+          decision_reason?: string | null
+          decision_status?: string
+          field_errors?: NonNullable<Json>
           id?: string
           raw_data?: NonNullable<Json>
           reason?: string | null
           row_hash?: string
           school_id?: string
           source_key?: string
+          source_session?: string
+          target_student_id?: string | null
+          terminal_label?: string | null
           validation_status?: string
         }
         Relationships: [
@@ -3202,19 +3402,165 @@ export type Database = {
           },
         ]
       }
+      source_crosswalks: {
+        Row: {
+          batch_id: string | null
+          created_at: string
+          field_provenance: NonNullable<Json>
+          id: string
+          school_id: string
+          source_entity: string
+          source_id: string
+          source_session: string
+          source_system: string
+          target_id: string
+          target_table: string
+        }
+        ComputedFields: never
+        Insert: {
+          batch_id?: string | null
+          created_at?: string
+          field_provenance?: NonNullable<Json>
+          id?: string
+          school_id: string
+          source_entity: string
+          source_id: string
+          source_session?: string
+          source_system: string
+          target_id: string
+          target_table: string
+        }
+        Update: {
+          batch_id?: string | null
+          created_at?: string
+          field_provenance?: NonNullable<Json>
+          id?: string
+          school_id?: string
+          source_entity?: string
+          source_id?: string
+          source_session?: string
+          source_system?: string
+          target_id?: string
+          target_table?: string
+        }
+        Relationships: []
+      }
+      student_documents: {
+        Row: {
+          archived_at: string | null
+          byte_size: number
+          created_at: string
+          doc_type: string
+          file_name: string
+          id: string
+          mime_type: string
+          object_key: string
+          scan_status: string
+          school_id: string
+          sha256_hex: string
+          student_id: string
+          updated_at: string
+          uploaded_by: string | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          archived_at?: string | null
+          byte_size: number
+          created_at?: string
+          doc_type: string
+          file_name: string
+          id?: string
+          mime_type: string
+          object_key: string
+          scan_status?: string
+          school_id: string
+          sha256_hex: string
+          student_id: string
+          updated_at?: string
+          uploaded_by?: string | null
+          version?: number
+        }
+        Update: {
+          archived_at?: string | null
+          byte_size?: number
+          created_at?: string
+          doc_type?: string
+          file_name?: string
+          id?: string
+          mime_type?: string
+          object_key?: string
+          scan_status?: string
+          school_id?: string
+          sha256_hex?: string
+          student_id?: string
+          updated_at?: string
+          uploaded_by?: string | null
+          version?: number
+        }
+        Relationships: []
+      }
+      student_events: {
+        Row: {
+          actor_profile_id: string | null
+          effective_date: string | null
+          event_type: string
+          id: string
+          idempotency_key: string | null
+          occurred_at: string
+          reason: string | null
+          redacted_diff: NonNullable<Json>
+          school_id: string
+          student_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_profile_id?: string | null
+          effective_date?: string | null
+          event_type: string
+          id?: string
+          idempotency_key?: string | null
+          occurred_at?: string
+          reason?: string | null
+          redacted_diff?: NonNullable<Json>
+          school_id: string
+          student_id: string
+        }
+        Update: {
+          actor_profile_id?: string | null
+          effective_date?: string | null
+          event_type?: string
+          id?: string
+          idempotency_key?: string | null
+          occurred_at?: string
+          reason?: string | null
+          redacted_diff?: NonNullable<Json>
+          school_id?: string
+          student_id?: string
+        }
+        Relationships: []
+      }
       students: {
         Row: {
           address_json: Json | null
+          admission_date: string | null
           admission_no: string
+          admission_source: string | null
           branch_id: string | null
+          contacts_json: NonNullable<Json>
           created_at: string
           dob: string | null
           external_refs: NonNullable<Json>
           full_name: string
           gender: string | null
           id: string
+          leaving_date: string | null
+          leaving_reason: string | null
+          merged_into_student_id: string | null
+          previous_school: string | null
           profile_id: string | null
           school_id: string
+          sr_no: string | null
           status: string
           updated_at: string
           version: number
@@ -3222,32 +3568,48 @@ export type Database = {
         ComputedFields: never
         Insert: {
           address_json?: Json | null
+          admission_date?: string | null
           admission_no: string
+          admission_source?: string | null
           branch_id?: string | null
+          contacts_json?: NonNullable<Json>
           created_at?: string
           dob?: string | null
           external_refs?: NonNullable<Json>
           full_name: string
           gender?: string | null
           id?: string
+          leaving_date?: string | null
+          leaving_reason?: string | null
+          merged_into_student_id?: string | null
+          previous_school?: string | null
           profile_id?: string | null
           school_id: string
+          sr_no?: string | null
           status?: string
           updated_at?: string
           version?: number
         }
         Update: {
           address_json?: Json | null
+          admission_date?: string | null
           admission_no?: string
+          admission_source?: string | null
           branch_id?: string | null
+          contacts_json?: NonNullable<Json>
           created_at?: string
           dob?: string | null
           external_refs?: NonNullable<Json>
           full_name?: string
           gender?: string | null
           id?: string
+          leaving_date?: string | null
+          leaving_reason?: string | null
+          merged_into_student_id?: string | null
+          previous_school?: string | null
           profile_id?: string | null
           school_id?: string
+          sr_no?: string | null
           status?: string
           updated_at?: string
           version?: number
@@ -3499,6 +3861,32 @@ export type Database = {
           request_id: string
           role_code: string
           school_id: string
+        }[]
+      }
+      registry_approve_student_merge: {
+        Args: { p_reason: string; p_review_id: string; p_school_id: string }
+        Returns: Json
+      }
+      registry_get_roster_as_of: {
+        Args: {
+          p_academic_year_id?: string | null
+          p_as_of: string
+          p_school_id: string
+          p_section_id?: string | null
+        }
+        Returns: {
+          academic_year_id: string
+          admission_no: string
+          class_id: string | null
+          effective_from: string
+          effective_to: string | null
+          enrolment_id: string
+          enrolment_status: string
+          full_name: string
+          roll_no: number | null
+          section_id: string
+          student_id: string
+          student_status: string
         }[]
       }
       revoke_my_other_sessions: {

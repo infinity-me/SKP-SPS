@@ -58,6 +58,23 @@ Reconciled against baseline commit `67681a9e7587f637471e8567d893f751a06cc721`.
 | `GET /api/v1/admin/roles` | `roles.assign` \| `audit.read` \| `settings.manage` + **`aal2`** | Effective roles/permissions from DB + MFA & SoD rules |
 | `GET /api/v1/admin/audit` | `audit.read` + **`aal2`** | Append-only redacted rows via `public.get_admin_audit_events()` |
 | `GET / PATCH /api/v1/admin/settings-flags` | `settings.manage` + **`aal2`** + CSRF on write | Feature flags & notification defaults (external delivery locked in staging) |
+
+## Phase 2 Canonical Student Registry Endpoints & Pages (`frontend/`, branch `phase2/registry-migration`)
+
+| Route | Auth / MFA / CSRF | Purpose / Status |
+| :--- | :--- | :--- |
+| `GET /api/v1/registry/overview` | `students.read` \| `records.read_all` \| `records.write_registry` \| `guardians.verify` | Active session/branch context, scoped counts, academic refs, capabilities (`private, no-store`) |
+| `GET / POST /api/v1/registry/students` | Read above / `records.write_registry` \| `students.create` + CSRF | Paginated RLS-scoped directory (`X-Registry-Search` keeps PII off URL logs); enrol WITHOUT Auth + `Idempotency-Key` |
+| `GET / PATCH /api/v1/registry/students/[id]` | Scoped read / write (+ **`aal2`** for exits/archival) + CSRF | Full record w/ field-level redaction, optimistic `version` lock, lifecycle transitions, append-only timeline |
+| `POST /api/v1/registry/students/[id]/placement` | `records.write_registry` + CSRF | Midyear section/roll change preserving prior roster & same-day transfer support |
+| `GET /api/v1/registry/guardians` | `guardians.verify` \| `records.write_registry` | Global guardian verification queue & active/revoked link history |
+| `GET / POST / PATCH /api/v1/registry/students/[id]/guardians` | `guardians.verify` \| `records.write_registry` (+ **`aal2`** on verify/restrict/revoke) | Add unverified candidate; verify/restrict/revoke link (updates `/api/v1/me/children` immediately) |
+| `GET / POST /api/v1/registry/students/[id]/documents` | Scoped read / `records.write_registry` + **`aal2`** | Private `student-documents` metadata + `60s` signed download URL (zero public pupil URLs) |
+| `POST /api/v1/registry/transitions` | `records.write_registry` (+ **`aal2`** on `dry_run: false`) | Dry-run preview & idempotent promote/retain/transfer/graduate/withdraw batch |
+| `GET / POST / PATCH /api/v1/registry/merges` | `records.write_registry` + **`aal2`** + maker-checker | Propose & independently approve duplicate merge (blocks financial merges w/ invoices) |
+| `GET / POST /api/v1/registry/imports` | `records.write_registry` + CSRF | Template download + RFC 4180 zero-write dry run (8 labels); live writes locked `403 LIVE_IMPORT_DISABLED` |
+| `GET /api/v1/registry/reports` | Scoped read (`students.export` + **`aal2`** for CSV) | `admission_register`, `class_roster` (`asOf`), `withdrawals`, `missing_documents`, `migration_exceptions`; formula-safe CSV |
+| `/staff/registry` (`new`, `[id]`, `guardians`, `transitions`, `imports`, `reports`) | Protected SSR prefix `/staff` (`private, no-store`) | Canonical bilingual-ready operational UI (compat banner links from `/admin/students`) |
 | `/admin/setup` | Protected SSR + `aal2` API | Live 12-step Institution Setup Checklist UI |
 | `/admin/institution` | Protected SSR + `aal2` API | Institution profile (`draft`/`published`), branches & feature flags UI |
 | `/admin/academics` | Protected SSR + `aal2` API | Academic sessions, classes, sections & subjects management UI |

@@ -49,7 +49,8 @@ const menuItems = [
     },
     {
         group: "Management", items: [
-            { name: "Students", href: "/admin/students", icon: <GraduationCap size={18} /> },
+            { name: "Student Registry (v2)", href: "/staff/registry", icon: <GraduationCap size={18} /> },
+            { name: "Legacy Students", href: "/admin/students", icon: <GraduationCap size={18} /> },
             { name: "Teachers", href: "/admin/teachers", icon: <Users size={18} /> },
             { name: "Results & Marks", href: "/admin/results", icon: <FileText size={18} /> },
             { name: "Board Toppers", href: "/admin/toppers", icon: <Trophy size={18} /> },

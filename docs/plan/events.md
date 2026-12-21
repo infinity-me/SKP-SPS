@@ -46,3 +46,8 @@ All side-effect notifications are written atomically inside the business databas
 - Bootstrap defaults (`tools/bootstrap/institution-bootstrap.mjs`) keep `in_app = true`, **`email = false`**, **`whatsapp = false`**, **`push = false`**.
 - `school_settings_private.external_delivery_enabled` defaults to `false`; Cloudflare Worker `ENABLE_EXTERNAL_DELIVERY` remains `"false"`.
 - Cross-tab auth state notifications (`frontend/src/lib/auth/notify-tabs.ts`) emit **event types only** (`login`, `logout`, `mfa`, `password`) on `BroadcastChannel("skp-auth-state")` — zero tokens or PII.
+
+## Phase 2 Student Registry Audit & Lifecycle Events (`000015`)
+
+- Append-only `public.student_events` table tracks `enrolled`, `corrected`, `section_changed`, `roll_changed`, `promoted`, `retained`, `transferred_in`, `transferred_out`, `withdrawn`, `graduated`, `re_entered`, `archived`, `merged`, `guardian_added`, `guardian_verified`, `guardian_restricted`, `guardian_revoked`, `document_added`, `document_archived` with `idempotency_key` deduplication and **zero UPDATE/DELETE grants**.
+- Trigger `app_private.audit_registry_change()` logs changed field **names only** (never raw student PII values) to `app_private.audit_events` for `students`, `guardians`, `guardian_student_links`, `enrolments`, `student_documents`, `migration_batches`, and `migration_merge_reviews`.

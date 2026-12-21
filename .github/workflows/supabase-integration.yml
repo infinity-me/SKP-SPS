@@ -2,7 +2,7 @@ name: Isolated Supabase Integration Tests
 
 on:
   push:
-    branches: [main, 'phase1/**']
+    branches: [main, 'phase1/**', 'phase2/**']
     paths:
       - 'supabase/**'
       - 'tests/integration/**'
@@ -56,8 +56,26 @@ jobs:
           echo "NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000" >> "$GITHUB_ENV"
           echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000014 on empty disposable DB
-        run: supabase db reset --no-seed
+      - name: Replay migrations 000001..000015 (incl. Phase 1 baseline 000014 upgrade check)
+        run: |
+          supabase db reset --no-seed
+          echo "PASS: Clean replay of 000001..000015 succeeded."
+
+      - name: Verify upgrade path from Phase 1 baseline (000014) to 000015
+        run: |
+          export PGPASSWORD=postgres
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
+          UPG_URL="postgresql://postgres:postgres@127.0.0.1:54322/skp_upgrade_test"
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY, email text); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb'; CREATE SCHEMA IF NOT EXISTS storage; CREATE TABLE IF NOT EXISTS storage.objects (id uuid PRIMARY KEY, bucket_id text, name text); ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY; CREATE OR REPLACE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql AS 'SELECT string_to_array(name, ''/'')'; CREATE TABLE IF NOT EXISTS storage.buckets (id text PRIMARY KEY, name text, public boolean DEFAULT false, file_size_limit bigint, allowed_mime_types text[]);"
+          for f in supabase/migrations/20261220*.sql supabase/migrations/2026122100001[1-4]*.sql; do
+            psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f "$f" > /dev/null
+          done
+          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261221000015_phase2_registry_and_migration.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 134 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; END \$\$;"
+          rm -f /tmp/skp-upg-boot.sql
+          echo "PASS: Phase 1 (000014 + 223 bootstrap) -> Phase 2 (000015) upgrade succeeded with zero drift."
 
       - name: Verify idempotent institution bootstrap (apply twice, 223 rows, zero drift)
         run: |
@@ -90,6 +108,9 @@ jobs:
           psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
             -c "SET skp.allow_synthetic_tests = 'yes';" \
             -f supabase/tests/auth_rls_20_scenarios.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
+            -c "SET skp.allow_synthetic_tests = 'yes';" \
+            -f supabase/tests/phase2_registry_rls.sql
 
       - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
         timeout-minutes: 5
@@ -157,25 +178,41 @@ jobs:
           E2E_REPORT_PATH=artifacts/supabase-e2e-report.json \
           node tests/integration/supabase-auth-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
-      - name: Run unit, contract, and legacy backend regression suites
+      - name: Run 14 authenticated Phase 2 Registry E2E scenarios (R01-R18, zero skips!)
+        run: |
+          mkdir -p artifacts
+          REQUIRE_LIVE_SUPABASE=true \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          E2E_P2_REPORT_PATH=artifacts/phase2-e2e-report.json \
+          node tests/integration/phase2-registry-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
+      - name: Run isolated Postgres write rehearsal, interrupt/resume & zero-dup rerun (P2-D / R13)
+        run: |
+          CONFIRM_DISPOSABLE_REHEARSAL=SKP_ISOLATED_REHEARSAL \
+          ENABLE_EXTERNAL_DELIVERY=false \
+          node tools/migration/rehearse-postgres.mjs
+
+      - name: Run unit, contract, migration, and legacy backend regression suites
         run: |
           node --test \
             packages/domain/tests/domain.test.js \
+            packages/domain/tests/registry.test.js \
             packages/school-bot/tests/school-bot.test.js \
             backend/tests/p0-containment.test.js \
             frontend/tests/auth-and-contracts.test.mjs \
             frontend/tests/p15-security-and-rbac.test.mjs \
-            frontend/tests/p16-admin-and-bootstrap.test.mjs
+            frontend/tests/p16-admin-and-bootstrap.test.mjs \
+            tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify live preview endpoint script passes against local app
         run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000
 
-      - name: Upload sanitized E2E report artifact
+      - name: Upload sanitized E2E report artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: supabase-e2e-report
-          path: artifacts/supabase-e2e-report.json
+          path: artifacts/*e2e-report.json
           if-no-files-found: ignore
 
       - name: Tear down local app and disposable Supabase stack

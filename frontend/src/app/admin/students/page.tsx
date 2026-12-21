@@ -103,6 +103,13 @@ export default function StudentsPage() {
 
     return (
         <div className="space-y-6 pb-12">
+            {/* Compatibility notice linking to canonical Phase 2 Registry */}
+            <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                    <strong>Canonical SKP School OS 2.0 Registry:</strong> New enrolments, placement history, guardian verification, session transitions, and safe dry-run imports live at <code>/staff/registry</code>. This legacy view is preserved read-only during parity testing.
+                </span>
+                <a href="/staff/registry" className="font-bold underline whitespace-nowrap">Open /staff/registry →</a>
+            </div>
             {/* Header */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
