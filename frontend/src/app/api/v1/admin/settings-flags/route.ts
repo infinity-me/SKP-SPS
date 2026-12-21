@@ -33,12 +33,31 @@ export async function GET(request: NextRequest) {
       .order("channel", { ascending: true }),
   ]);
 
+  if (flagsRes.error || notifRes.error) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not load school settings right now. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const deliveryAllowed = process.env.ENABLE_EXTERNAL_DELIVERY === "true";
+
   return privateJson(
     {
       success: true,
       requestId: guard.requestId,
-      externalDeliveryAllowedByEnv: process.env.ENABLE_EXTERNAL_DELIVERY === "true",
-      featureFlags: flagsRes.data ?? [],
+      externalDeliveryAllowedByEnv: deliveryAllowed,
+      featureFlags: (flagsRes.data ?? []).map((f) => ({
+        ...f,
+        lockedByServer: LOCKED_STAGING_FLAGS.has(f.key) && !deliveryAllowed,
+        effectiveEnabled: LOCKED_STAGING_FLAGS.has(f.key) && !deliveryAllowed ? false : f.enabled,
+      })),
       notificationDefaults: notifRes.data ?? [],
     },
     200,

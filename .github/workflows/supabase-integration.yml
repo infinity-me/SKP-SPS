@@ -178,7 +178,7 @@ jobs:
           E2E_REPORT_PATH=artifacts/supabase-e2e-report.json \
           node tests/integration/supabase-auth-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
-      - name: Run 14 authenticated Phase 2 Registry E2E scenarios (R01-R18, zero skips!)
+      - name: Run 18 authenticated Phase 2 Registry E2E scenarios (R01-R18 incl. full R06 lifecycle, zero skips!)
         run: |
           mkdir -p artifacts
           REQUIRE_LIVE_SUPABASE=true \
@@ -202,10 +202,11 @@ jobs:
             frontend/tests/auth-and-contracts.test.mjs \
             frontend/tests/p15-security-and-rbac.test.mjs \
             frontend/tests/p16-admin-and-bootstrap.test.mjs \
+            frontend/tests/office-labels-and-ui.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify live preview endpoint script passes against local app
-        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000
+        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase2
 
       - name: Upload sanitized E2E report artifacts
         if: always()

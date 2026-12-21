@@ -27,7 +27,8 @@ export async function GET(request: NextRequest) {
   const guard = await requireRegistryApi(request, ["records.write_registry"]);
   if (!guard.ok) return guard.response;
 
-  if (request.nextUrl.searchParams.get("download") === "template") {
+  const downloadKind = request.nextUrl.searchParams.get("download");
+  if (downloadKind === "template" || downloadKind === "sample") {
     const header = [
       "AdmissionNo",
       "SrNo",
@@ -47,39 +48,65 @@ export async function GET(request: NextRequest) {
       "Section",
       "AdmissionDate",
     ];
-    const sample = [
-      "00101",
-      "SR-001",
-      "Sample Student",
-      "Sample Parent",
-      "",
-      "2014-05-12",
-      "male",
-      "9000000001",
-      "",
-      "",
-      "Example Road",
-      "Salempur",
-      "Uttar Pradesh",
-      "274509",
-      "Class V",
-      "A",
-      "2026-04-01",
-    ];
-    const csv = `${serializeCsvRow(header)}\n${serializeCsvRow(sample)}\n`;
+    const rows: string[][] = [header];
+    if (downloadKind === "sample") {
+      rows.push([
+        "00101",
+        "SR-001",
+        "Sample Student One",
+        "Sample Father",
+        "Sample Mother",
+        "2015-05-12",
+        "male",
+        "9000000001",
+        "",
+        "",
+        "Example Road, Salempur",
+        "Salempur",
+        "Uttar Pradesh",
+        "274509",
+        "Class V",
+        "A",
+        "2026-04-01",
+      ]);
+      rows.push([
+        "00102",
+        "SR-002",
+        "नमूना छात्रा दो",
+        "Sample Parent Two",
+        "",
+        "2016-08-19",
+        "female",
+        "9000000002",
+        "",
+        "",
+        "Manihari",
+        "Salempur",
+        "Uttar Pradesh",
+        "274509",
+        "Class IV",
+        "A",
+        "2026-04-01",
+      ]);
+    }
+    const csv = `${rows.map((r) => serializeCsvRow(r)).join("\n")}\n`;
+    const fileName =
+      downloadKind === "sample"
+        ? "skp_sample_students_preview_only.csv"
+        : "skp_blank_students_template.csv";
     return guard.routeCtx.applyCookies(
       new NextResponse(csv, {
         status: 200,
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": 'attachment; filename="skp_registry_import_template.csv"',
+          "Content-Disposition": `attachment; filename="${fileName}"`,
           "Cache-Control": "private, no-store",
         },
       })
     );
   }
 
-  const { data: batches } = await guard.routeCtx.supabase
+  const { data: batches, error: batchesErr } = await guard.routeCtx.supabase
     .from("migration_batches")
     .select(
       "id, source, mode, status, checksum_sha256, mapping_version, total_rows, create_count, link_count, update_count, unchanged_count, duplicate_count, conflict_count, reject_count, excluded_count, created_at"
@@ -88,6 +115,19 @@ export async function GET(request: NextRequest) {
     .order("created_at", { ascending: false })
     .limit(50);
 
+  if (batchesErr) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not load previous file checks right now. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
   return privateJson(
     {
       success: true,
@@ -95,7 +135,10 @@ export async function GET(request: NextRequest) {
       isolatedRehearsalWritesAllowed: isIsolatedRehearsalWritesAllowed(),
       liveImportDisabledReason: isIsolatedRehearsalWritesAllowed()
         ? null
-        : "Live browser-driven import writes are hard-disabled on staging and production. Use zero-write preview here or run tools/migration/run-migration.mjs against an isolated disposable database.",
+        : "Preview only. You can check a sample file here. No students will be added.",
+      maxBytes: 5 * 1024 * 1024,
+      maxRows: 5000,
+      previewLimit: 50,
       batches: batches ?? [],
     },
     200,
@@ -186,11 +229,23 @@ export async function POST(request: NextRequest) {
   }
 
   // Read-only lookup of existing admission keys for conflict detection (ZERO writes!)
-  const { data: existingRows } = await guard.routeCtx.supabase
+  const { data: existingRows, error: existingErr } = await guard.routeCtx.supabase
     .from("students")
     .select("admission_no, full_name")
     .eq("school_id", guard.schoolId)
     .is("merged_into_student_id", null);
+  if (existingErr) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not compare this file against existing students. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
   const existingByKey = new Map(
     (existingRows ?? []).map((r) => [admissionComparisonKey(r.admission_no), r.full_name])
   );
@@ -236,12 +291,12 @@ export async function POST(request: NextRequest) {
     const maskedContact = phoneNorm.value ? maskPhone(phoneNorm.value) : maskedEmail;
 
     const reasons: string[] = [];
-    if (!adm) reasons.push("missing AdmissionNo");
-    if (!name) reasons.push("missing StudentName");
-    if (!mappedClass) reasons.push("unknown/blank ClassName (never defaulted)");
-    if (!mappedSection) reasons.push("unknown/blank Section (never defaulted)");
-    if (!dobRes.ok) reasons.push(`invalid DOB (${dobRes.reason})`);
-    if (!admDateRes.ok) reasons.push(`invalid AdmissionDate (${admDateRes.reason})`);
+    if (!adm) reasons.push("Admission number is missing");
+    if (!name) reasons.push("Student name is missing");
+    if (!mappedClass) reasons.push("Class is blank or not recognised (add a valid class like Class V)");
+    if (!mappedSection) reasons.push("Section is blank or not valid (add a section like A)");
+    if (!dobRes.ok) reasons.push("Date of birth must use YYYY-MM-DD format");
+    if (!admDateRes.ok) reasons.push("Admission date must use YYYY-MM-DD format");
 
     if (reasons.length > 0) {
       outcomes.push({
@@ -262,7 +317,7 @@ export async function POST(request: NextRequest) {
       outcomes.push({
         rowNumber: rec.rowNumber,
         terminalLabel: "DUPLICATE",
-        reason: "Duplicate AdmissionNo within uploaded CSV.",
+        reason: "This admission number appears more than once in this file.",
         admissionNo: adm,
         namePreview: name.slice(0, 40),
         className: mappedClass,
@@ -279,7 +334,7 @@ export async function POST(request: NextRequest) {
         outcomes.push({
           rowNumber: rec.rowNumber,
           terminalLabel: "CONFLICT",
-          reason: "AdmissionNo exists with a different student name — requires office review.",
+          reason: "This admission number is already saved for a different student name.",
           admissionNo: adm,
           namePreview: name.slice(0, 40),
           className: mappedClass,
@@ -290,7 +345,7 @@ export async function POST(request: NextRequest) {
         outcomes.push({
           rowNumber: rec.rowNumber,
           terminalLabel: "UNCHANGED",
-          reason: "Matches existing AdmissionNo and name.",
+          reason: "Already on file with the same admission number and name.",
           admissionNo: adm,
           namePreview: name.slice(0, 40),
           className: mappedClass,
@@ -304,7 +359,7 @@ export async function POST(request: NextRequest) {
     outcomes.push({
       rowNumber: rec.rowNumber,
       terminalLabel: "CREATE",
-      reason: "Valid row ready for isolated rehearsal.",
+      reason: "Passes formatting checks. Nothing saved yet.",
       admissionNo: adm,
       namePreview: name.slice(0, 40),
       className: mappedClass,
@@ -314,15 +369,25 @@ export async function POST(request: NextRequest) {
   }
 
   const accounting = computeTerminalLabelCounts(outcomes);
+  const recognizedSet = new Set(Object.values(cols).filter((x): x is string => Boolean(x)));
+  const ignoredColumns = parsed.headers.filter((col) => !recognizedSet.has(col));
+  const PREVIEW_LIMIT = 50;
   return privateJson(
     {
       success: true,
       mode: "dry_run",
       writesExecuted: 0,
       requestId: guard.requestId,
+      detectedColumns: parsed.headers,
+      recognizedColumns: Array.from(recognizedSet),
+      ignoredColumns,
+      missingRequiredColumns: [],
       excludedHeaders: parsed.excludedHeaders,
       accounting,
-      preview: outcomes.slice(0, 50),
+      previewLimit: PREVIEW_LIMIT,
+      previewTotal: outcomes.length,
+      previewTruncated: outcomes.length > PREVIEW_LIMIT,
+      preview: outcomes.slice(0, PREVIEW_LIMIT),
     },
     200,
     guard.requestId,

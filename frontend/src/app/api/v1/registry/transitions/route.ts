@@ -211,7 +211,11 @@ export async function POST(request: NextRequest) {
         .eq("id", item.priorEnrolmentId)
         .eq("status", "active");
       if (closeErr) {
-        runExceptions.push({ studentId: item.studentId, decision: item.decision, reason: closeErr.message });
+        runExceptions.push({
+          studentId: item.studentId,
+          decision: item.decision,
+          reason: "Could not close the student's current placement.",
+        });
         continue;
       }
     }
@@ -236,7 +240,13 @@ export async function POST(request: NextRequest) {
             .eq("school_id", schoolId)
             .eq("id", item.priorEnrolmentId);
         }
-        runExceptions.push({ studentId: item.studentId, decision: item.decision, reason: insErr.message });
+        const safeMsg =
+          insErr.code === "23505"
+            ? "That roll number is already taken in the chosen section."
+            : insErr.code === "23P01"
+            ? "Dates overlap with an existing placement for this student."
+            : "Could not place the student in the chosen class and dates.";
+        runExceptions.push({ studentId: item.studentId, decision: item.decision, reason: safeMsg });
         continue;
       }
     } else {

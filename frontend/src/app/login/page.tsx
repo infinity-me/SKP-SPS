@@ -103,7 +103,7 @@ function LoginForm() {
           <div className="space-y-2">
             <h1 className="text-3xl font-heading font-black text-primary tracking-tight">Sign In</h1>
             <p className="text-sm text-muted-foreground">
-              Your session uses secure server-managed HttpOnly cookies. Your role is assigned automatically by the server.
+              Your session is protected automatically. Your role is assigned by the school.
             </p>
           </div>
 

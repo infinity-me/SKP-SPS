@@ -53,6 +53,19 @@ export async function GET(request: NextRequest) {
       .order("is_default", { ascending: false }),
   ]);
 
+  if (schoolRes.error || pubRes.error || privRes.error || branchesRes.error) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not load the school profile right now. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
   return privateJson(
     {
       success: true,

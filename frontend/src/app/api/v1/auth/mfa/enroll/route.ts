@@ -43,6 +43,21 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const { data: existingFactors } = await routeCtx.supabase.auth.mfa.listFactors();
+  const alreadyVerified = (existingFactors?.totp ?? []).some((f) => f.status === "verified");
+  if (alreadyVerified) {
+    return routeCtx.applyCookies(
+      NextResponse.json(
+        errorEnvelope({
+          code: "MFA_ALREADY_ENROLLED",
+          message: "An authenticator app is already set up. Enter your six-digit code instead.",
+          requestId,
+        }),
+        { status: 409, headers: { "Cache-Control": "private, no-store", "X-Request-Id": requestId } }
+      )
+    );
+  }
+
   const { data, error } = await routeCtx.supabase.auth.mfa.enroll({
     factorType: "totp",
     friendlyName: "SKP School OS Authenticator",

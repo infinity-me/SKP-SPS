@@ -1,168 +1,300 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { RefreshCw } from "lucide-react";
+import { useOfficeLocale } from "@/components/office/LocaleContext";
+import {
+  ConfirmDialog,
+  FormField,
+  InlineNotice,
+  PageHeader,
+  StatePanel,
+  StatusPill,
+} from "@/components/office/OfficePrimitives";
+import {
+  GUARDIAN_SCOPE_LABELS,
+  formatIndiaDate,
+  humanizeApiError,
+  pickText,
+} from "@/lib/i18n/school-labels";
 
-interface GuardianQueueResponse {
-  success: boolean;
-  message?: string;
-  guardians: Array<{
-    id: string;
-    full_name: string;
-    relationship_hint: string | null;
-    phone_candidate: string | null;
-    email_candidate: string | null;
-    verification_status: string;
-  }>;
-  links: Array<{
-    id: string;
-    guardian_id: string;
-    student_id: string;
-    relationship: string;
-    scopes: string[];
-    starts_at: string;
-    ends_at: string | null;
-    revoked_at: string | null;
-    revoke_reason: string | null;
-    student: { admission_no: string; full_name: string } | null;
-    guardian: { full_name: string; verification_status: string } | null;
-  }>;
+interface GuardianRow {
+  id: string;
+  full_name: string;
+  relationship_hint: string | null;
+  phone_candidate: string | null;
+  email_candidate: string | null;
+  verification_status: string;
 }
 
-export default function GuardianReviewPage() {
-  const [data, setData] = useState<GuardianQueueResponse | null>(null);
+interface LinkRow {
+  id: string;
+  guardian_id: string;
+  student_id: string;
+  relationship: string;
+  scopes: string[];
+  starts_at: string;
+  ends_at: string | null;
+  revoked_at: string | null;
+  revoke_reason: string | null;
+  student: { admission_no: string; full_name: string } | null;
+  guardian: { full_name: string; verification_status: string } | null;
+}
+
+export default function GuardiansPage() {
+  const { locale, t } = useOfficeLocale();
+  const [guardians, setGuardians] = useState<GuardianRow[]>([]);
+  const [links, setLinks] = useState<LinkRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [revokeReason, setRevokeReason] = useState("Office verification revoked");
+  const [errState, setErrState] = useState<{ kind: "mfa" | "denied" | "error"; message: string; ref?: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string; mfa?: boolean } | null>(null);
+
+  const [pendingRevoke, setPendingRevoke] = useState<LinkRow | null>(null);
+  const [revokeReason, setRevokeReason] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setErrState(null);
     try {
       const res = await fetch("/api/v1/registry/guardians", { credentials: "same-origin", cache: "no-store" });
-      const json = (await res.json().catch(() => null)) as GuardianQueueResponse | null;
-      if (!res.ok || !json?.success) {
-        setMsg({ kind: "err", text: json?.message || "Unable to load guardian review queue." });
-        setData(null);
-      } else {
-        setData(json);
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        code?: string;
+        requestId?: string;
+        guardians?: GuardianRow[];
+        links?: LinkRow[];
+      } | null;
+      if (res.status === 403 && json?.code === "MFA_AAL2_REQUIRED") {
+        setErrState({ kind: "mfa", message: humanizeApiError("MFA_AAL2_REQUIRED", locale) });
+        return;
       }
+      if (res.status === 403) {
+        setErrState({ kind: "denied", message: humanizeApiError("FORBIDDEN", locale) });
+        return;
+      }
+      if (!res.ok || !json?.success) {
+        setErrState({ kind: "error", message: humanizeApiError(json?.code, locale), ref: json?.requestId });
+        return;
+      }
+      setGuardians(json.guardians ?? []);
+      setLinks(json.links ?? []);
     } catch {
-      setMsg({ kind: "err", text: "Network error loading guardian queue." });
+      setErrState({ kind: "error", message: humanizeApiError("NETWORK_ERROR", locale) });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  async function revokeLink(studentId: string, linkId: string) {
-    const res = await fetch(`/api/v1/registry/students/${studentId}/guardians`, {
-      method: "PATCH",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "revoke", link_id: linkId, reason: revokeReason }),
-    });
-    const json = (await res.json().catch(() => null)) as { success?: boolean; message?: string } | null;
-    setMsg({ kind: res.ok && json?.success ? "ok" : "err", text: json?.message || (res.ok ? "Guardian access revoked immediately." : "Revoke failed (AAL2 required).") });
-    if (res.ok) load();
+  const confirmRevoke = async () => {
+    if (!pendingRevoke || revokeReason.trim().length < 3) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/v1/registry/students/${pendingRevoke.student_id}/guardians`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "revoke",
+          link_id: pendingRevoke.id,
+          reason: revokeReason.trim(),
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as { success?: boolean; code?: string } | null;
+      if (!res.ok || !json?.success) {
+        setNotice({
+          tone: "bad",
+          text: humanizeApiError(json?.code, locale),
+          mfa: json?.code === "MFA_AAL2_REQUIRED",
+        });
+        return;
+      }
+      setNotice({ tone: "good", text: t("Access ended immediately for this adult and child.", "इस अभिभावक की बच्चे के रिकॉर्ड तक पहुँच तुरंत बंद कर दी गई है।") });
+      load();
+    } finally {
+      setBusy(false);
+      setPendingRevoke(null);
+      setRevokeReason("");
+    }
+  };
+
+  if (loading) return <StatePanel kind="loading" title={t("Loading parent and guardian records…", "अभिभावक रिकॉर्ड लोड हो रहे हैं…")} />;
+  if (errState) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title={t("Parents & guardians", "माता-पिता व अभिभावक")} backHref="/staff/registry" backLabel={t("Students", "छात्र")} />
+        <StatePanel kind={errState.kind} message={errState.message} nextPath="/staff/registry/guardians" supportRef={errState.ref} onRetry={load} />
+      </div>
+    );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-heading font-black text-primary flex items-center gap-2">
-            <ShieldCheck size={20} /> Guardian Verification & Revocation
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Shared phone, email, or surname NEVER grants access. Verification and revocation require TOTP MFA (AAL2) and update `/api/v1/me/children` immediately.
-          </p>
-        </div>
-        <button onClick={load} className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white rounded-xl text-xs font-bold">
-          <RefreshCw size={14} /> Refresh
-        </button>
-      </div>
+  const waiting = guardians.filter((g) => g.verification_status !== "verified");
+  const verifiedAdults = guardians.filter((g) => g.verification_status === "verified");
+  const activeLinks = links.filter((l) => !l.revoked_at);
+  const endedLinks = links.filter((l) => Boolean(l.revoked_at));
 
-      {msg && (
-        <div role="status" className={`flex items-center gap-2 rounded-xl border p-3 text-xs ${
-          msg.kind === "ok" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
-        }`}>
-          {msg.kind === "ok" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
-          <span>{msg.text}</span>
-        </div>
+  return (
+    <div className="space-y-8 pb-12">
+      <PageHeader
+        title={t("Parents & guardians", "माता-पिता व अभिभावक")}
+        description={t(
+          "A matching phone number, email, or surname never grants access on its own. Office staff must verify each adult and choose which child information they can see.",
+          "समान फ़ोन नंबर, ईमेल या उपनाम से कभी पहुँच नहीं मिलती। कार्यालय को हर संबंध की अलग से पुष्टि करनी होती है।"
+        )}
+        backHref="/staff/registry"
+        backLabel={t("Students", "छात्र")}
+        action={
+          <button type="button" onClick={load} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA]">
+            <RefreshCw size={15} aria-hidden="true" />
+            {t("Refresh", "ताज़ा करें")}
+          </button>
+        }
+      />
+
+      {notice && (
+        <InlineNotice tone={notice.tone}>
+          <span>{notice.text}</span>
+          {notice.mfa && (
+            <Link href="/auth/mfa?next=/staff/registry/guardians" className="ml-2 underline font-semibold">
+              {t("Verify now", "अभी सत्यापित करें")}
+            </Link>
+          )}
+        </InlineNotice>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-black text-primary">Active & Historical Guardian Links</h3>
-          <input
-            aria-label="Revocation reason"
-            value={revokeReason}
-            onChange={(e) => setRevokeReason(e.target.value)}
-            className="text-xs px-3 py-1.5 border border-slate-200 rounded-lg w-64"
-            placeholder="Reason for revocation"
-          />
-        </div>
-        {loading ? (
-          <p className="text-xs text-slate-500">Loading guardian links…</p>
-        ) : !data || data.links.length === 0 ? (
-          <p className="text-xs text-slate-500 py-6 text-center">No guardian-student links recorded yet.</p>
+      {/* 1. Waiting for checks */}
+      <section className="space-y-3">
+        <h2 className="text-[20px] font-bold text-[#183451]">
+          {t("Contacts waiting for checks", "जाँच की प्रतीक्षा में संपर्क")} ({waiting.length})
+        </h2>
+        {waiting.length === 0 ? (
+          <StatePanel kind="empty" title={t("No contacts waiting for checks", "कोई संपर्क जाँच की प्रतीक्षा में नहीं")} message={t("Unverified parent contacts entered during student admission will appear here.", "प्रवेश के समय दर्ज असत्यापित संपर्क यहाँ दिखेंगे।")} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-3 py-2">Guardian</th>
-                  <th className="px-3 py-2">Student</th>
-                  <th className="px-3 py-2">Scopes</th>
-                  <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.links.map((l) => (
-                  <tr key={l.id}>
-                    <td className="px-3 py-2 font-bold">{l.guardian?.full_name || "—"} ({l.relationship})</td>
-                    <td className="px-3 py-2">{l.student ? `${l.student.full_name} (${l.student.admission_no})` : l.student_id}</td>
-                    <td className="px-3 py-2">{l.scopes.join(", ") || "none"}</td>
-                    <td className="px-3 py-2">{l.revoked_at ? `REVOKED (${l.revoke_reason || ""})` : `ACTIVE (${l.starts_at} → ${l.ends_at || "open"})`}</td>
-                    <td className="px-3 py-2 text-right">
-                      {!l.revoked_at && (
-                        <button onClick={() => revokeLink(l.student_id, l.id)} className="px-2.5 py-1 border border-red-200 text-red-700 rounded-lg font-bold hover:bg-red-50">
-                          Revoke
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-        <h3 className="text-sm font-black text-primary">Guardian Candidate Pool (Unverified contacts never grant access)</h3>
-        {!data || data.guardians.length === 0 ? (
-          <p className="text-xs text-slate-500 py-4 text-center">No guardian candidates recorded yet.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {data.guardians.map((g) => (
-              <div key={g.id} className="p-3 rounded-xl border border-slate-100 bg-slate-50">
-                <div className="flex justify-between">
-                  <span className="font-bold text-slate-800">{g.full_name}</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                    g.verification_status === "verified" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                  }`}>{g.verification_status}</span>
+          <ul className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+            {waiting.map((g) => (
+              <li key={g.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="text-[16px] font-semibold text-[#172B40]">{g.full_name}</p>
+                  <p className="text-[14px] text-[#475569]">
+                    {g.relationship_hint || t("Relationship not confirmed", "संबंध असत्यापित")}
+                    {g.phone_candidate ? ` · ${g.phone_candidate}` : ""}
+                  </p>
                 </div>
-                <p className="text-slate-500 mt-1">{g.relationship_hint || "relationship unverified"} · {g.phone_candidate || "no phone"}</p>
+                <StatusPill tone="warn" label={t("No access yet", "अभी कोई पहुँच नहीं")} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 2. Verified adults & active child access */}
+      <section className="space-y-3">
+        <h2 className="text-[20px] font-bold text-[#183451]">
+          {t("Active parent access", "सक्रिय अभिभावक पहुँच")} ({activeLinks.length})
+        </h2>
+        {activeLinks.length === 0 ? (
+          <StatePanel kind="empty" title={t("No active parent access links", "कोई सक्रिय अभिभावक पहुँच नहीं")} message={t("Once verified, each adult and the exact child areas they can view appear here.", "सत्यापन के बाद अनुमत बच्चे व जानकारी यहाँ दिखेगी।")} />
+        ) : (
+          <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+            {activeLinks.map((l) => (
+              <div key={l.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <p className="text-[16px] font-semibold text-[#172B40]">
+                    {l.guardian?.full_name || t("Verified adult", "सत्यापित अभिभावक")} ({l.relationship})
+                    {" → "}
+                    <Link href={`/staff/registry/${l.student_id}`} className="text-[#183451] hover:underline">
+                      {l.student ? `${l.student.full_name} (${l.student.admission_no})` : t("Student record", "छात्र रिकॉर्ड")}
+                    </Link>
+                  </p>
+                  <p className="text-[14px] text-[#475569]">
+                    {t("Can view", "क्या देख सकते हैं")}:{" "}
+                    {l.scopes.map((sc) => (GUARDIAN_SCOPE_LABELS[sc] ? pickText(locale, GUARDIAN_SCOPE_LABELS[sc]) : sc)).join(", ") || "—"}
+                  </p>
+                  <p className="text-[13px] text-[#64748B]">
+                    {t("Active from", "सक्रिय तिथि")} {formatIndiaDate(l.starts_at, locale)}
+                    {l.ends_at ? ` ${t("until", "से")} ${formatIndiaDate(l.ends_at, locale)}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setPendingRevoke(l); setRevokeReason(""); }}
+                  className="min-h-[44px] shrink-0 rounded-xl border border-red-300 bg-white px-4 text-[14px] font-semibold text-red-800 hover:bg-red-50"
+                >
+                  {t("End access", "पहुँच समाप्त करें")}
+                </button>
               </div>
             ))}
           </div>
         )}
-      </div>
+
+        {verifiedAdults.length > 0 && (
+          <p className="text-[13px] text-[#475569]">
+            {t(`${verifiedAdults.length} verified adult profile(s) on file.`, `फ़ाइल पर ${verifiedAdults.length} सत्यापित अभिभावक।`)}
+          </p>
+        )}
+      </section>
+
+      {/* 3. Ended access */}
+      <section className="space-y-3">
+        <h2 className="text-[20px] font-bold text-[#183451]">
+          {t("Ended access history", "समाप्त पहुँच इतिहास")} ({endedLinks.length})
+        </h2>
+        {endedLinks.length === 0 ? (
+          <p className="text-[14px] text-[#475569]">{t("No ended parent relationships recorded.", "कोई समाप्त अभिभावक संबंध दर्ज नहीं है।")}</p>
+        ) : (
+          <ul className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+            {endedLinks.map((l) => (
+              <li key={l.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[14px]">
+                <div>
+                  <p className="font-semibold text-[#172B40]">
+                    {l.guardian?.full_name || t("Adult", "अभिभावक")} ({l.relationship}) → {l.student?.full_name || t("Student", "छात्र")}
+                  </p>
+                  <p className="text-[#475569]">
+                    {t("Ended", "समाप्त")}: {formatIndiaDate(l.revoked_at, locale)}
+                    {l.revoke_reason ? ` · ${l.revoke_reason}` : ""}
+                  </p>
+                </div>
+                <StatusPill tone="neutral" label={t("Ended", "समाप्त")} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Per-relationship removal dialog */}
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title={t("End this parent's access?", "इस अभिभावक की पहुँच समाप्त करें?")}
+        description={
+          pendingRevoke
+            ? t(
+                `${pendingRevoke.guardian?.full_name || "This adult"} will immediately stop seeing ${pendingRevoke.student?.full_name || "this student"}'s records.`,
+                `${pendingRevoke.guardian?.full_name || "यह अभिभावक"} अब ${pendingRevoke.student?.full_name || "इस छात्र"} के रिकॉर्ड नहीं देख पाएँगे।`
+              )
+            : ""
+        }
+        confirmLabel={t("End access now", "पहुँच बंद करें")}
+        destructive
+        busy={busy || revokeReason.trim().length < 3}
+        onCancel={() => { setPendingRevoke(null); setRevokeReason(""); }}
+        onConfirm={confirmRevoke}
+      >
+        <FormField id="revoke-reason-input" label={t("Reason for ending access", "पहुँच बंद करने का कारण")} required>
+          <input
+            id="revoke-reason-input"
+            value={revokeReason}
+            onChange={(e) => setRevokeReason(e.target.value)}
+            placeholder={t("For example, custody update or family request", "जैसे अभिभावक अनुरोध या रिकॉर्ड सुधार")}
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-[15px] text-[#172B40]"
+          />
+        </FormField>
+      </ConfirmDialog>
     </div>
   );
 }

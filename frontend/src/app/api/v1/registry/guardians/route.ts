@@ -34,6 +34,8 @@ export async function GET(request: NextRequest) {
   ]);
 
   if (guardiansRes.error) return mapPgError(guardiansRes.error, guard.requestId, guard.routeCtx);
+  if (linksRes.error) return mapPgError(linksRes.error, guard.requestId, guard.routeCtx);
+  if (studentsRes.error) return mapPgError(studentsRes.error, guard.requestId, guard.routeCtx);
 
   const studentMap = new Map((studentsRes.data ?? []).map((s) => [s.id, s]));
   const guardianMap = new Map((guardiansRes.data ?? []).map((g) => [g.id, g]));

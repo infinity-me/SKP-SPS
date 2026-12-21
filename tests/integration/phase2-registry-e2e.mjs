@@ -278,6 +278,83 @@ async function main() {
     assert(run2.res.status === 200 && run2.json?.appliedCount === 0 && run2.json?.skippedIdempotentCount === 1, 'Repeat transition duplicated!');
   });
 
+  // R06 full coverage: dedicated synthetic pupils for retain, withdraw, transfer_out, and re-enter!
+  await runCase('R06-retain', 'Retain student in same class preserves history, skips repeat, leaves fees/marks untouched', async () => {
+    const cr = await appReq('/api/v1/registry/students', {
+      method: 'POST', jar: reg1Jar,
+      body: { admission_no: `RET-${stamp}`, full_name: 'Retain Test Pupil', academic_year_id: yr1.id, class_id: clsV.id, section_id: secVA.id, effective_from: '2026-04-01' },
+    });
+    assert(cr.res.status === 201, `Retain pupil create failed: ${cr.res.status}`);
+    const sid = cr.json.student.id;
+    const body = {
+      dry_run: false, idempotency_key: `ret-${stamp}`, effective_from: '2027-04-01', target_academic_year_id: yr2.id, reason: 'Continuing in same class',
+      decisions: [{ student_id: sid, decision: 'retain', target_class_id: clsV.id, target_section_id: secVA.id }],
+    };
+    const r1 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r1.res.status === 200 && r1.json?.appliedCount === 1, `Retain failed: ${r1.res.status}`);
+    const r2 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r2.res.status === 200 && r2.json?.appliedCount === 0 && r2.json?.skippedIdempotentCount === 1, 'Retain repeat duplicated!');
+    const det = await appReq(`/api/v1/registry/students/${sid}`, { jar: reg1Jar });
+    assert(det.json.enrolments.some((e) => e.status === 'retained' && e.effective_to === '2027-03-31'), 'Prior retained placement missing');
+    assert(det.json.enrolments.some((e) => e.status === 'active' && e.academic_year_id === yr2.id), 'New active placement missing');
+    const { count: invCnt } = await adminClient.from('invoices').select('id', { count: 'exact', head: true }).eq('school_id', school.id);
+    assert((invCnt || 0) === 0, 'Retain unexpectedly minted invoices');
+  });
+
+  let withdrawnPupilId = null;
+  await runCase('R06-withdraw', 'Withdraw closes active placement, keeps history, skips repeat, zero fee/grade side effects', async () => {
+    const cr = await appReq('/api/v1/registry/students', {
+      method: 'POST', jar: reg1Jar,
+      body: { admission_no: `WD-${stamp}`, full_name: 'Withdraw Test Pupil', academic_year_id: yr1.id, class_id: clsV.id, section_id: secVA.id, effective_from: '2026-04-01' },
+    });
+    assert(cr.res.status === 201, `Withdraw pupil create failed: ${cr.res.status}`);
+    withdrawnPupilId = cr.json.student.id;
+    const body = {
+      dry_run: false, idempotency_key: `wd-${stamp}`, effective_from: '2026-10-15', reason: 'Family moved city',
+      decisions: [{ student_id: withdrawnPupilId, decision: 'withdraw' }],
+    };
+    const r1 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r1.res.status === 200 && r1.json?.appliedCount === 1, `Withdraw failed: ${r1.res.status}`);
+    const r2 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r2.res.status === 200 && r2.json?.appliedCount === 0 && r2.json?.skippedIdempotentCount === 1, 'Withdraw repeat duplicated!');
+    const det = await appReq(`/api/v1/registry/students/${withdrawnPupilId}`, { jar: reg1Jar });
+    assert(det.json.student.status === 'withdrawn' && det.json.student.leaving_date === '2026-10-15', 'Withdraw status/date mismatch');
+    assert(det.json.enrolments.some((e) => e.status === 'withdrawn' && e.effective_to === '2026-10-14'), 'Closed enrolment history missing');
+  });
+
+  await runCase('R06-transfer-out', 'Transfer out records leaving date, timeline event, skips repeat cleanly', async () => {
+    const cr = await appReq('/api/v1/registry/students', {
+      method: 'POST', jar: reg1Jar,
+      body: { admission_no: `TO-${stamp}`, full_name: 'Transfer Test Pupil', academic_year_id: yr1.id, class_id: clsV.id, section_id: secVA.id, effective_from: '2026-04-01' },
+    });
+    assert(cr.res.status === 201, `Transfer pupil create failed: ${cr.res.status}`);
+    const sid = cr.json.student.id;
+    const body = {
+      dry_run: false, idempotency_key: `to-${stamp}`, effective_from: '2026-11-01', reason: 'Transferred to another school',
+      decisions: [{ student_id: sid, decision: 'transfer_out' }],
+    };
+    const r1 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r1.res.status === 200 && r1.json?.appliedCount === 1, `Transfer failed: ${r1.res.status}`);
+    const r2 = await appReq('/api/v1/registry/transitions', { method: 'POST', jar: reg1Jar, body });
+    assert(r2.res.status === 200 && r2.json?.appliedCount === 0 && r2.json?.skippedIdempotentCount === 1, 'Transfer repeat duplicated!');
+    const det = await appReq(`/api/v1/registry/students/${sid}`, { jar: reg1Jar });
+    assert(det.json.student.status === 'transferred' && det.json.student.leaving_date === '2026-11-01', 'Transfer status/date mismatch');
+    assert(det.json.timeline.some((ev) => ev.event_type === 'transferred_out'), 'Missing transferred_out timeline event');
+  });
+
+  await runCase('R06-re-enter', 'Re-entry restores withdrawn student via student record while keeping prior exit history', async () => {
+    assert(withdrawnPupilId, 'Missing withdrawnPupilId from R06-withdraw');
+    const before = await appReq(`/api/v1/registry/students/${withdrawnPupilId}`, { jar: reg1Jar });
+    const re = await appReq(`/api/v1/registry/students/${withdrawnPupilId}`, {
+      method: 'PATCH', jar: reg1Jar,
+      body: { version: before.json.student.version, status: 'active', reason: 'Student returned to school' },
+    });
+    assert(re.res.status === 200 && re.json?.student?.status === 'active' && re.json.student.leaving_date === null, `Re-enter failed: ${re.res.status}`);
+    const after = await appReq(`/api/v1/registry/students/${withdrawnPupilId}`, { jar: reg1Jar });
+    assert(after.json.timeline.some((ev) => ev.event_type === 're_entered'), 'Missing re_entered timeline event');
+    assert(after.json.enrolments.some((e) => e.status === 'withdrawn'), 'Prior withdrawn enrolment deleted!');
+  });
+
   await runCase('R07', 'Guardian verification grants scoped access, revocation removes /api/v1/me/children immediately', async () => {
     const { data: gRow } = await adminClient.from('guardians').insert({ school_id: school.id, profile_id: guardUser.profileId, full_name: 'E2E P2 Guardian', verification_status: 'unverified' }).select('id').single();
     const before = await appReq('/api/v1/me/children', { jar: gJar });
@@ -364,7 +441,8 @@ async function main() {
 
   const passed = results.filter((x) => x.status === 'pass').length;
   const failed = results.filter((x) => x.status === 'fail').length;
-  const report = { status: failed === 0 && results.length === 14 ? 'PASSED' : 'FAILED', executed: results.length, passed, failed, skipped: 0, scenarios: results };
+  const EXPECTED_CASES = 18;
+  const report = { status: failed === 0 && results.length === EXPECTED_CASES ? 'PASSED' : 'FAILED', executed: results.length, passed, failed, skipped: 0, scenarios: results };
   if (REPORT_PATH) {
     fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
     fs.writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2) + '\n', 'utf8');
@@ -373,7 +451,7 @@ async function main() {
     try { await adminClient.auth.admin.deleteUser(uid); } catch { /* ignore */ }
   }
   console.log(`\nPhase 2 E2E Summary: executed=${results.length} passed=${passed} failed=${failed} skipped=0`);
-  if (failed > 0 || results.length < 14) process.exit(1);
+  if (failed > 0 || results.length < EXPECTED_CASES) process.exit(1);
 }
 
 main().catch((err) => {

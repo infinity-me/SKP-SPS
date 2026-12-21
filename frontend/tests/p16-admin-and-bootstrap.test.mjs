@@ -102,8 +102,14 @@ test("setup checklist computes completion strictly from validated DB state (zero
     migrationBatchCount: 0,
   });
   assert.equal(partial.completedCount, 5);
+  assert.equal(partial.requiredTotalCount, 5);
+  assert.equal(partial.requiredCompletedCount, 5);
+  assert.equal(partial.requiredPercentComplete, 100);
   assert.equal(partial.items.find((i) => i.key === "configure_contact_details")?.completed, false);
   assert.equal(partial.items.find((i) => i.key === "configure_payment_destinations")?.implemented, false);
+  assert.equal(partial.items.find((i) => i.key === "prepare_student_migration")?.category, "deferred");
+  assert.equal(empty.requiredTotalCount, 5);
+  assert.equal(empty.requiredCompletedCount, 0);
 });
 
 test("proxy-header trust guard prevents untrusted X-Forwarded-Proto: http downgrade", () => {

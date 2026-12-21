@@ -25,6 +25,8 @@ jobs:
         run: node --test frontend/tests/p15-security-and-rbac.test.mjs
       - name: Run P1.6 bootstrap conflict, admin lock, checklist, and cookie security tests
         run: node --test frontend/tests/p16-admin-and-bootstrap.test.mjs
+      - name: Run plain-language office labels, i18n, date/IST, and audit redaction tests
+        run: node --test frontend/tests/office-labels-and-ui.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 

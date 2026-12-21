@@ -1,8 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { History, ShieldAlert, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search } from "lucide-react";
+import { useOfficeLocale } from "@/components/office/LocaleContext";
+import { PageHeader, StatePanel } from "@/components/office/OfficePrimitives";
+import {
+  describeAuditAction,
+  describeAuditDetails,
+  describeAuditEntity,
+  formatIndiaDateTime,
+  humanizeApiError,
+} from "@/lib/i18n/school-labels";
 
 interface AuditRow {
   id: string;
@@ -15,92 +23,221 @@ interface AuditRow {
   occurred_at: string;
 }
 
-export default function AdminAuditPage() {
-  const [items, setItems] = useState<AuditRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+const PAGE_SIZE = 25;
 
-  const load = async () => {
+export default function AdminAuditPage() {
+  const { locale, t } = useOfficeLocale();
+  const [items, setItems] = useState<AuditRow[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [pageFilter, setPageFilter] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState(true);
+  const [errState, setErrState] = useState<{ kind: "mfa" | "denied" | "error"; message: string; ref?: string } | null>(null);
+
+  const load = useCallback(async (nextOffset: number) => {
     setLoading(true);
-    setError(null);
+    setErrState(null);
     try {
-      const res = await fetch("/api/v1/admin/audit?limit=50", { credentials: "same-origin", cache: "no-store" });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; code?: string; message?: string; items?: AuditRow[] } | null;
+      const res = await fetch(`/api/v1/admin/audit?limit=${PAGE_SIZE}&offset=${nextOffset}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const j = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        code?: string;
+        requestId?: string;
+        items?: AuditRow[];
+      } | null;
+      if (res.status === 403 && j?.code === "MFA_AAL2_REQUIRED") {
+        setErrState({ kind: "mfa", message: humanizeApiError("MFA_AAL2_REQUIRED", locale) });
+        return;
+      }
+      if (res.status === 403 && j?.code !== "AUDIT_QUERY_FAILED") {
+        setErrState({ kind: "denied", message: humanizeApiError("FORBIDDEN", locale) });
+        return;
+      }
       if (!res.ok || !j?.success) {
-        setError({ code: j?.code, message: j?.message || "Unable to load audit trail." });
+        setErrState({ kind: "error", message: humanizeApiError(j?.code, locale), ref: j?.requestId });
         return;
       }
       setItems(j.items ?? []);
+    } catch {
+      setErrState({ kind: "error", message: humanizeApiError("NETWORK_ERROR", locale) });
     } finally {
       setLoading(false);
     }
-  };
+  }, [locale]);
 
   useEffect(() => {
-    load();
-  }, []);
+    load(offset);
+  }, [load, offset]);
 
-  if (loading) return <div className="p-8 text-sm text-slate-500">Loading append-only audit log…</div>;
-  if (error) {
+  if (loading) return <StatePanel kind="loading" title={t("Loading activity history…", "गतिविधि इतिहास लोड हो रहा है…")} />;
+  if (errState) {
     return (
-      <div className="max-w-2xl bg-white p-8 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-          <ShieldAlert size={20} className="shrink-0 mt-0.5" />
-          <p>{error.message}</p>
-        </div>
-        {error.code === "MFA_AAL2_REQUIRED" && (
-          <Link href="/auth/mfa?next=/admin/audit" className="inline-flex px-5 py-2.5 bg-primary text-white rounded-xl text-sm font-bold">
-            Complete Authenticator Verification
-          </Link>
-        )}
+      <div className="space-y-4">
+        <PageHeader title={t("Activity", "गतिविधि")} backHref="/admin" backLabel={t("Home", "होम")} />
+        <StatePanel kind={errState.kind} message={errState.message} nextPath="/admin/audit" supportRef={errState.ref} onRetry={() => load(offset)} />
       </div>
     );
   }
 
+  const filterText = pageFilter.trim().toLowerCase();
+  const visible = items.filter((row) => {
+    if (!filterText) return true;
+    const actionLabel = describeAuditAction(row.action, locale).toLowerCase();
+    const entityLabel = describeAuditEntity(row.entity_type, locale).toLowerCase();
+    const actor = (row.actor_display_name || "").toLowerCase();
+    const reason = (row.reason || "").toLowerCase();
+    return actionLabel.includes(filterText) || entityLabel.includes(filterText) || actor.includes(filterText) || reason.includes(filterText);
+  });
+
+  const hasMore = items.length === PAGE_SIZE;
+
   return (
-    <div className="space-y-6 pb-16">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-heading font-black text-primary tracking-tight flex items-center gap-2">
-            <History size={24} className="text-gold-500" /> Audit History
-          </h1>
-          <p className="text-sm text-slate-500">Append-only redacted records from <code>app_private.audit_events</code> (AAL2 required).</p>
+    <div className="space-y-6 pb-12">
+      <PageHeader
+        title={t("Activity", "गतिविधि")}
+        description={t(
+          "A permanent record of school changes, newest first. Entries cannot be edited or erased.",
+          "स्कूल में हुए बदलावों का स्थायी रिकॉर्ड, सबसे नया ऊपर। ये प्रविष्टियाँ बदली या मिटाई नहीं जा सकतीं।"
+        )}
+        backHref="/admin"
+        backLabel={t("Home", "होम")}
+        action={
+          <button
+            type="button"
+            onClick={() => load(offset)}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA]"
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+            {t("Refresh", "ताज़ा करें")}
+          </button>
+        }
+      />
+
+      {/* Clearly distinguish current-page filtering from full-history search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <label htmlFor="audit-page-filter" className="sr-only">
+            {t("Filter entries on this page", "इस पेज की प्रविष्टियाँ छाँटें")}
+          </label>
+          <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]" aria-hidden="true" />
+          <input
+            id="audit-page-filter"
+            type="text"
+            value={pageFilter}
+            onChange={(e) => setPageFilter(e.target.value)}
+            placeholder={t("Filter entries shown on this page", "केवल इस पेज पर दिख रही प्रविष्टियाँ खोजें")}
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-[15px] text-[#172B40] placeholder:text-[#64748B]"
+          />
         </div>
-        <button onClick={load} className="inline-flex items-center gap-2 px-4 py-2 border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50">
-          <RefreshCw size={14} /> Refresh
-        </button>
+        <p className="text-[13px] text-[#475569]">
+          {t("Filters apply only to the current page.", "यह फ़िल्टर केवल वर्तमान पेज पर लागू होता है।")}
+        </p>
       </div>
 
       {items.length === 0 ? (
-        <div className="bg-white p-8 rounded-2xl border border-slate-100 text-sm text-slate-500">
-          No audit events recorded for this school yet. Administrative edits to institution settings, sessions, classes, sections, subjects, and flags append automatically.
-        </div>
+        <StatePanel
+          kind="empty"
+          title={t("No activity recorded yet", "अभी कोई गतिविधि दर्ज नहीं है")}
+          message={t("Updates to school details, classes, settings, and student records will appear here automatically.", "स्कूल विवरण, कक्षाओं, सेटिंग्स और छात्र रिकॉर्ड में हुए बदलाव यहाँ स्वतः दिखेंगे।")}
+        />
+      ) : visible.length === 0 ? (
+        <StatePanel
+          kind="no_matches"
+          action={
+            <button
+              type="button"
+              onClick={() => setPageFilter("")}
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-5 text-[15px] font-semibold text-[#183451] hover:bg-slate-50"
+            >
+              {t("Clear filter", "फ़िल्टर हटाएँ")}
+            </button>
+          }
+        />
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider">
-              <tr>
-                <th className="p-3">Time (IST)</th>
-                <th className="p-3">Action</th>
-                <th className="p-3">Actor</th>
-                <th className="p-3">Entity</th>
-                <th className="p-3">Details (Redacted)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {items.map((row) => (
-                <tr key={row.id}>
-                  <td className="p-3 whitespace-nowrap font-mono">{new Date(row.occurred_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</td>
-                  <td className="p-3 font-mono font-bold text-primary">{row.action}</td>
-                  <td className="p-3">{row.actor_display_name || "System"}</td>
-                  <td className="p-3 font-mono">{row.entity_type}</td>
-                  <td className="p-3 font-mono text-slate-500">{row.redacted_diff ? JSON.stringify(row.redacted_diff) : row.reason || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+          {visible.map((row) => {
+            const actionLabel = describeAuditAction(row.action, locale);
+            const entityLabel = describeAuditEntity(row.entity_type, locale);
+            const details = describeAuditDetails(row.redacted_diff, locale);
+            const isOpen = Boolean(expanded[row.id]);
+            const canExpand = details.length > 0 || Boolean(row.reason);
+
+            return (
+              <article key={row.id} className="p-5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <h2 className="text-[16px] font-semibold text-[#172B40]">{actionLabel}</h2>
+                    <p className="text-[14px] text-[#475569]">
+                      <span className="font-medium text-[#172B40]">{entityLabel}</span>
+                      {" · "}
+                      {row.actor_display_name || t("School system", "स्कूल प्रणाली")}
+                      {" · "}
+                      <span>{formatIndiaDateTime(row.occurred_at, locale)}</span>
+                    </p>
+                    {row.reason && !isOpen && (
+                      <p className="text-[14px] text-[#334155] truncate max-w-2xl">{row.reason}</p>
+                    )}
+                  </div>
+                  {canExpand && (
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setExpanded((p) => ({ ...p, [row.id]: !isOpen }))}
+                      className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA]"
+                    >
+                      <span>{t("View changes", "बदलाव देखें")}</span>
+                      {isOpen ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+                    </button>
+                  )}
+                </div>
+
+                {isOpen && (
+                  <div className="rounded-xl bg-[#F3F6FA] p-4 space-y-2 text-[14px]">
+                    {row.reason && (
+                      <p className="text-[#172B40]">
+                        <span className="font-semibold">{t("Note", "कारण")}:</span> {row.reason}
+                      </p>
+                    )}
+                    {details.map((d, i) => (
+                      <p key={i} className="text-[#172B40]">
+                        <span className="font-semibold">{d.label}:</span> {d.value || "—"}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
+
+      {/* Pagination */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          disabled={offset === 0}
+          onClick={() => { setExpanded({}); setPageFilter(""); setOffset((o) => Math.max(0, o - PAGE_SIZE)); }}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA] disabled:opacity-40"
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+          {t("Newer", "नए रिकॉर्ड")}
+        </button>
+        <p className="text-[14px] text-[#475569]">
+          {t(`Showing ${offset + 1}–${offset + items.length}`, `${offset + 1}–${offset + items.length} दिख रहे हैं`)}
+        </p>
+        <button
+          type="button"
+          disabled={!hasMore}
+          onClick={() => { setExpanded({}); setPageFilter(""); setOffset((o) => o + PAGE_SIZE); }}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA] disabled:opacity-40"
+        >
+          {t("Older", "पुराने रिकॉर्ड")}
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 }

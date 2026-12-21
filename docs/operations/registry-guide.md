@@ -16,3 +16,24 @@
 6. **IT admin privacy:** `it_admin` does NOT hold `students.read` or `records.read_all` and receives `403` / `0` pupil rows at both API and RLS.
 7. **Live import lockout:** `/api/v1/registry/imports` runs strict RFC 4180 zero-write dry runs only; live commits return `403 LIVE_IMPORT_DISABLED` on hosted staging/production.
 8. **Private files:** Metadata lives in `public.student_documents`; bytes live strictly in private bucket `student-documents` under `<school_id>/<student_id>/<random_key>` with `60s` signed download URLs.
+
+## Real Student Onboarding Decision (`P2-G`) — 2026-12-21
+
+- **Owner decision:** **`P2-G` is deferred by the owner — real student onboarding will happen later through the admin panel.** Old Neon records are treated as test data and are **excluded** from any live migration plan. Do not read, copy, reconcile, or request Neon/VIDYAOne exports now.
+- **Current panel capability (`/staff/registry/imports`):** Guided **preview-only** file check (blank template + clearly labelled sample CSV, max `5 MB` / `5,000` rows, `50`-row preview cap explicitly labelled, full-file disjoint outcome totals, masked contacts, privacy column stripping, zero writes, `403 LIVE_IMPORT_DISABLED` hard-enforced server-side).
+
+## Tracked Future Release Specification: Owner-Operated Live Import
+
+> **Status:** `PLANNED — NOT ENABLED` (tracked separately from engineering acceptance; a production deployment alone does **NOT** unlock live writes).
+
+Before enabling live student imports inside `/staff/registry/imports`, implement and verify an authorised server-side import job supporting:
+
+1. Verified school file upload stored privately with SHA-256 checksum and file-size/row validation.
+2. Explicit confirmation of target school year, branch, and column mapping version before planning.
+3. Full duplicate, conflict, and missing-column review queue resolved inside the office panel (zero silent defaults or merges).
+4. Approval record tied cryptographically to the reviewed file digest and current target database version (any change invalidates approval and forces revalidation).
+5. Verified backup snapshot and recovery point created prior to execution.
+6. Resumable transactional batches with idempotency keys, retry safety, and zero duplicate records on repeated runs.
+7. Clear final reconciliation summary (`total = created + matched + updated + unchanged + duplicate + conflict + rejected + excluded`) and permanent redacted audit trail.
+8. Complete isolated rehearsal covering partial failure, resume, restore, and identical re-import with zero duplicate students and zero auto-created Auth/payment records.
+9. End-to-end operator usability entirely inside the web panel — **zero SQL, terminal commands, or developer assistance required.**

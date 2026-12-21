@@ -48,6 +48,23 @@ Reconciled against baseline commit `67681a9e7587f637471e8567d893f751a06cc721`.
 
 ## P1.6 Administrator Workspace Endpoints & Pages (`frontend/`)
 
+### Complete `/admin/*` Reachable Link Inventory (2026-12-21)
+
+Everyday sidebar navigation shows **one** unified office workspace (**Home**, **Students**, **School setup**, **Staff access**, **Activity**, **Settings**) with **zero** duplicate student links and **zero** legacy-service links. All existing bookmarks remain in the codebase:
+
+| Route | Status | Data Source | Everyday Sidebar |
+| :--- | :--- | :--- | :---: |
+| `/admin` | **Working (Redesigned Home)** | `/api/v1/admin/overview`, `/api/v1/registry/overview`, `/api/v1/admin/audit?limit=5` (independent loading/error per section) | Yes (`Home`) |
+| `/admin/setup` | **Working (Redesigned Checklist)** | `/api/v1/admin/overview` (separate required denominator vs full 12-item readiness) | Yes (`School setup`) |
+| `/admin/institution` | **Working (Redesigned School Profile)** | `/api/v1/admin/institution` (separate save draft vs confirmed publish) | Yes (`School setup`) |
+| `/admin/academics` | **Working (Redesigned School year & classes)** | `/api/v1/admin/{academic-years,classes,subjects}` (4 tabs, auto-suggested codes, confirm active year change) | Yes (`School setup`) |
+| `/admin/roles` | **Working (Redesigned Staff access)** | `/api/v1/admin/roles` (22 plain-language role cards, grouped actions, read-only) | Yes (`Staff access`) |
+| `/admin/audit` | **Working (Redesigned Activity)** | `/api/v1/admin/audit` (IST timestamps, allowlisted redacted details, paged) | Yes (`Activity`) |
+| `/admin/settings` | **Working (Redesigned Settings)** | `/api/v1/admin/settings-flags` (server locks enforced, single editing location + shortcuts) | Yes (`Settings`) |
+| `/admin/students` | **Compatibility Redirect (Server-Gated)** | Server checks Auth + registry permissions, redirects authorised users to `/staff/registry`; zero legacy fetches/controls mount | No (single `Students` link → `/staff/registry`) |
+| `/staff/registry` (`new`, `[id]`, `guardians`, `transitions`, `imports`, `reports`) | **Working (Redesigned in unified shell)** | `/api/v1/registry/*` | Yes (`Students`) |
+| `/admin/admissions`, `/admin/analytics`, `/admin/bot-rules`, `/admin/calendar`, `/admin/circulars`, `/admin/content`, `/admin/fees`, `/admin/gallery`, `/admin/gallery/categories`, `/admin/notices`, `/admin/pages`, `/admin/popup`, `/admin/results`, `/admin/store`, `/admin/teachers`, `/admin/teachers/applications`, `/admin/toppers` | **Older Service Dependent (Deferred to Phase 3–7)** | Legacy `@/lib/api` (old Express backend) | Hidden from everyday office nav until migrated |
+
 | Route | Auth / MFA / CSRF | Purpose / Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/admin/overview` | `settings.manage` \| `reports.management` + **`aal2`** | Real 12-step setup checklist + live row counts (`Cache-Control: private, no-store`) |

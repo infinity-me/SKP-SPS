@@ -2,8 +2,11 @@ import { NextRequest } from "next/server";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { hasSchoolCapability } from "@/lib/auth/identity";
 import { isIsolatedRehearsalWritesAllowed, requireRegistryApi } from "@/lib/auth/registry-guard";
+import contracts from "../../../../../../../packages/contracts/src/index.js";
 
 export const dynamic = "force-dynamic";
+
+const { errorEnvelope } = contracts;
 
 export async function GET(request: NextRequest) {
   const guard = await requireRegistryApi(request, [
@@ -109,6 +112,33 @@ export async function GET(request: NextRequest) {
       .eq("school_id", schoolId)
       .order("starts_on", { ascending: false }),
   ]);
+
+  const anyErr =
+    sessionRes.error ||
+    branchesRes.error ||
+    totalStudentsRes.error ||
+    activeStudentsRes.error ||
+    exitedStudentsRes.error ||
+    ("error" in pendingGuardiansRes ? pendingGuardiansRes.error : null) ||
+    ("error" in verifiedLinksRes ? verifiedLinksRes.error : null) ||
+    ("error" in pendingMergesRes ? pendingMergesRes.error : null) ||
+    ("error" in batchesRes ? batchesRes.error : null) ||
+    classesRes.error ||
+    sectionsRes.error ||
+    yearsRes.error;
+
+  if (anyErr) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not load student registry counts right now. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
 
   return privateJson(
     {

@@ -22,13 +22,25 @@ export async function GET(request: NextRequest) {
   });
 
   if (error) {
+    const isPermissionError =
+      error.code === "42501" || /permission denied|forbidden|mfa/i.test(error.message || "");
+    const code = /mfa/i.test(error.message || "")
+      ? "MFA_AAL2_REQUIRED"
+      : isPermissionError
+      ? "FORBIDDEN"
+      : "AUDIT_QUERY_FAILED";
     return privateJson(
       errorEnvelope({
-        code: "AUDIT_QUERY_FAILED",
-        message: "Could not read append-only audit trail.",
+        code,
+        message:
+          code === "MFA_AAL2_REQUIRED"
+            ? "Verify your identity to continue."
+            : code === "FORBIDDEN"
+            ? "Your account does not have access to the activity history."
+            : "We could not load the activity history right now. Please try again.",
         requestId: guard.requestId,
       }),
-      403,
+      isPermissionError ? 403 : 500,
       guard.requestId,
       guard.routeCtx
     );

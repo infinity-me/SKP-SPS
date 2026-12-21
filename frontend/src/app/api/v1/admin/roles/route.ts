@@ -1,10 +1,12 @@
 import { NextRequest } from "next/server";
 import { privateJson, requireAdminApi } from "@/lib/auth/admin-guard";
 import perms from "../../../../../../../packages/domain/src/permissions.js";
+import contracts from "../../../../../../../packages/contracts/src/index.js";
 
 export const dynamic = "force-dynamic";
 
 const { MFA_REQUIRED_PERMISSIONS, SEPARATION_OF_DUTIES_PAIRS } = perms;
+const { errorEnvelope } = contracts;
 
 export async function GET(request: NextRequest) {
   const guard = await requireAdminApi(request, ["roles.assign", "audit.read", "settings.manage"], {
@@ -18,6 +20,19 @@ export async function GET(request: NextRequest) {
     supabase.from("permissions").select("id, code, description").order("code", { ascending: true }),
     supabase.from("role_permissions").select("role_id, permission_id"),
   ]);
+
+  if (rolesRes.error || permsRes.error || rpRes.error) {
+    return privateJson(
+      errorEnvelope({
+        code: "QUERY_FAILED",
+        message: "We could not load staff access roles right now. Please try again.",
+        requestId: guard.requestId,
+      }),
+      500,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
 
   const roleRows = rolesRes.data ?? [];
   const permById = new Map((permsRes.data ?? []).map((p) => [p.id, p]));

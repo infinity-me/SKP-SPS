@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ChevronLeft, ChevronRight, RefreshCw, Search, ShieldAlert, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, UserPlus } from "lucide-react";
+import { useOfficeLocale } from "@/components/office/LocaleContext";
+import { PageHeader, StatePanel, StatusPill } from "@/components/office/OfficePrimitives";
+import { STUDENT_STATUS_LABELS, humanizeApiError, pickText } from "@/lib/i18n/school-labels";
 import type { RegistryOverviewResponse, RegistryStudentListItem } from "@/lib/registry/types";
 
 interface FullOverview extends RegistryOverviewResponse {
@@ -11,12 +14,23 @@ interface FullOverview extends RegistryOverviewResponse {
   sections: Array<{ id: string; class_id: string; name: string }>;
 }
 
-export default function RegistryHomePage() {
+const FILTER_STORAGE_KEY = "skp_registry_filters_v1";
+const PENDING_SEARCH_KEY = "skp_registry_pending_search";
+
+function statusTone(status: string): "good" | "warn" | "neutral" {
+  if (status === "active") return "good";
+  if (status === "withdrawn" || status === "transferred") return "warn";
+  return "neutral";
+}
+
+export default function StudentsDirectoryPage() {
+  const { locale, t } = useOfficeLocale();
   const [overview, setOverview] = useState<FullOverview | null>(null);
   const [items, setItems] = useState<RegistryStudentListItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+  const [errState, setErrState] = useState<{ kind: "mfa" | "denied" | "error"; message: string; ref?: string } | null>(null);
 
+  const [hydrated, setHydrated] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -27,64 +41,125 @@ export default function RegistryHomePage() {
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
-  const loadOverview = useCallback(async () => {
-    const res = await fetch("/api/v1/registry/overview", { credentials: "same-origin", cache: "no-store" });
-    const json = (await res.json().catch(() => null)) as (FullOverview & { code?: string; message?: string }) | null;
-    if (!res.ok || !json?.success) {
-      throw { code: json?.code, message: json?.message || "Unable to load registry overview." };
+  // Restore saved filters & Home quick-search handoff (kept in sessionStorage so names never appear in URLs)
+  useEffect(() => {
+    try {
+      const pending = window.sessionStorage.getItem(PENDING_SEARCH_KEY);
+      if (pending) {
+        window.sessionStorage.removeItem(PENDING_SEARCH_KEY);
+        setSearchInput(pending);
+        setAppliedSearch(pending);
+        setPage(1);
+      } else {
+        const saved = window.sessionStorage.getItem(FILTER_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as {
+            statusFilter?: string;
+            classId?: string;
+            sectionId?: string;
+            sort?: "full_name" | "admission_no";
+            page?: number;
+            search?: string;
+          };
+          if (parsed.statusFilter) setStatusFilter(parsed.statusFilter);
+          if (parsed.classId) setClassId(parsed.classId);
+          if (parsed.sectionId) setSectionId(parsed.sectionId);
+          if (parsed.sort === "admission_no") setSort("admission_no");
+          if (parsed.page && parsed.page > 0) setPage(parsed.page);
+          if (parsed.search) {
+            setSearchInput(parsed.search);
+            setAppliedSearch(parsed.search);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage access issues.
+    } finally {
+      setHydrated(true);
     }
-    setOverview(json);
   }, []);
 
-  const loadStudents = useCallback(async () => {
-    const params = new URLSearchParams();
-    params.set("page", String(page));
-    params.set("pageSize", "25");
-    params.set("sort", sort);
-    if (statusFilter) params.set("status", statusFilter);
-    if (classId) params.set("classId", classId);
-    if (sectionId) params.set("sectionId", sectionId);
-
-    // Percent-encode UTF-8 search text in header so Hindi/Unicode works and PII stays off URL logs!
-    const headers: Record<string, string> = {};
-    if (appliedSearch.trim()) headers["x-registry-search"] = encodeURIComponent(appliedSearch.trim());
-
-    const res = await fetch(`/api/v1/registry/students?${params.toString()}`, {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers,
-    });
-    const json = (await res.json().catch(() => null)) as {
-      success?: boolean;
-      code?: string;
-      message?: string;
-      items?: RegistryStudentListItem[];
-      totalCount?: number;
-      totalPages?: number;
-    } | null;
-
-    if (!res.ok || !json?.success) {
-      throw { code: json?.code, message: json?.message || "Unable to load student records." };
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.sessionStorage.setItem(
+        FILTER_STORAGE_KEY,
+        JSON.stringify({ statusFilter, classId, sectionId, sort, page, search: appliedSearch })
+      );
+    } catch {
+      // Ignore storage errors.
     }
-    setItems(json.items ?? []);
-    setTotalCount(json.totalCount ?? 0);
-    setTotalPages(json.totalPages ?? 0);
-  }, [page, sort, statusFilter, classId, sectionId, appliedSearch]);
+  }, [hydrated, statusFilter, classId, sectionId, sort, page, appliedSearch]);
 
   const reloadAll = useCallback(async () => {
+    if (!hydrated) return;
     setLoading(true);
-    setError(null);
+    setErrState(null);
     try {
-      await loadOverview();
-      await loadStudents();
-    } catch (err: unknown) {
-      const e = err as { code?: string; message?: string };
-      setError({ code: e.code, message: e.message || "Network error loading student registry." });
+      const ovRes = await fetch("/api/v1/registry/overview", { credentials: "same-origin", cache: "no-store" });
+      const ovJson = (await ovRes.json().catch(() => null)) as (FullOverview & { code?: string; requestId?: string }) | null;
+      if (ovRes.status === 403 && ovJson?.code === "MFA_AAL2_REQUIRED") {
+        setErrState({ kind: "mfa", message: humanizeApiError("MFA_AAL2_REQUIRED", locale) });
+        return;
+      }
+      if (ovRes.status === 403) {
+        setErrState({ kind: "denied", message: humanizeApiError("FORBIDDEN", locale) });
+        return;
+      }
+      if (!ovRes.ok || !ovJson?.success) {
+        setErrState({ kind: "error", message: humanizeApiError(ovJson?.code, locale), ref: ovJson?.requestId });
+        return;
+      }
+      setOverview(ovJson);
+
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("pageSize", "25");
+      params.set("sort", sort);
+      if (statusFilter) params.set("status", statusFilter);
+      if (classId) params.set("classId", classId);
+      if (sectionId) params.set("sectionId", sectionId);
+
+      const headers: Record<string, string> = {};
+      if (appliedSearch.trim()) headers["x-registry-search"] = encodeURIComponent(appliedSearch.trim());
+
+      const stRes = await fetch(`/api/v1/registry/students?${params.toString()}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers,
+      });
+      const stJson = (await stRes.json().catch(() => null)) as {
+        success?: boolean;
+        code?: string;
+        requestId?: string;
+        items?: RegistryStudentListItem[];
+        totalCount?: number;
+        totalPages?: number;
+      } | null;
+
+      if (stRes.status === 403 && stJson?.code === "MFA_AAL2_REQUIRED") {
+        setErrState({ kind: "mfa", message: humanizeApiError("MFA_AAL2_REQUIRED", locale) });
+        return;
+      }
+      if (stRes.status === 403) {
+        setErrState({ kind: "denied", message: humanizeApiError("FORBIDDEN", locale) });
+        return;
+      }
+      if (!stRes.ok || !stJson?.success) {
+        setErrState({ kind: "error", message: humanizeApiError(stJson?.code, locale), ref: stJson?.requestId });
+        setItems([]);
+        return;
+      }
+      setItems(stJson.items ?? []);
+      setTotalCount(stJson.totalCount ?? 0);
+      setTotalPages(stJson.totalPages ?? 0);
+    } catch {
+      setErrState({ kind: "error", message: humanizeApiError("NETWORK_ERROR", locale) });
       setItems([]);
     } finally {
       setLoading(false);
     }
-  }, [loadOverview, loadStudents]);
+  }, [hydrated, locale, page, sort, statusFilter, classId, sectionId, appliedSearch]);
 
   useEffect(() => {
     reloadAll();
@@ -100,226 +175,292 @@ export default function RegistryHomePage() {
     setPage(1);
   };
 
-  if (error) {
+  if (errState) {
     return (
-      <div className="max-w-2xl bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <div className="flex items-start gap-3 text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-4">
-          {error.code === "MFA_AAL2_REQUIRED" ? <ShieldAlert size={20} className="shrink-0" /> : <AlertCircle size={20} className="shrink-0" />}
-          <div className="text-sm space-y-1">
-            <p className="font-bold">{error.code === "FORBIDDEN" ? "Access Denied" : "Registry Unavailable"}</p>
-            <p>{error.message}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={reloadAll} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50">
-            <RefreshCw size={14} /> Retry
-          </button>
-          {error.code === "MFA_AAL2_REQUIRED" && (
-            <Link href="/auth/mfa?next=/staff/registry" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold">
-              Verify Authenticator (AAL2)
-            </Link>
-          )}
-        </div>
+      <div className="space-y-4">
+        <PageHeader title={t("Students", "छात्र")} backHref="/admin" backLabel={t("Home", "होम")} />
+        <StatePanel kind={errState.kind} message={errState.message} nextPath="/staff/registry" supportRef={errState.ref} onRetry={reloadAll} />
       </div>
     );
   }
 
+  const hasFilters = Boolean(appliedSearch.trim() || statusFilter || classId || sectionId);
+  const setupMissing =
+    overview !== null && (!overview.activeSession || overview.classes.length === 0 || overview.sections.length === 0);
   const sectionsForClass = (overview?.sections ?? []).filter((s) => !classId || s.class_id === classId);
 
   return (
-    <div className="space-y-6">
-      {/* Context & Counts */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Active Session</p>
-          <p className="text-lg font-black text-primary mt-1">{overview?.activeSession?.code || "Unconfigured"}</p>
-          <p className="text-[11px] text-slate-500">{overview?.branches?.[0]?.code || "No branch"}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Active Pupils</p>
-          <p className="text-2xl font-black text-primary mt-1">{loading ? "—" : overview?.counts.activeStudents ?? 0}</p>
-          <p className="text-[11px] text-slate-500">Total records: {overview?.counts.totalStudents ?? 0}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pending Guardians</p>
-          <p className="text-2xl font-black text-amber-700 mt-1">{loading ? "—" : overview?.counts.pendingGuardians ?? 0}</p>
-          <p className="text-[11px] text-slate-500">Verified links: {overview?.counts.verifiedGuardianLinks ?? 0}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Exited / Archived</p>
-          <p className="text-2xl font-black text-slate-600 mt-1">{loading ? "—" : overview?.counts.archivedOrExited ?? 0}</p>
-          <p className="text-[11px] text-slate-500">History preserved</p>
-        </div>
-      </div>
+    <div className="space-y-6 pb-12">
+      <PageHeader
+        title={t("Students", "छात्र")}
+        description={
+          overview?.activeSession
+            ? `${t("Active school year", "सक्रिय शैक्षणिक वर्ष")}: ${overview.activeSession.code} · ${t("Enrolled", "नामांकित")}: ${overview.counts.activeStudents}`
+            : t("Search student records, check placements, and open individual files.", "छात्र रिकॉर्ड खोजें, कक्षा जाँचें और विवरण खोलें।")
+        }
+        backHref="/admin"
+        backLabel={t("Home", "होम")}
+        action={
+          overview?.capabilities.canCreate ? (
+            <Link
+              href="/staff/registry/new"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#183451] px-5 text-[15px] font-semibold text-white hover:bg-[#12273d]"
+            >
+              <UserPlus size={16} aria-hidden="true" />
+              {t("Add student", "नया छात्र जोड़ें")}
+            </Link>
+          ) : undefined
+        }
+      />
 
-      {/* Filters & Actions */}
+      {/* Search & Filters */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setPage(1);
           setAppliedSearch(searchInput);
         }}
-        className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
+        className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
       >
-        <div className="lg:col-span-2">
-          <label htmlFor="reg-search" className="block text-[11px] font-bold text-slate-500 mb-1">
-            Search Name / Admission No / SR No
+        <div className="lg:col-span-2 space-y-1">
+          <label htmlFor="reg-search" className="block text-[14px] font-medium text-[#172B40]">
+            {t("Name or admission number", "नाम या प्रवेश संख्या")}
           </label>
           <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]" aria-hidden="true" />
             <input
               id="reg-search"
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="e.g. 00101 or आरव"
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/30"
+              placeholder={t("Example: 00101 or Aarav", "उदाहरण: 00101 या आरव")}
+              className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-[15px] text-[#172B40]"
             />
           </div>
         </div>
-        <div>
-          <label htmlFor="reg-class" className="block text-[11px] font-bold text-slate-500 mb-1">Class</label>
+        <div className="space-y-1">
+          <label htmlFor="reg-class" className="block text-[14px] font-medium text-[#172B40]">
+            {t("Class", "कक्षा")}
+          </label>
           <select
             id="reg-class"
             value={classId}
             onChange={(e) => { setClassId(e.target.value); setSectionId(""); setPage(1); }}
-            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-[15px] text-[#172B40]"
           >
-            <option value="">All Classes</option>
+            <option value="">{t("All classes", "सभी कक्षाएँ")}</option>
             {(overview?.classes ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-        <div>
-          <label htmlFor="reg-sec" className="block text-[11px] font-bold text-slate-500 mb-1">Section</label>
+        <div className="space-y-1">
+          <label htmlFor="reg-sec" className="block text-[14px] font-medium text-[#172B40]">
+            {t("Section", "सेक्शन")}
+          </label>
           <select
             id="reg-sec"
             value={sectionId}
             onChange={(e) => { setSectionId(e.target.value); setPage(1); }}
-            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-[15px] text-[#172B40]"
           >
-            <option value="">All Sections</option>
+            <option value="">{t("All sections", "सभी सेक्शन")}</option>
             {sectionsForClass.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </div>
-        <div>
-          <label htmlFor="reg-status" className="block text-[11px] font-bold text-slate-500 mb-1">Status</label>
+        <div className="space-y-1">
+          <label htmlFor="reg-status" className="block text-[14px] font-medium text-[#172B40]">
+            {t("Status", "स्थिति")}
+          </label>
           <select
             id="reg-status"
             value={statusFilter}
             onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-[15px] text-[#172B40]"
           >
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="withdrawn">Withdrawn</option>
-            <option value="transferred">Transferred</option>
-            <option value="graduated">Graduated</option>
-            <option value="archived">Archived</option>
+            <option value="">{t("All statuses", "सभी स्थितियाँ")}</option>
+            <option value="active">{pickText(locale, STUDENT_STATUS_LABELS.active)}</option>
+            <option value="withdrawn">{pickText(locale, STUDENT_STATUS_LABELS.withdrawn)}</option>
+            <option value="transferred">{pickText(locale, STUDENT_STATUS_LABELS.transferred)}</option>
+            <option value="graduated">{pickText(locale, STUDENT_STATUS_LABELS.graduated)}</option>
+            <option value="archived">{pickText(locale, STUDENT_STATUS_LABELS.archived)}</option>
           </select>
         </div>
         <div className="flex gap-2">
-          <button type="submit" className="flex-1 px-3 py-2 bg-primary text-white rounded-xl text-xs font-bold hover:opacity-90">
-            Search
+          <button type="submit" className="flex-1 min-h-[44px] rounded-xl bg-[#183451] px-4 text-[15px] font-semibold text-white hover:bg-[#12273d]">
+            {t("Search", "खोजें")}
           </button>
-          <button type="button" onClick={resetFilters} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50">
-            Reset
+          <button type="button" onClick={resetFilters} className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-[#183451] hover:bg-[#F3F6FA]">
+            {t("Clear", "हटाएँ")}
           </button>
         </div>
       </form>
 
-      {/* Roster Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <p className="text-xs font-bold text-slate-600">{totalCount} matching record{totalCount === 1 ? "" : "s"}</p>
-            <select
-              aria-label="Sort by"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as "full_name" | "admission_no")}
-              className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
-            >
-              <option value="full_name">Sort: Name</option>
-              <option value="admission_no">Sort: Admission No</option>
-            </select>
-          </div>
-          {overview?.capabilities.canCreate && (
-            <Link
-              href="/staff/registry/new"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-bold hover:opacity-90"
-            >
-              <UserPlus size={14} /> Enrol Student
-            </Link>
-          )}
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Admission No</th>
-                <th className="px-4 py-3">Student Name</th>
-                <th className="px-4 py-3">Class / Section</th>
-                <th className="px-4 py-3">Roll</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500 text-xs">Loading live registry records…</td></tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center space-y-2">
-                    <p className="font-bold text-slate-700 text-sm">No students in this registry scope yet.</p>
-                    <p className="text-xs text-slate-500">
-                      This is a genuine empty state from the database. Zero synthetic records are shown.
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                items.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700">{s.admission_no}</td>
-                    <td className="px-4 py-3 font-bold text-primary">{s.full_name}</td>
-                    <td className="px-4 py-3 text-slate-600 text-xs">
-                      {s.current_enrolment
-                        ? `${s.current_enrolment.class_name || "—"} – ${s.current_enrolment.section_name || "—"}`
-                        : "No active placement"}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{s.current_enrolment?.roll_no ?? "—"}</td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        s.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
-                      }`}>
-                        {s.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <Link href={`/staff/registry/${s.id}`} className="text-xs font-bold text-primary underline hover:opacity-80">
-                        View Record
-                      </Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {totalPages > 1 && (
-          <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Page {page} of {totalPages}</span>
-            <div className="flex gap-2">
-              <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1 border rounded-lg disabled:opacity-40">
-                <ChevronLeft size={14} /> Prev
+      {/* Results */}
+      {loading ? (
+        <StatePanel kind="loading" title={t("Loading student list…", "छात्र सूची लोड हो रही है…")} />
+      ) : items.length === 0 ? (
+        hasFilters ? (
+          <StatePanel
+            kind="no_matches"
+            action={
+              <button type="button" onClick={resetFilters} className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-5 text-[15px] font-semibold text-[#183451] hover:bg-slate-50">
+                {t("Clear filters", "फ़िल्टर हटाएँ")}
               </button>
-              <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1 border rounded-lg disabled:opacity-40">
-                Next <ChevronRight size={14} />
+            }
+          />
+        ) : setupMissing ? (
+          <StatePanel
+            kind="empty"
+            title={t("Set up the school year before adding students", "छात्र जोड़ने से पहले शैक्षणिक वर्ष तय करें")}
+            message={t("Add an active school year, at least one class, and a section first.", "पहले सक्रिय शैक्षणिक वर्ष, कम से कम एक कक्षा और एक सेक्शन जोड़ें।")}
+            action={
+              <Link href="/admin/academics?tab=years" className="inline-flex min-h-[44px] items-center rounded-xl bg-[#183451] px-5 text-[15px] font-semibold text-white hover:bg-[#12273d]">
+                {t("Set up school year", "शैक्षणिक वर्ष बनाएँ")}
+              </Link>
+            }
+          />
+        ) : (
+          <StatePanel
+            kind="empty"
+            title={t("No students added yet", "अभी कोई छात्र नहीं जोड़ा गया है")}
+            message={t("Add the first student directly, or check a sample spreadsheet under Import students.", "पहला छात्र सीधे जोड़ें या छात्र फ़ाइल जाँच में नमूना फ़ाइल देखें।")}
+            action={
+              <div className="flex flex-wrap gap-2">
+                {overview?.capabilities.canCreate && (
+                  <Link href="/staff/registry/new" className="inline-flex min-h-[44px] items-center rounded-xl bg-[#183451] px-5 text-[15px] font-semibold text-white hover:bg-[#12273d]">
+                    {t("Add student", "नया छात्र जोड़ें")}
+                  </Link>
+                )}
+                <Link href="/staff/registry/imports" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 bg-white px-5 text-[15px] font-semibold text-[#183451] hover:bg-slate-50">
+                  {t("Check a sample file", "नमूना फ़ाइल जाँचें")}
+                </Link>
+              </div>
+            }
+          />
+        )
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
+            <p className="text-[14px] font-medium text-[#475569]">
+              {t(`${totalCount} student${totalCount === 1 ? "" : "s"} found`, `${totalCount} छात्र मिले`)}
+            </p>
+            <div className="flex items-center gap-2">
+              <label htmlFor="reg-sort" className="text-[14px] text-[#475569]">{t("Sort", "क्रम")}</label>
+              <select
+                id="reg-sort"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as "full_name" | "admission_no")}
+                className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 text-[14px] text-[#172B40]"
+              >
+                <option value="full_name">{t("Name", "नाम")}</option>
+                <option value="admission_no">{t("Admission number", "प्रवेश संख्या")}</option>
+              </select>
+              <button
+                type="button"
+                aria-label={t("Refresh list", "सूची ताज़ा करें")}
+                onClick={reloadAll}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-300 text-[#183451] hover:bg-[#F3F6FA]"
+              >
+                <RefreshCw size={15} aria-hidden="true" />
               </button>
             </div>
           </div>
-        )}
-      </div>
+
+          {/* Desktop table */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-[15px]">
+              <thead className="bg-[#F3F6FA] text-[14px] font-semibold text-[#172B40] border-b border-slate-200">
+                <tr>
+                  <th className="px-5 py-3">{t("Admission no.", "प्रवेश संख्या")}</th>
+                  <th className="px-5 py-3">{t("Student name", "छात्र का नाम")}</th>
+                  <th className="px-5 py-3">{t("Class and section", "कक्षा व सेक्शन")}</th>
+                  <th className="px-5 py-3">{t("Roll no.", "रोल नंबर")}</th>
+                  <th className="px-5 py-3">{t("Status", "स्थिति")}</th>
+                  <th className="px-5 py-3 text-right">{t("Record", "विवरण")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {items.map((s) => (
+                  <tr key={s.id} className="hover:bg-[#F3F6FA]/60">
+                    <td className="px-5 py-3.5 font-mono text-[14px] text-[#172B40]">{s.admission_no}</td>
+                    <td className="px-5 py-3.5 font-semibold text-[#183451] break-words">{s.full_name}</td>
+                    <td className="px-5 py-3.5 text-[#334155]">
+                      {s.current_enrolment
+                        ? `${s.current_enrolment.class_name || "—"} – ${s.current_enrolment.section_name || "—"}`
+                        : t("No active class", "कोई सक्रिय कक्षा नहीं")}
+                    </td>
+                    <td className="px-5 py-3.5 text-[#334155]">{s.current_enrolment?.roll_no ?? "—"}</td>
+                    <td className="px-5 py-3.5">
+                      <StatusPill
+                        tone={statusTone(s.status)}
+                        label={STUDENT_STATUS_LABELS[s.status] ? pickText(locale, STUDENT_STATUS_LABELS[s.status]) : s.status}
+                      />
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <Link href={`/staff/registry/${s.id}`} className="font-semibold text-[#183451] hover:underline whitespace-nowrap">
+                        {t("Open record", "रिकॉर्ड खोलें")}
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile stacked rows (<768px) */}
+          <ul className="md:hidden divide-y divide-slate-100">
+            {items.map((s) => (
+              <li key={s.id} className="p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[16px] font-bold text-[#183451] break-words">{s.full_name}</p>
+                    <p className="text-[14px] text-[#475569] font-mono">{t("Adm no.", "प्रवेश सं.")} {s.admission_no}</p>
+                  </div>
+                  <StatusPill
+                    tone={statusTone(s.status)}
+                    label={STUDENT_STATUS_LABELS[s.status] ? pickText(locale, STUDENT_STATUS_LABELS[s.status]) : s.status}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[14px] text-[#334155]">
+                  <span>
+                    {s.current_enrolment
+                      ? `${s.current_enrolment.class_name || "—"} – ${s.current_enrolment.section_name || "—"}${s.current_enrolment.roll_no ? ` · ${t("Roll", "रोल")} ${s.current_enrolment.roll_no}` : ""}`
+                      : t("No active class", "कोई सक्रिय कक्षा नहीं")}
+                  </span>
+                  <Link href={`/staff/registry/${s.id}`} className="font-semibold text-[#183451] underline whitespace-nowrap">
+                    {t("Open record", "खोलें")}
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-5 py-3">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] disabled:opacity-40"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+                {t("Previous", "पिछला")}
+              </button>
+              <p className="text-[14px] text-[#475569]">
+                {t(`Page ${page} of ${totalPages}`, `पेज ${page} / ${totalPages}`)}
+              </p>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-4 text-[14px] font-semibold text-[#183451] disabled:opacity-40"
+              >
+                {t("Next", "अगला")}
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
