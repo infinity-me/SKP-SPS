@@ -335,12 +335,25 @@ async function main() {
 
   await runScenario(19, 'MFA enrollment + RFC 6238 TOTP verify upgrades HttpOnly cookie to AAL2', async () => {
     const en = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar: adminJar });
-    assert(en.res.status === 200 && en.json?.factorId && en.json?.secret, 'Enroll failed');
+    if (en.res.status !== 200 || !en.json?.factorId || !en.json?.secret) {
+      let directErr = 'n/a';
+      try {
+        const dc = createClient(LOCAL_SUPABASE_URL, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+        await dc.auth.signInWithPassword({ email: admin.email, password: pw });
+        const dr = await dc.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'E2E Diag' });
+        directErr = dr.error ? `${dr.error.status}:${dr.error.code || dr.error.message}` : `OK(hasSecret=${Boolean(dr.data?.totp?.secret)})`;
+        if (dr.data?.id) await dc.auth.mfa.unenroll({ factorId: dr.data.id });
+        await dc.auth.signOut({ scope: 'local' });
+      } catch (e) {
+        directErr = e.message;
+      }
+      throw new Error(`Enroll failed: status=${en.res.status} code=${en.json?.code || 'none'} hasFactorId=${Boolean(en.json?.factorId)} hasSecret=${Boolean(en.json?.secret)} direct=${directErr}`);
+    }
     enrolledFactorId = en.json.factorId;
     enrolledSecret = en.json.secret;
     const code = generateTotp(enrolledSecret);
     const ver = await appReq('/api/v1/auth/mfa/verify', { method: 'POST', jar: adminJar, body: { factorId: enrolledFactorId, code } });
-    assert(ver.res.status === 200 && ver.json?.mfa?.currentLevel === 'aal2', `Verify failed: ${ver.res.status}`);
+    assert(ver.res.status === 200 && ver.json?.mfa?.currentLevel === 'aal2', `Verify failed: status=${ver.res.status} code=${ver.json?.code || 'none'} aal=${ver.json?.mfa?.currentLevel || 'none'}`);
   });
 
   await runScenario(20, 'Account switching on shared cookie jar leaves zero stale identity bleed', async () => {
