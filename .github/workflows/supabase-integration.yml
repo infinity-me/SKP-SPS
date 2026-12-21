@@ -155,7 +155,7 @@ jobs:
           REQUIRE_LIVE_SUPABASE=true \
           LOCAL_APP_URL=http://127.0.0.1:3000 \
           E2E_REPORT_PATH=artifacts/supabase-e2e-report.json \
-          node tests/integration/supabase-auth-e2e.mjs
+          node tests/integration/supabase-auth-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
       - name: Run unit, contract, and legacy backend regression suites
         run: |

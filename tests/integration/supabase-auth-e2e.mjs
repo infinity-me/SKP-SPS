@@ -183,11 +183,30 @@ async function main() {
   let enrolledFactorId = null;
   let enrolledSecret = null;
 
+  // Non-secret diagnostic preflight (never prints keys, passwords, cookies, or tokens)
+  const preHealth = await appReq('/api/v1/health');
+  const directCheckClient = createClient(LOCAL_SUPABASE_URL, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const directSignIn = await directCheckClient.auth.signInWithPassword({ email: admin.email, password: pw });
+  console.log('PREFLIGHT health:', preHealth.res.status, JSON.stringify(preHealth.json));
+  console.log('PREFLIGHT directSignIn:', directSignIn.error ? `ERR:${directSignIn.error.status}:${directSignIn.error.code || directSignIn.error.message}` : `OK:hasSession=${Boolean(directSignIn.data?.session)}`);
+  if (directSignIn.data?.session) {
+    const directUser = await directCheckClient.auth.getUser(directSignIn.data.session.access_token);
+    console.log('PREFLIGHT directGetUser:', directUser.error ? `ERR:${directUser.error.message}` : `OK:hasUser=${Boolean(directUser.data?.user)}`);
+    const { data: profCheck, error: profErr } = await directCheckClient.from('profiles').select('id,status').eq('auth_user_id', admin.userId).maybeSingle();
+    console.log('PREFLIGHT directProfile:', profErr ? `ERR:${profErr.code}:${profErr.message}` : `OK:status=${profCheck?.status ?? 'null'}`);
+    await directCheckClient.auth.signOut({ scope: 'local' });
+  }
+
   await runScenario(1, 'Valid administrator login sets HttpOnly cookie, admin role, MFA required, private no-store', async () => {
     const r = await appReq('/api/v1/auth/login', { method: 'POST', jar: adminJar, body: { email: admin.email, password: pw } });
-    assert(r.res.status === 200 && r.json?.activeRoles?.includes('admin'), `got ${r.res.status}`);
+    const setCookies = r.res.headers.getSetCookie?.() || [];
+    const cookieFlags = setCookies.map((c) => c.split(';').slice(1).map((x) => x.trim().split('=')[0]).join(','));
+    assert(
+      r.res.status === 200 && r.json?.activeRoles?.includes('admin'),
+      `got ${r.res.status} code=${r.json?.code || r.json?.error?.code || 'none'} msg=${r.json?.message || r.json?.error?.message || 'none'} cookies=${setCookies.length} flags=[${cookieFlags.join('|')}]`
+    );
     assert(r.json?.mfa?.mfaRequired === true && r.json?.mfa?.satisfied === false, 'Admin must start at aal1');
-    assert(/HttpOnly/i.test((r.res.headers.getSetCookie?.() || []).join('\n')), 'Missing HttpOnly');
+    assert(/HttpOnly/i.test(setCookies.join('\n')), 'Missing HttpOnly');
     assert(/private/i.test(r.res.headers.get('cache-control') || ''), 'Missing private Cache-Control');
   });
 
@@ -278,7 +297,8 @@ async function main() {
 
   await runScenario(14, 'Cross-school isolation denies School B rows', async () => {
     const c = createClient(LOCAL_SUPABASE_URL, anonKey, { auth: { persistSession: false } });
-    await c.auth.signInWithPassword({ email: admin.email, password: pw });
+    const { error: sErr } = await c.auth.signInWithPassword({ email: admin.email, password: pw });
+    assert(!sErr, `direct signIn failed: ${sErr?.message}`);
     const { data } = await c.from('schools').select('id').eq('id', schoolB.id);
     assert((data || []).length === 0, 'Cross-school leak');
   });
@@ -385,7 +405,10 @@ async function main() {
 
   await runScenario(24, 'External delivery feature flags stay locked OFF when ENABLE_EXTERNAL_DELIVERY=false', async () => {
     const lock = await appReq('/api/v1/admin/settings-flags', { method: 'PATCH', jar: adminJar, body: { key: 'smtp_enabled', enabled: true } });
-    assert(lock.res.status === 403 && lock.json?.code === 'EXTERNAL_DELIVERY_DISABLED', 'SMTP flag unlocked in staging!');
+    assert(
+      lock.res.status === 403 && lock.json?.code === 'EXTERNAL_DELIVERY_DISABLED',
+      `Expected 403 EXTERNAL_DELIVERY_DISABLED, got ${lock.res.status} code=${lock.json?.code || lock.json?.error?.code || 'none'}`
+    );
   });
 
   const passed = results.filter((x) => x.status === 'pass').length;
