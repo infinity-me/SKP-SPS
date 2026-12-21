@@ -34,7 +34,7 @@ export default function GalleryPublicPage() {
     return (
         <div className="min-h-screen bg-white">
             <header className="bg-primary pt-32 pb-24 px-6 relative overflow-hidden">
-                <div className="absolute inset-0 bg-[url('/images/hero-pattern.png')] opacity-10"></div>
+                <div className="absolute inset-0 bg-[radial-gradient(rgba(212,175,55,0.22)_1px,transparent_1px)] [background-size:24px_24px] opacity-60"></div>
                 <div className="max-w-7xl mx-auto relative z-10 text-center">
                     <motion.div 
                         initial={{ opacity: 0, scale: 0.9 }}

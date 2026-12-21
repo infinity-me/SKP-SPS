@@ -1,140 +1,95 @@
 const prisma = require('../db');
 
 /**
- * Builds a clean, structured context string for the AI chatbot.
- * Includes live school data (notices, events, fee structure) and
- * personal student/teacher data when the user is authenticated.
+ * Loads PUBLISHED-ONLY school context for the deterministic local chatbot.
+ * - Never includes personal student, fee balance, attendance, result, or staff records.
+ * - Returns calendarEvents: null if unavailable so the bot never invents open/closed status.
  */
-async function getChatContext(userId = null) {
-    const lines = [];
+async function getPublicBotContext() {
+    const context = {
+        contact: null,
+        admissionInfo: null,
+        sessionLabel: null,
+        timings: null,
+        calendarEvents: null,
+        notices: [],
+        feeStructures: [],
+        botRules: [],
+    };
 
-    // ── 1. PUBLIC SCHOOL CONTEXT ─────────────────────────────────────────────
-    try {
-        const [notices, events, feeStructures] = await Promise.all([
-            prisma.notice.findMany({
-                where: { isActive: true },
-                take: 5,
-                orderBy: { createdAt: 'desc' },
-                select: { message: true, createdAt: true }
-            }),
-            prisma.calendarEvent.findMany({
-                take: 6,
-                orderBy: { date: 'asc' },
-                where: { date: { gte: new Date() } },
-                select: { title: true, date: true, description: true }
-            }),
-            prisma.feeStructure.findMany({
-                select: { className: true, feeType: true, amount: true }
-            })
-        ]);
+    const [
+        sysRes,
+        chatRes,
+        admRes,
+        noticesRes,
+        eventsRes,
+        feesRes,
+        rulesRes,
+    ] = await Promise.allSettled([
+        prisma.systemSetting.findUnique({ where: { id: 1 } }),
+        prisma.chatbotSetting.findUnique({ where: { id: 1 } }),
+        prisma.admissionSetting.findUnique({ where: { id: 1 } }),
+        prisma.notice.findMany({
+            where: { isActive: true },
+            take: 5,
+            orderBy: { createdAt: 'desc' },
+            select: { message: true },
+        }),
+        prisma.calendarEvent.findMany({
+            orderBy: { date: 'asc' },
+            select: { title: true, date: true, type: true },
+        }),
+        prisma.feeStructure.findMany({
+            orderBy: { className: 'asc' },
+            select: { className: true, feeType: true, amount: true },
+        }),
+        prisma.botRule.findMany({
+            where: { isActive: true },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, trigger: true, response: true, isActive: true },
+        }),
+    ]);
 
-        // Notices
-        if (notices.length > 0) {
-            lines.push("=== LATEST SCHOOL NOTICES ===");
-            notices.forEach(n => {
-                lines.push(`- ${n.message}`);
-            });
-        } else {
-            lines.push("=== LATEST SCHOOL NOTICES ===\n- No active notices at this time.");
-        }
+    const sys = sysRes.status === 'fulfilled' ? sysRes.value : null;
+    const chat = chatRes.status === 'fulfilled' ? chatRes.value : null;
+    const adm = admRes.status === 'fulfilled' ? admRes.value : null;
 
-        // Events
-        if (events.length > 0) {
-            lines.push("\n=== UPCOMING EVENTS & HOLIDAYS ===");
-            events.forEach(e => {
-                const dateStr = new Date(e.date).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-                lines.push(`- ${e.title} on ${dateStr}${e.description ? ` (${e.description})` : ''}`);
-            });
-        } else {
-            lines.push("\n=== UPCOMING EVENTS & HOLIDAYS ===\n- No upcoming events scheduled.");
-        }
-
-        // Fee Structure
-        if (feeStructures.length > 0) {
-            lines.push("\n=== FEE STRUCTURE ===");
-            // Group by className
-            const grouped = {};
-            feeStructures.forEach(f => {
-                if (!grouped[f.className]) grouped[f.className] = [];
-                grouped[f.className].push(`${f.feeType}: ₹${f.amount}`);
-            });
-            Object.entries(grouped).forEach(([cls, fees]) => {
-                lines.push(`Class ${cls}: ${fees.join(' | ')}`);
-            });
-        } else {
-            lines.push("\n=== FEE STRUCTURE ===\n- Please contact the school office for current fee details.");
-        }
-
-    } catch (err) {
-        console.error("[ContextManager] Error fetching public context:", err.message);
-        lines.push("Note: Live school data is temporarily unavailable.");
+    if (sys || chat) {
+        context.contact = {
+            schoolName: sys?.schoolName || chat?.schoolFullName || 'SKP Sainik Public School',
+            phone: sys?.phone || chat?.phone || undefined,
+            email: sys?.primaryEmail || chat?.email || undefined,
+            address: sys?.address || undefined,
+        };
     }
 
-    // ── 2. PERSONAL CONTEXT (authenticated users only) ────────────────────────
-    if (userId) {
-        try {
-            const user = await prisma.user.findUnique({
-                where: { id: userId },
-                include: {
-                    studentProfile: {
-                        include: {
-                            fees: {
-                                where: { status: 'pending' },
-                                select: { type: true, amount: true, dueDate: true }
-                            },
-                            attendance: {
-                                take: 10,
-                                orderBy: { date: 'desc' },
-                                select: { date: true, status: true }
-                            },
-                            results: {
-                                select: { subject: true, marks: true, total: true, term: true }
-                            }
-                        }
-                    },
-                    teacherProfile: {
-                        select: { staffId: true, designation: true, subject: true }
-                    }
-                }
-            });
-
-            if (user?.studentProfile) {
-                const s = user.studentProfile;
-                lines.push("\n=== YOUR PERSONAL DATA ===");
-                lines.push(`Name: ${user.name}`);
-                lines.push(`Class: ${s.class}-${s.section} | Admission No: ${s.admissionNo}`);
-
-                if (s.fees.length > 0) {
-                    lines.push(`Pending Fees: ${s.fees.map(f => `${f.type} ₹${f.amount}${f.dueDate ? ` (due ${new Date(f.dueDate).toLocaleDateString('en-IN')})` : ''}`).join(', ')}`);
-                } else {
-                    lines.push("Pending Fees: None (all clear!)");
-                }
-
-                if (s.attendance.length > 0) {
-                    const presentCount = s.attendance.filter(a => a.status === 'present').length;
-                    lines.push(`Recent Attendance (last ${s.attendance.length} days): ${presentCount} present, ${s.attendance.length - presentCount} absent`);
-                }
-
-                if (s.results.length > 0) {
-                    lines.push("Latest Results:");
-                    s.results.slice(0, 5).forEach(r => {
-                        lines.push(`  ${r.subject}: ${r.marks}/${r.total} (${r.term})`);
-                    });
-                }
-
-            } else if (user?.teacherProfile) {
-                const t = user.teacherProfile;
-                lines.push("\n=== YOUR STAFF DATA ===");
-                lines.push(`Staff ID: ${t.staffId} | Designation: ${t.designation}`);
-                if (t.subject) lines.push(`Subject: ${t.subject}`);
-            }
-
-        } catch (err) {
-            console.error("[ContextManager] Error fetching personal context:", err.message);
-        }
+    if (adm) {
+        context.admissionInfo = adm.isOpen
+            ? `${adm.bannerText}${adm.lastDateText ? ` (${adm.lastDateText})` : ''}`
+            : 'Admissions are currently closed. Please check the Admissions page for updates.';
+        context.sessionLabel = adm.bannerText;
+    } else if (chat?.admissionInfo) {
+        context.admissionInfo = chat.admissionInfo;
     }
 
-    return lines.join('\n');
+    if (noticesRes.status === 'fulfilled' && Array.isArray(noticesRes.value)) {
+        context.notices = noticesRes.value;
+    }
+
+    // Crucial: leave calendarEvents as null if DB query rejected (never fake empty/open!)
+    if (eventsRes.status === 'fulfilled' && Array.isArray(eventsRes.value)) {
+        context.calendarEvents = eventsRes.value;
+    }
+
+    if (feesRes.status === 'fulfilled' && Array.isArray(feesRes.value)) {
+        context.feeStructures = feesRes.value;
+    }
+
+    if (rulesRes.status === 'fulfilled' && Array.isArray(rulesRes.value)) {
+        context.botRules = rulesRes.value;
+    }
+
+    return context;
 }
 
-module.exports = { getChatContext };
+module.exports = { getPublicBotContext };

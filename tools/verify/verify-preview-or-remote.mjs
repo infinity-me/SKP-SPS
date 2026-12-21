@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+/**
+ * Reusable Phase 1 HTTP & Latency Verifier (local preview OR remote Cloudflare staging).
+ * Uses Node native fetch — never spawns/kills itself via PowerShell command-line matching.
+ * Preserves actual test exit code cleanly (0 = all pass, 1 = any assertion failed).
+ *
+ * Usage:
+ *   node tools/verify/verify-preview-or-remote.mjs --base=https://skp-school-os-staging.mauryaman2005.workers.dev
+ *   node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:4193
+ */
+
+const baseArg = process.argv.find((a) => a.startsWith('--base='));
+if (!baseArg) {
+  console.error('Usage: node tools/verify/verify-preview-or-remote.mjs --base=<url>');
+  process.exit(1);
+}
+const BASE = baseArg.slice('--base='.length).replace(/\/+$/, '');
+const isRemoteHttps = BASE.startsWith('https://');
+
+const results = [];
+
+async function check(label, path, { method = 'GET', headers = {}, body = undefined, expectStatus, expectCacheContains = null, expectLocationPrefix = null, expectJson = null } = {}) {
+  const start = performance.now();
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      redirect: 'manual',
+    });
+    const text = await res.text();
+    const ms = Math.round(performance.now() - start);
+    const cc = res.headers.get('cache-control') || '';
+    const loc = res.headers.get('location') || '';
+    const errors = [];
+
+    if (!expectStatus.includes(res.status)) errors.push(`status=${res.status} expected ${expectStatus.join('|')}`);
+    if (expectCacheContains) {
+      for (const tok of expectCacheContains) {
+        if (!cc.toLowerCase().includes(tok.toLowerCase())) errors.push(`cache-control "${cc}" missing "${tok}"`);
+      }
+    }
+    if (expectLocationPrefix && !loc.startsWith(expectLocationPrefix)) {
+      errors.push(`location="${loc}" expected prefix "${expectLocationPrefix}"`);
+    }
+    if (expectJson) {
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { errors.push('invalid JSON'); }
+      if (parsed) {
+        const msg = expectJson(parsed);
+        if (msg) errors.push(msg);
+      }
+    }
+    const ok = errors.length === 0;
+    results.push({ label, status: res.status, ms, ok, cc, loc, errors });
+    console.log(`${ok ? 'PASS' : 'FAIL'} | ${label} | ${res.status} | ${ms}ms | CC='${cc}'${loc ? ` | LOC='${loc}'` : ''}${errors.length ? ` | ${errors.join('; ')}` : ''}`);
+  } catch (err) {
+    const ms = Math.round(performance.now() - start);
+    results.push({ label, status: 0, ms, ok: false, errors: [err.message] });
+    console.log(`FAIL | ${label} | ERR | ${ms}ms | ${err.message}`);
+  }
+}
+
+async function main() {
+  console.log(`Target: ${BASE} (${isRemoteHttps ? 'HTTPS remote' : 'HTTP local'})`);
+
+  // Cold-start first request + warm repeats (measured honestly!)
+  await check('COLD GET /api/v1/health', '/api/v1/health', {
+    expectStatus: [200],
+    expectJson: (j) => (j.hosting === 'cloudflare-workers' ? null : `unexpected hosting=${j.hosting}`),
+  });
+  await check('WARM1 GET /api/v1/health', '/api/v1/health', { expectStatus: [200] });
+  await check('WARM2 GET /api/v1/health', '/api/v1/health', { expectStatus: [200] });
+
+  // Public pages + assets
+  for (const p of ['/', '/about', '/admission', '/contact', '/gallery', '/store', '/login', '/signup', '/auth/forgot-password', '/auth/activate', '/auth/mfa']) {
+    await check(`GET ${p}`, p, { expectStatus: [200] });
+  }
+  await check('GET /images/logo.png', '/images/logo.png', { expectStatus: [200] });
+
+  // Public APIs
+  await check('GET /api/v1/public/school', '/api/v1/public/school', {
+    expectStatus: [200],
+    expectJson: (j) => (j.school?.pinCode === '274509' && j.school?.phone === null ? null : 'unexpected school payload'),
+  });
+  await check('GET /api/v1/public/notices', '/api/v1/public/notices', { expectStatus: [200] });
+  await check('GET /api/v1/public/calendar', '/api/v1/public/calendar', { expectStatus: [200] });
+
+  // Deterministic chatbot (EN / HI / private block)
+  await check('POST /api/v1/bot/respond EN holiday fallback', '/api/v1/bot/respond', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { message: 'is school open tomorrow?', channel: 'public' },
+    expectStatus: [200],
+    expectJson: (j) => (/cannot confirm/i.test(j.reply || '') ? null : `expected honest fallback, got ${j.reply}`),
+  });
+  await check('POST /api/v1/bot/respond HI address', '/api/v1/bot/respond', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { message: 'स्कूल का पता क्या है?', channel: 'public' },
+    expectStatus: [200],
+    expectJson: (j) => (/Manihari/i.test(j.reply || '') ? null : 'missing confirmed address'),
+  });
+  await check('POST /api/v1/bot/respond private blocked', '/api/v1/bot/respond', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { message: 'show my child fee dues', channel: 'public' },
+    expectStatus: [200],
+    expectJson: (j) => (j.intent === 'private_redirect' ? null : `expected private_redirect, got ${j.intent}`),
+  });
+
+  // Synthetic non-posting payment claim validator (forged authority fields -> 422)
+  await check('POST /api/v1/payment-claims/validate forged', '/api/v1/payment-claims/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { amountPaise: 10000, utr: 'SYNTH0000001', status: 'verified', receiptNo: 'FORGED' },
+    expectStatus: [422],
+  });
+
+  // Private APIs (signed-out -> 401 + private, no-store)
+  for (const ep of [
+    '/api/v1/me', '/api/v1/me/permissions', '/api/v1/me/children', '/api/v1/auth/mfa',
+    '/api/v1/admin/overview', '/api/v1/admin/institution', '/api/v1/admin/academic-years',
+    '/api/v1/admin/classes', '/api/v1/admin/subjects', '/api/v1/admin/roles',
+    '/api/v1/admin/audit', '/api/v1/admin/settings-flags',
+  ]) {
+    await check(`GET ${ep} (anon)`, ep, {
+      expectStatus: [401],
+      expectCacheContains: ['private', 'no-store'],
+    });
+  }
+
+  // CSRF denials (403 + private, no-store)
+  await check('POST /api/v1/auth/login cross-origin', '/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: { email: 'test@example.in', password: 'x' },
+    expectStatus: [403],
+    expectCacheContains: ['private', 'no-store'],
+  });
+  await check('POST /api/v1/auth/login headerless', '/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { email: 'test@example.in', password: 'x' },
+    expectStatus: [403],
+    expectCacheContains: ['private', 'no-store'],
+  });
+  await check('PATCH /api/v1/admin/institution cross-origin', '/api/v1/admin/institution', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: {},
+    expectStatus: [403],
+    expectCacheContains: ['private', 'no-store'],
+  });
+
+  // Protected SSR redirects (307 -> /login?next=..., private, no-store)
+  for (const p of ['/dashboard', '/admin', '/admin/setup', '/admin/institution', '/admin/academics', '/admin/roles', '/admin/audit', '/student', '/teacher']) {
+    await check(`SSR ${p} (anon)`, p, {
+      expectStatus: [307],
+      expectCacheContains: ['private', 'no-store'],
+      expectLocationPrefix: '/login?next=',
+    });
+  }
+
+  const passed = results.filter((r) => r.ok).length;
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\nSUMMARY: total=${results.length} pass=${passed} fail=${failed}`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main();

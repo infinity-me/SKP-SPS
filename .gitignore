@@ -27,9 +27,15 @@ yarn-error.log*
 .env.*
 .env.local
 
-# vercel
-.vercel
+# cloudflare
+.wrangler/
+.cf/
+.cloudflare/
+.dev.vars
 
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# VIDYAOne legacy software
+VIDYAOne/

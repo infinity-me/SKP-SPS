@@ -1,0 +1,11 @@
+{
+  "name": "@skp/domain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pure domain rules: integer-paise money, state machines, grading, finance reconciliation.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "scripts": {
+    "test": "node --test tests/domain.test.js"
+  }
+}

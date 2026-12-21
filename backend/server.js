@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const path = require('path');
 const multer = require('multer');
 
@@ -13,12 +14,46 @@ const prisma = require('./db');
 const fs = require('fs');
 const chatRoutes = require('./routes/chat');
 const { sendAdmissionAlert, sendTeacherApplicationAlert } = require('./utils/mailer');
+const auth = require('./middleware/auth');
 const { requireRole } = require('./middleware/roleAuth');
+const {
+    createRequestId,
+    errorEnvelope,
+    toSafeUser,
+    validateAttendanceBulk,
+    ALLOWED_ATTENDANCE_STATUSES,
+} = require('../packages/contracts');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+// Fail closed in production if JWT_SECRET is missing
+if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
+    throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+}
+
+// Correlation ID on every request
+app.use((req, res, next) => {
+    req.requestId = req.header('X-Request-Id') || createRequestId();
+    res.setHeader('X-Request-Id', req.requestId);
+    next();
+});
+
+// Restricted CORS allowlist (override via ALLOWED_ORIGINS comma-separated list)
+const defaultOrigins = ['http://localhost:3000', 'http://localhost:3001'];
+if (process.env.FRONTEND_URL) defaultOrigins.push(process.env.FRONTEND_URL);
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || defaultOrigins.join(','))
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+        return callback(new Error('Origin not allowed by CORS'));
+    },
+    credentials: true,
+}));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
@@ -52,14 +87,24 @@ const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const session = require('express-session');
 
-app.use(session({
-    secret: process.env.JWT_SECRET || 'fallback-secret',
-    resave: false,
-    saveUninitialized: true
-}));
+// Only mount express-session if JWT_SECRET is configured (no hardcoded fallback secret!)
+if (process.env.JWT_SECRET) {
+    app.use(session({
+        secret: process.env.JWT_SECRET,
+        resave: false,
+        saveUninitialized: false,
+        cookie: {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: process.env.NODE_ENV === 'production',
+        },
+    }));
+}
 
 app.use(passport.initialize());
-app.use(passport.session());
+if (process.env.JWT_SECRET) {
+    app.use(passport.session());
+}
 
 passport.use(new GoogleStrategy({
     clientID: process.env.GOOGLE_CLIENT_ID || 'dummy-id',
@@ -140,6 +185,10 @@ app.post('/api/auth/login', async (req, res) => {
             return res.status(400).json({ success: false, message: "Incorrect password" });
         }
 
+        if (!process.env.JWT_SECRET) {
+            return res.status(503).json(errorEnvelope({ code: 'AUTH_CONFIG_MISSING', message: 'Authentication service is not configured.', requestId: req.requestId }));
+        }
+
         const token = jwt.sign(
             { userId: user.id, role: user.role },
             process.env.JWT_SECRET,
@@ -149,39 +198,40 @@ app.post('/api/auth/login', async (req, res) => {
         res.json({
             success: true,
             token,
-            user
+            user: toSafeUser(user)
         });
 
     } catch (err) {
         console.error("Login Error:", err);
-        res.status(500).json({ success: false, message: "Server error during login." });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Server error during login.', requestId: req.requestId }));
     }
 });
 
-// GOOGLE AUTH
+// GOOGLE AUTH (Fail closed when GOOGLE_CLIENT_ID is not configured — no demo identity fallback!)
 app.post('/api/auth/google', async (req, res) => {
     try {
-        const { idToken, role = "guest" } = req.body;
-        
-        // In a real app, verify the token with googleClient.verifyIdToken
-        // For development/demo purposes without a client ID, we'll simulate verification
-        // if no client ID is provided in .env
-        let payload;
-        if (process.env.GOOGLE_CLIENT_ID) {
-            const ticket = await googleClient.verifyIdToken({
-                idToken,
-                audience: process.env.GOOGLE_CLIENT_ID,
-            });
-            payload = ticket.getPayload();
-        } else {
-            // Simulation for demo
-            payload = {
-                email: "guest_demo@gmail.com",
-                name: "Guest User",
-                sub: "google123456"
-            };
+        if (!process.env.GOOGLE_CLIENT_ID || !process.env.JWT_SECRET) {
+            return res.status(503).json(errorEnvelope({
+                code: 'OAUTH_DISABLED',
+                message: 'Google Sign-In is not configured on this server. Please use email and password.',
+                requestId: req.requestId,
+            }));
         }
 
+        const { idToken } = req.body || {};
+        if (!idToken) {
+            return res.status(400).json(errorEnvelope({
+                code: 'MISSING_ID_TOKEN',
+                message: 'Google ID token is required.',
+                requestId: req.requestId,
+            }));
+        }
+
+        const ticket = await googleClient.verifyIdToken({
+            idToken,
+            audience: process.env.GOOGLE_CLIENT_ID,
+        });
+        const payload = ticket.getPayload();
         const { email, name, sub: googleId } = payload;
 
         let user = await prisma.user.findUnique({
@@ -189,7 +239,6 @@ app.post('/api/auth/google', async (req, res) => {
         });
 
         if (user) {
-            // Link google ID if not linked
             if (!user.googleId) {
                 user = await prisma.user.update({
                     where: { id: user.id },
@@ -197,7 +246,6 @@ app.post('/api/auth/google', async (req, res) => {
                 });
             }
         } else {
-            // Create guest user
             user = await prisma.user.create({
                 data: {
                     email,
@@ -215,45 +263,50 @@ app.post('/api/auth/google', async (req, res) => {
             { expiresIn: '7d' }
         );
 
-        res.json({ success: true, token, user });
+        res.json({ success: true, token, user: toSafeUser(user) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('Google Auth Error:', err.message);
+        res.status(401).json(errorEnvelope({
+            code: 'OAUTH_FAILED',
+            message: 'Google authentication failed.',
+            requestId: req.requestId,
+        }));
     }
 });
 
 // REGISTER GUEST
 app.post('/api/auth/register-guest', async (req, res) => {
     try {
-        const { name, email, password = "guest_password_123" } = req.body;
-        
+        if (!process.env.JWT_SECRET) {
+            return res.status(503).json(errorEnvelope({ code: 'AUTH_CONFIG_MISSING', message: 'Authentication service is not configured.', requestId: req.requestId }));
+        }
+        const { name, email, password } = req.body || {};
+        if (!name || !email || !password || String(password).length < 8) {
+            return res.status(422).json(errorEnvelope({
+                code: 'INVALID_INPUT',
+                message: 'Name, email, and a password of at least 8 characters are required.',
+                requestId: req.requestId,
+            }));
+        }
+
         let user = await prisma.user.findUnique({ where: { email } });
-        
+
         if (user) {
-            // If already a guest, just log them in
-            if (user.role === 'guest') {
-                const token = jwt.sign(
-                    { userId: user.id, role: user.role },
-                    process.env.JWT_SECRET,
-                    { expiresIn: '7d' }
-                );
-                return res.json({ success: true, token, user });
-            } else {
-                // If student or teacher, they should use appropriate login
-                return res.status(400).json({ 
-                    success: false, 
-                    message: `This email is registered as a ${user.role}. Please use the ${user.role} login option.` 
-                });
-            }
+            return res.status(409).json(errorEnvelope({
+                code: 'ACCOUNT_EXISTS',
+                message: 'An account with this email already exists. Please sign in.',
+                requestId: req.requestId,
+            }));
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
         user = await prisma.user.create({
             data: {
-                name,
-                email,
+                name: String(name).trim(),
+                email: String(email).trim().toLowerCase(),
                 password: hashedPassword,
                 role: "guest",
-                isVerified: true
+                isVerified: false
             }
         });
 
@@ -263,10 +316,10 @@ app.post('/api/auth/register-guest', async (req, res) => {
             { expiresIn: '7d' }
         );
 
-        res.json({ success: true, token, user });
+        res.json({ success: true, token, user: toSafeUser(user) });
     } catch (err) {
         console.error("Guest Registration Error:", err);
-        res.status(500).json({ success: false, message: "Server error during registration." });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Server error during registration.', requestId: req.requestId }));
     }
 });
 
@@ -424,7 +477,10 @@ async function seedBoardToppers() {
         }
     }
 }
-seedBoardToppers().catch(console.error);
+// Only seed board toppers when explicitly opted in via RUN_STARTUP_SEEDS=true (no implicit writes/deletes on boot!)
+if (process.env.RUN_STARTUP_SEEDS === 'true') {
+    seedBoardToppers().catch(console.error);
+}
 
 
 // Public GET — no auth needed
@@ -511,28 +567,8 @@ app.get('/api/public/photos/recent', async (req, res) => {
 
 
 /* =========================
-   🔐 AUTH MIDDLEWARE
+   🔐 AUTH MIDDLEWARE (imported from ./middleware/auth)
 ========================= */
-
-const auth = (req, res, next) => {
-    let token = req.header('Authorization') || req.headers.authorization;
-
-    if (!token) return res.status(401).json({ message: "No token provided" });
-
-    // Handle "Bearer <token>" format
-    if (token.startsWith('Bearer ')) {
-        token = token.split(' ')[1];
-    }
-
-    try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = decoded;
-        next();
-    } catch (err) {
-        console.error("Auth mismatch:", err.message);
-        res.status(401).json({ message: "Invalid or expired token" });
-    }
-};
 
 // ── BOARD TOPPERS admin routes (auth required) ────────────────────────────────
 app.get('/api/admin/board-toppers', auth, requireRole('admin', 'teacher'), async (req, res) => {
@@ -586,9 +622,10 @@ app.get('/api/auth/me', auth, async (req, res) => {
                 teacherProfile: true
             }
         });
-        res.json({ success: true, user });
+        if (!user) return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'User not found.', requestId: req.requestId }));
+        res.json({ success: true, user: toSafeUser(user) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to load profile.', requestId: req.requestId }));
     }
 });
 
@@ -598,27 +635,26 @@ app.post('/api/auth/upload-avatar', auth, (req, res, next) => {
         if (err instanceof multer.MulterError) {
             return res.status(400).json({ success: false, message: `Upload error: ${err.message}` });
         } else if (err) {
-            return res.status(500).json({ success: false, message: err.message });
+            return res.status(400).json({ success: false, message: err.message });
         }
         next();
     });
 }, async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: "No file received" });
-        
-        // Convert image buffer to DataURI so it can be stored persistently in Neon Postgres
+
+        // Convert image buffer to DataURI so it can be stored persistently in Postgres
         const base64Image = req.file.buffer.toString('base64');
         const avatarUrl = `data:${req.file.mimetype};base64,${base64Image}`;
-        
-        // Update user profile record
+
         const updatedUser = await prisma.user.update({
             where: { id: req.user.userId },
             data: { profilePic: avatarUrl }
         });
 
-        res.json({ success: true, avatarUrl, user: updatedUser });
+        res.json({ success: true, avatarUrl, user: toSafeUser(updatedUser) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to upload avatar.', requestId: req.requestId }));
     }
 });
 
@@ -626,18 +662,16 @@ app.post('/api/auth/upload-avatar', auth, (req, res, next) => {
 app.put('/api/auth/profile', auth, async (req, res) => {
     try {
         const { name, phone, profilePic, achievements } = req.body;
-        
-        // Update basic user info
+
         const updatedUser = await prisma.user.update({
             where: { id: req.user.userId },
-            data: { 
-                name, 
+            data: {
+                name,
                 phone,
-                profilePic 
+                profilePic
             }
         });
 
-        // Update role-specific info (achievements)
         if (updatedUser.role === 'student') {
             await prisma.student.update({
                 where: { userId: updatedUser.id },
@@ -650,9 +684,9 @@ app.put('/api/auth/profile', auth, async (req, res) => {
             });
         }
 
-        res.json({ success: true, user: updatedUser });
+        res.json({ success: true, user: toSafeUser(updatedUser) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to update profile.', requestId: req.requestId }));
     }
 });
 
@@ -661,23 +695,45 @@ app.put('/api/auth/profile', auth, async (req, res) => {
    👨‍🎓 STUDENTS
 ========================= */
 
-app.get('/api/students', auth, async (req, res) => {
-    const students = await prisma.student.findMany({
-        include: { user: true }
-    });
-    res.json({ success: true, data: students });
+app.get('/api/students', auth, requireRole('admin', 'teacher'), async (req, res) => {
+    try {
+        const students = await prisma.student.findMany({
+            include: { user: true }
+        });
+        res.json({ success: true, data: students.map(s => ({ ...s, user: toSafeUser(s.user) })) });
+    } catch (err) {
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to fetch students.', requestId: req.requestId }));
+    }
+});
+
+app.get('/api/students/:id', auth, async (req, res) => {
+    try {
+        const studentId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(studentId)) return res.status(400).json(errorEnvelope({ code: 'INVALID_ID', message: 'Invalid student ID.', requestId: req.requestId }));
+        const student = await prisma.student.findUnique({ where: { id: studentId }, include: { user: true } });
+        if (!student) return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'Student not found.', requestId: req.requestId }));
+        const isOwner = req.user.role === 'student' && student.userId === req.user.userId;
+        if (!['admin', 'teacher'].includes(req.user.role) && !isOwner) {
+            return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'Student not found.', requestId: req.requestId }));
+        }
+        res.json({ success: true, data: { ...student, user: toSafeUser(student.user) } });
+    } catch (err) {
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to fetch student.', requestId: req.requestId }));
+    }
 });
 
 app.post('/api/students', auth, requireRole('admin'), async (req, res) => {
     try {
         const { firstName, lastName, admissionNo, class: className, section, parentName, phone, isTopper, topperYear, topperPercent, topperRank, topperMarks, topperClass, photo } = req.body;
-        
-        const hashedPassword = await bcrypt.hash("student123", 10);
+
+        // Generate a non-derivable random password until verified invitation/activation (never hardcoded defaults!)
+        const randomPassword = crypto.randomBytes(24).toString('base64url');
+        const hashedPassword = await bcrypt.hash(randomPassword, 10);
         const finalPhone = phone && phone.trim() !== "" ? phone.trim() : null;
 
         const user = await prisma.user.create({
             data: {
-                name: `${firstName} ${lastName}`,
+                name: `${firstName} ${lastName}`.trim(),
                 email: `student_${admissionNo}@skpschool.com`,
                 phone: finalPhone,
                 password: hashedPassword,
@@ -705,7 +761,7 @@ app.post('/api/students', auth, requireRole('admin'), async (req, res) => {
         res.json({ success: true, data: user.studentProfile });
     } catch (err) {
         console.error("Student create error:", err);
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to create student.', requestId: req.requestId }));
     }
 });
 
@@ -779,11 +835,15 @@ app.delete('/api/students/:id', auth, requireRole('admin'), async (req, res) => 
    👩‍🏫 TEACHERS
 ========================= */
 
-app.get('/api/teachers', auth, async (req, res) => {
-    const teachers = await prisma.teacher.findMany({
-        include: { user: true }
-    });
-    res.json({ success: true, data: teachers });
+app.get('/api/teachers', auth, requireRole('admin', 'teacher'), async (req, res) => {
+    try {
+        const teachers = await prisma.teacher.findMany({
+            include: { user: true }
+        });
+        res.json({ success: true, data: teachers.map(t => ({ ...t, user: toSafeUser(t.user) })) });
+    } catch (err) {
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to fetch teachers.', requestId: req.requestId }));
+    }
 });
 
 app.post('/api/teachers', auth, requireRole('admin'), async (req, res) => {
@@ -802,7 +862,8 @@ app.post('/api/teachers', auth, requireRole('admin'), async (req, res) => {
         if (!staffId || !designation) {
             return res.status(400).json({ success: false, message: "Missing required fields" });
         }
-        const hashedPassword = await bcrypt.hash("teacher123", 10);
+        const randomPassword = crypto.randomBytes(24).toString('base64url');
+        const hashedPassword = await bcrypt.hash(randomPassword, 10);
         const finalPhone = phone && phone.trim() !== "" ? phone.trim() : null;
         const finalEmail = email && email.trim() !== "" ? email.trim() : `teacher_${staffId}@skpschool.com`;
         
@@ -873,14 +934,14 @@ app.delete('/api/teachers/:id', auth, requireRole('admin'), async (req, res) => 
    👩‍🏫 TEACHER APPLICATIONS
 ========================= */
 
-app.get('/api/teacher-application', auth, async (req, res) => {
+app.get('/api/teacher-application', auth, requireRole('admin'), async (req, res) => {
     try {
         const applications = await prisma.teacherApplication.findMany({
             orderBy: { createdAt: 'desc' }
         });
         res.json({ success: true, data: applications });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to load applications.', requestId: req.requestId }));
     }
 });
 
@@ -924,22 +985,40 @@ app.put('/api/teacher-application/:id', auth, requireRole('admin'), async (req, 
    💰 FEES
 ========================= */
 
-// GET ALL FEES (Extended with student name)
+// GET ALL FEES (Admin/Teacher all; Student strictly their own studentProfile.id)
 app.get('/api/fees', auth, async (req, res) => {
     try {
         const { studentId } = req.query;
+        const where = {};
+
+        if (req.user.role === 'student') {
+            const ownStudent = await prisma.student.findUnique({ where: { userId: req.user.userId } });
+            if (!ownStudent) return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'Student profile not found.', requestId: req.requestId }));
+            if (studentId && parseInt(studentId, 10) !== ownStudent.id) {
+                return res.status(403).json(errorEnvelope({ code: 'FORBIDDEN', message: 'Cannot access another student fee ledger.', requestId: req.requestId }));
+            }
+            where.studentId = ownStudent.id;
+        } else if (['admin', 'teacher'].includes(req.user.role)) {
+            if (studentId) where.studentId = parseInt(studentId, 10);
+        } else {
+            return res.status(403).json(errorEnvelope({ code: 'FORBIDDEN', message: 'Access denied.', requestId: req.requestId }));
+        }
+
         const fees = await prisma.fee.findMany({
-            where: studentId ? { studentId: parseInt(studentId) } : {},
-            include: { 
+            where,
+            include: {
                 student: {
                     include: { user: true }
-                } 
+                }
             },
             orderBy: { dueDate: 'desc' }
         });
-        res.json({ success: true, data: fees });
+        res.json({
+            success: true,
+            data: fees.map(f => ({ ...f, student: f.student ? { ...f.student, user: toSafeUser(f.student.user) } : null })),
+        });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to load fees.', requestId: req.requestId }));
     }
 });
 
@@ -1024,13 +1103,13 @@ app.delete('/api/fee-structure/:id', auth, requireRole('admin'), async (req, res
    💳 AUTOMATED FEE GENERATION & PAYMENT (NEW)
 ========================= */
 
-// LOOKUP PENDING FEES BY ADMISSION NO
-app.get('/api/fees/lookup/:admissionNo', async (req, res) => {
+// LOOKUP PENDING FEES BY ADMISSION NO (Protected: admin/teacher or owning student only — NO public PII lookup!)
+app.get('/api/fees/lookup/:admissionNo', auth, async (req, res) => {
     try {
         const { admissionNo } = req.params;
         const student = await prisma.student.findUnique({
             where: { admissionNo },
-            include: { 
+            include: {
                 user: true,
                 fees: {
                     where: { status: 'pending' },
@@ -1038,26 +1117,29 @@ app.get('/api/fees/lookup/:admissionNo', async (req, res) => {
                 }
             }
         });
-        
-        if (!student) return res.status(404).json({ success: false, message: "Student not found" });
-        res.json({ success: true, student });
+
+        if (!student) {
+            return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'Student not found.', requestId: req.requestId }));
+        }
+
+        const isOwner = req.user.role === 'student' && student.userId === req.user.userId;
+        if (!['admin', 'teacher'].includes(req.user.role) && !isOwner) {
+            return res.status(403).json(errorEnvelope({ code: 'FORBIDDEN', message: 'Access denied.', requestId: req.requestId }));
+        }
+
+        res.json({ success: true, student: { ...student, user: toSafeUser(student.user) } });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to look up fees.', requestId: req.requestId }));
     }
 });
 
-// PAY A FEE (MOCK)
-app.post('/api/fees/pay/:id', async (req, res) => {
-    try {
-        const { id } = req.params;
-        const updated = await prisma.fee.update({
-            where: { id: parseInt(id) },
-            data: { status: 'paid' }
-        });
-        res.json({ success: true, message: "Payment successful (Mock)", data: updated });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
+// MOCK PAYMENT ENDPOINT DISABLED (P0 containment — manual bank transfer verification required in P4!)
+app.post('/api/fees/pay/:id', auth, (req, res) => {
+    return res.status(410).json(errorEnvelope({
+        code: 'MANUAL_VERIFICATION_REQUIRED',
+        message: 'Simulated online fee settlement is disabled. Fees are updated only after accounts verifies a confirmed bank transfer credit.',
+        requestId: req.requestId,
+    }));
 });
 
 // BULK GENERATE MONTHLY FEES BASED ON STRUCTURE
@@ -1420,28 +1502,45 @@ app.get('/api/analytics', auth, requireRole('admin'), async (req, res) => {
 
 
 /* =========================
-   🌱 INIT (SEED DATA)
+   🌱 INIT (DISABLED BY DEFAULT — P0 containment)
 ========================= */
 
 app.get('/api/init', async (req, res) => {
-    const users = await prisma.user.findMany();
+    if (process.env.ALLOW_LOCAL_INIT !== 'true') {
+        return res.status(403).json(errorEnvelope({
+            code: 'INIT_DISABLED',
+            message: 'Public bootstrap endpoint is disabled.',
+            requestId: req.requestId,
+        }));
+    }
 
+    const email = process.env.INIT_ADMIN_EMAIL;
+    const password = process.env.INIT_ADMIN_PASSWORD;
+    if (!email || !password || password.length < 12) {
+        return res.status(422).json(errorEnvelope({
+            code: 'INIT_ENV_MISSING',
+            message: 'INIT_ADMIN_EMAIL and INIT_ADMIN_PASSWORD (min 12 chars) must be set.',
+            requestId: req.requestId,
+        }));
+    }
+
+    const users = await prisma.user.findMany({ take: 1 });
     if (users.length > 0) {
         return res.json({ success: true, message: "Already initialized" });
     }
 
-    const hashed = await bcrypt.hash("password123", 10);
-
+    const hashed = await bcrypt.hash(password, 10);
     const admin = await prisma.user.create({
         data: {
             name: "Admin",
-            email: "admin@school.com",
+            email,
             password: hashed,
-            role: "admin"
+            role: "admin",
+            isVerified: true,
         }
     });
 
-    res.json({ success: true, message: "Seeded successfully", admin });
+    res.json({ success: true, message: "Seeded successfully", admin: toSafeUser(admin) });
 });
 
 
@@ -1662,14 +1761,17 @@ app.post('/api/attendance', auth, requireRole('admin', 'teacher'), async (req, r
     try {
         const { studentId, date, status, period } = req.body;
         if (!studentId || !date || !status) {
-            return res.status(400).json({ success: false, message: "studentId, date, and status are required." });
+            return res.status(400).json(errorEnvelope({ code: 'INVALID_INPUT', message: 'studentId, date, and status are required.', requestId: req.requestId }));
+        }
+        if (!ALLOWED_ATTENDANCE_STATUSES.includes(status)) {
+            return res.status(422).json(errorEnvelope({ code: 'INVALID_STATUS', message: `status must be one of: ${ALLOWED_ATTENDANCE_STATUSES.join(', ')}.`, requestId: req.requestId }));
         }
         const record = await prisma.attendance.create({
-            data: { studentId: parseInt(studentId), date: new Date(date), status, period: period ? parseInt(period) : null }
+            data: { studentId: parseInt(studentId, 10), date: new Date(date), status, period: period ? parseInt(period, 10) : null }
         });
         res.json({ success: true, data: record });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to save attendance.', requestId: req.requestId }));
     }
 });
 
@@ -1677,21 +1779,27 @@ app.post('/api/attendance', auth, requireRole('admin', 'teacher'), async (req, r
 app.post('/api/attendance/bulk', auth, requireRole('admin', 'teacher'), async (req, res) => {
     try {
         const { records } = req.body; // [{ studentId, date, status, period }, ...]
-        if (!Array.isArray(records) || records.length === 0) {
-            return res.status(400).json({ success: false, message: "records array is required." });
+        const validation = validateAttendanceBulk(records);
+        if (!validation.valid) {
+            return res.status(422).json(errorEnvelope({
+                code: 'INVALID_INPUT',
+                message: 'One or more attendance rows are invalid.',
+                fieldErrors: validation.errors,
+                requestId: req.requestId,
+            }));
         }
         const created = await prisma.attendance.createMany({
             data: records.map(r => ({
-                studentId: parseInt(r.studentId),
+                studentId: parseInt(r.studentId, 10),
                 date: new Date(r.date),
                 status: r.status,
-                period: r.period ? parseInt(r.period) : null
+                period: r.period ? parseInt(r.period, 10) : null
             })),
             skipDuplicates: true
         });
         res.json({ success: true, message: `${created.count} records created.`, count: created.count });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to save bulk attendance.', requestId: req.requestId }));
     }
 });
 
@@ -1724,20 +1832,22 @@ app.delete('/api/attendance/:id', auth, requireRole('admin', 'teacher'), async (
    📊 RESULTS
 ========================= */
 
-// GET student's OWN results (student role)
+// GET student's OWN results (student role) — FIXED: uses req.user.userId matching JWT claim!
 app.get('/api/results/my', auth, async (req, res) => {
     try {
-        const studentProfile = await prisma.student.findFirst({
-            where: { userId: req.user.id }
+        const studentProfile = await prisma.student.findUnique({
+            where: { userId: req.user.userId }
         });
-        if (!studentProfile) return res.status(404).json({ error: "Student profile not found" });
+        if (!studentProfile) {
+            return res.status(404).json(errorEnvelope({ code: 'NOT_FOUND', message: 'Student profile not found.', requestId: req.requestId }));
+        }
         const results = await prisma.result.findMany({
             where: { studentId: studentProfile.id },
             orderBy: [{ term: 'asc' }, { subject: 'asc' }]
         });
         res.json({ success: true, data: results, student: studentProfile });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to load results.', requestId: req.requestId }));
     }
 });
 
@@ -1746,16 +1856,19 @@ app.get('/api/results', auth, requireRole('admin', 'teacher'), async (req, res) 
     try {
         const { studentId, term } = req.query;
         const where = {};
-        if (studentId) where.studentId = parseInt(studentId);
+        if (studentId) where.studentId = parseInt(studentId, 10);
         if (term) where.term = term;
         const results = await prisma.result.findMany({
             where,
             include: { student: { include: { user: true } } },
             orderBy: { id: 'desc' }
         });
-        res.json({ success: true, data: results });
+        res.json({
+            success: true,
+            data: results.map(r => ({ ...r, student: r.student ? { ...r.student, user: toSafeUser(r.student.user) } : null })),
+        });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json(errorEnvelope({ code: 'SERVER_ERROR', message: 'Failed to load results.', requestId: req.requestId }));
     }
 });
 
@@ -1870,20 +1983,20 @@ app.patch('/api/admissions/settings/toggle', auth, requireRole('admin'), async (
    📝 SITE CONTENT EDITOR
 ========================= */
 
-// Seed default content keys on first use
+// Neutral defaults pending owner confirmation of official school identity
 const DEFAULT_CONTENT = [
     { key: 'hero_title', label: 'Hero Title', value: 'SKP SAINIK PUBLIC SCHOOL', section: 'homepage' },
-    { key: 'hero_subtitle', label: 'Hero Subtitle', value: 'Nurturing Excellence, Building Character', section: 'homepage' },
+    { key: 'hero_subtitle', label: 'Hero Subtitle', value: '', section: 'homepage' },
     { key: 'hero_cta', label: 'Hero Button Text', value: 'Apply for Admission', section: 'homepage' },
-    { key: 'about_tagline', label: 'About Tagline', value: 'Where Discipline Meets Excellence', section: 'homepage' },
-    { key: 'principal_name', label: "Principal's Name", value: 'Dr. Rajendra Prasad Maurya', section: 'about' },
-    { key: 'principal_message', label: "Principal's Short Message", value: 'Our mission is to build future leaders who are disciplined, compassionate, and academically excellent.', section: 'about' },
-    { key: 'admission_last_date', label: 'Admission Last Date', value: '31 May 2026', section: 'homepage' },
-    { key: 'phone_primary', label: 'Primary Phone', value: '9454331861', section: 'contact' },
-    { key: 'phone_secondary', label: 'Secondary Phone', value: '8449790561', section: 'contact' },
-    { key: 'email', label: 'School Email', value: 'skpspsmanihari09@gmail.com', section: 'contact' },
-    { key: 'address', label: 'School Address', value: 'Village Manihari, Deoria, Uttar Pradesh – 274001', section: 'contact' },
-    { key: 'footer_tagline', label: 'Footer Tagline', value: 'Dedicated to academic excellence and character building since 2009.', section: 'homepage' },
+    { key: 'about_tagline', label: 'About Tagline', value: '', section: 'homepage' },
+    { key: 'principal_name', label: "Principal's Name", value: '', section: 'about' },
+    { key: 'principal_message', label: "Principal's Short Message", value: '', section: 'about' },
+    { key: 'admission_last_date', label: 'Admission Last Date', value: '', section: 'homepage' },
+    { key: 'phone_primary', label: 'Primary Phone', value: '', section: 'contact' },
+    { key: 'phone_secondary', label: 'Secondary Phone', value: '', section: 'contact' },
+    { key: 'email', label: 'School Email', value: '', section: 'contact' },
+    { key: 'address', label: 'School Address', value: 'Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509', section: 'contact' },
+    { key: 'footer_tagline', label: 'Footer Tagline', value: '', section: 'homepage' },
 ];
 
 // GET all site content (public)
@@ -2023,9 +2136,226 @@ app.get('/api/health', async (req, res) => {
 
 
 /* =========================
+   📥 BULK IMPORT (CSV) — registered BEFORE global error handler!
+   Defaults to dryRun=true unless confirmWrite=true is explicitly passed.
+========================= */
+
+const { parse } = require('csv-parse/sync');
+const importStorage = multer.memoryStorage();
+const importUpload = multer({ storage: importStorage, limits: { fileSize: 10 * 1024 * 1024 } });
+
+// Column name aliases from VIDYAOne and common CSV exports
+const COL_MAP = {
+    name:          ['StudentName','Student Name','NAME','Name','STUDENT_NAME','st_name','Full Name'],
+    admissionNo:   ['AdmissionNo','Admission No','REGNO','St_RegNo','Adm No','ADMNO','Registration No'],
+    class:         ['ClassName','Class','CLASS','Cl_Name','CLASSNAME','Class Name'],
+    section:       ['Section','SECTION','Se_Name','SEC'],
+    fatherName:    ['FatherName','Father Name','FATHER','St_Fname','Father\'s Name'],
+    motherName:    ['MotherName','Mother Name','MOTHER','St_Mname'],
+    dob:           ['DateOfBirth','DOB','Date of Birth','St_DOB','DATEOFBIRTH'],
+    mobile:        ['Mobile','MOBILE','Phone','St_Mobile','Contact'],
+    email:         ['Email','EMAIL','St_Email'],
+    address:       ['Address','ADDRESS','St_Address'],
+    city:          ['City','CITY','St_City'],
+    parentMobile:  ['ParentMobile','Parent Mobile','Guardian Mobile'],
+    admissionDate: ['AdmissionDate','Admission Date','St_RegDate','ADMDATE'],
+};
+
+function resolveCol(headers, aliases) {
+    for (const alias of aliases) {
+        const found = headers.find(h => h.trim().toLowerCase() === alias.toLowerCase());
+        if (found) return found;
+    }
+    return null;
+}
+
+// Strict class mapper: returns null for unknown values instead of silently defaulting to 'Class I'!
+function mapClassStrict(raw = '') {
+    const r = String(raw).trim().toUpperCase();
+    if (!r) return null;
+    const map = {
+        'NURSERY':'Nursery','LKG':'LKG','UKG':'UKG',
+        'I':'Class I','1':'Class I','CLASS I':'Class I','CLASS 1':'Class I',
+        'II':'Class II','2':'Class II','CLASS II':'Class II','CLASS 2':'Class II',
+        'III':'Class III','3':'Class III','CLASS III':'Class III','CLASS 3':'Class III',
+        'IV':'Class IV','4':'Class IV','CLASS IV':'Class IV','CLASS 4':'Class IV',
+        'V':'Class V','5':'Class V','CLASS V':'Class V','CLASS 5':'Class V',
+        'VI':'Class VI','6':'Class VI','CLASS VI':'Class VI','CLASS 6':'Class VI',
+        'VII':'Class VII','7':'Class VII','CLASS VII':'Class VII','CLASS 7':'Class VII',
+        'VIII':'Class VIII','8':'Class VIII','CLASS VIII':'Class VIII','CLASS 8':'Class VIII',
+        'IX':'Class IX','9':'Class IX','CLASS IX':'Class IX','CLASS 9':'Class IX',
+        'X':'Class X','10':'Class X','CLASS X':'Class X','CLASS 10':'Class X',
+        'XI':'Class XI','11':'Class XI','CLASS XI':'Class XI','CLASS 11':'Class XI',
+        'XII':'Class XII','12':'Class XII','CLASS XII':'Class XII','CLASS 12':'Class XII',
+    };
+    return map[r] || null;
+}
+
+function mapSectionStrict(raw = '') {
+    const cleaned = String(raw).trim().replace(/^section\s+/i, '').toUpperCase();
+    if (!/^[A-E]$/.test(cleaned)) return null;
+    return cleaned;
+}
+
+app.post('/api/import/students', auth, requireRole('admin'), importUpload.single('file'), async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json(errorEnvelope({ code: 'NO_FILE', message: 'No CSV file uploaded.', requestId: req.requestId }));
+
+        const confirmWrite = req.query.confirmWrite === 'true' || req.body?.confirmWrite === 'true';
+        const dryRun = !confirmWrite;
+
+        const csvText = req.file.buffer.toString('utf-8').replace(/^\uFEFF/, '');
+        const records = parse(csvText, { columns: true, skip_empty_lines: true, trim: true });
+
+        if (records.length === 0) return res.status(400).json(errorEnvelope({ code: 'EMPTY_CSV', message: 'CSV file is empty.', requestId: req.requestId }));
+
+        const headers = Object.keys(records[0]);
+        const cols = {};
+        for (const [field, aliases] of Object.entries(COL_MAP)) {
+            cols[field] = resolveCol(headers, aliases);
+        }
+
+        if (!cols.name) {
+            return res.status(422).json(errorEnvelope({ code: 'MISSING_NAME_COL', message: 'Could not find a student name column.', requestId: req.requestId }));
+        }
+
+        // Disjoint accounting categories: total === created + matched + rejected
+        let created = 0;
+        let matched = 0;
+        let rejected = 0;
+        const errors = [];
+        const preview = [];
+        const seenAdm = new Set();
+
+        for (let idx = 0; idx < records.length; idx++) {
+            const row = records[idx];
+            const rowNo = idx + 2; // 1-indexed including header
+            const name = cols.name ? row[cols.name]?.trim() : '';
+            const admissionNo = cols.admissionNo ? row[cols.admissionNo]?.trim() : '';
+            const rawClass = cols.class ? row[cols.class]?.trim() : '';
+            const rawSection = cols.section ? row[cols.section]?.trim() : '';
+
+            // Fixed ternary precedence: prefer mobile, fallback to parentMobile safely
+            const mobileVal = cols.mobile ? row[cols.mobile]?.trim() : '';
+            const parentMobileVal = cols.parentMobile ? row[cols.parentMobile]?.trim() : '';
+            const phone = mobileVal || parentMobileVal || null;
+
+            const email = cols.email ? row[cols.email]?.trim() : '';
+            const fatherName = cols.fatherName ? row[cols.fatherName]?.trim() : null;
+            const rawDob = cols.dob ? row[cols.dob]?.trim() : '';
+            const address = cols.address ? row[cols.address]?.trim() : null;
+
+            const className = mapClassStrict(rawClass);
+            const section = mapSectionStrict(rawSection);
+            let dob = null;
+            if (rawDob) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDob) || Number.isNaN(Date.parse(rawDob))) {
+                    rejected++;
+                    errors.push(`Row ${rowNo} (${name || 'unnamed'}): Invalid DOB format "${rawDob}" (expected YYYY-MM-DD).`);
+                    continue;
+                }
+                dob = new Date(rawDob);
+            }
+
+            if (!name || !admissionNo || !className || !section) {
+                rejected++;
+                const reasons = [];
+                if (!name) reasons.push('missing name');
+                if (!admissionNo) reasons.push('missing admissionNo');
+                if (!className) reasons.push(`invalid/missing class "${rawClass}"`);
+                if (!section) reasons.push(`invalid/missing section "${rawSection}"`);
+                errors.push(`Row ${rowNo}: ${reasons.join(', ')}.`);
+                continue;
+            }
+
+            if (seenAdm.has(admissionNo)) {
+                matched++;
+                continue;
+            }
+            seenAdm.add(admissionNo);
+
+            if (preview.length < 10) {
+                preview.push({ admissionNo, name, className, section, fatherName, phone, email: email || null, dob: rawDob || null });
+            }
+
+            try {
+                const existing = await prisma.student.findUnique({ where: { admissionNo } });
+                if (existing) {
+                    matched++;
+                    continue;
+                }
+
+                if (dryRun) {
+                    created++;
+                    continue;
+                }
+
+                // Non-derivable random password until verified activation (never hardcoded 'Student@123'!)
+                const userEmail = email || `${admissionNo.replace(/\s/g, '').toLowerCase()}@invalid.skpsps.local`;
+                const randomPassword = crypto.randomBytes(24).toString('base64url');
+                const hashedPwd = await bcrypt.hash(randomPassword, 10);
+
+                await prisma.$transaction(async (tx) => {
+                    const existingUser = await tx.user.findUnique({ where: { email: userEmail } });
+                    const user = existingUser || await tx.user.create({
+                        data: { name, email: userEmail, password: hashedPwd, role: 'student', isVerified: false }
+                    });
+                    // Uses ONLY verified Student Prisma schema fields!
+                    await tx.student.create({
+                        data: {
+                            userId: user.id,
+                            admissionNo,
+                            class: className,
+                            section,
+                            parentName: fatherName,
+                            phone,
+                            address,
+                            dob,
+                        }
+                    });
+                });
+                created++;
+            } catch (rowErr) {
+                rejected++;
+                errors.push(`Row ${rowNo} ("${name}"): ${rowErr.code === 'P2002' ? 'Unique constraint conflict' : 'Import failed'}.`);
+            }
+        }
+
+        res.json({
+            success: true,
+            dryRun,
+            headers,
+            total: records.length,
+            imported: dryRun ? 0 : created,
+            wouldCreate: created,
+            skipped: matched,
+            rejected,
+            preview,
+            message: dryRun
+                ? `Dry run complete: ${created} ready to create, ${matched} matched/duplicates, ${rejected} rejected. No data written.`
+                : `Import complete: ${created} created, ${matched} skipped/duplicates, ${rejected} rejected.`,
+            errors: errors.slice(0, 50),
+        });
+    } catch (err) {
+        console.error('Import error:', err.message);
+        res.status(500).json(errorEnvelope({ code: 'IMPORT_FAILED', message: 'CSV import failed.', requestId: req.requestId }));
+    }
+});
+
+// Download blank-safe template CSV (no Indore/fake real-looking PII!)
+app.get('/api/import/template', auth, requireRole('admin'), (req, res) => {
+    const template = [
+        'AdmissionNo,StudentName,FatherName,MotherName,DateOfBirth,Mobile,Email,Address,ClassName,Section',
+        'SAMPLE001,Example Student,Example Parent,,2012-04-15,,,School Test Address,Class V,A',
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename="student_import_template.csv"');
+    res.send(template);
+});
+
+/* =========================
    🚨 GLOBAL ERROR HANDLER
 ========================= */
-// Catches any unhandled errors thrown in route handlers
 app.use((err, req, res, next) => {
     const isDbError = err.message && (
         err.message.includes("Can't reach database") ||
@@ -2037,20 +2367,37 @@ app.use((err, req, res, next) => {
 
     if (isDbError) {
         console.error('🔴 DB unreachable:', err.message);
-        return res.status(503).json({
-            error: 'Database is currently waking up. Please try again in 30 seconds.',
-            code: 'DB_UNAVAILABLE'
-        });
+        return res.status(503).json(errorEnvelope({
+            code: 'DB_UNAVAILABLE',
+            message: 'Database is currently unavailable. Please try again shortly.',
+            requestId: req.requestId,
+        }));
     }
 
-    console.error('🔴 Unhandled error:', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    if (err.message === 'Origin not allowed by CORS') {
+        return res.status(403).json(errorEnvelope({
+            code: 'CORS_DENIED',
+            message: 'Origin not allowed.',
+            requestId: req.requestId,
+        }));
+    }
+
+    console.error('🔴 Unhandled error:', err.message);
+    res.status(500).json(errorEnvelope({
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error.',
+        requestId: req.requestId,
+    }));
 });
 
 /* =========================
-   🚀 START SERVER
+   🚀 START SERVER (only when executed directly)
 ========================= */
 
-app.listen(PORT, () => {
-    console.log(`Server running at http://localhost:${PORT}`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`Server running at http://localhost:${PORT}`);
+    });
+}
+
+module.exports = { app, mapClassStrict, mapSectionStrict };

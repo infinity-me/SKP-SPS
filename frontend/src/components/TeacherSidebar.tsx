@@ -13,28 +13,13 @@ import {
     Calendar,
     LogOut
 } from "lucide-react"
-import { signOut } from "next-auth/react"
 
 const teacherMenuItems = [
     {
         group: "Classroom", items: [
             { name: "Dashboard", href: "/teacher", icon: <LayoutDashboard size={18} /> },
-            { name: "Attendance", href: "/teacher/attendance", icon: <CheckSquare size={18} /> },
-            { name: "My Students", href: "/teacher/students", icon: <Users size={18} /> },
-            { name: "Schedule", href: "/teacher/schedule", icon: <Calendar size={18} /> },
         ]
     },
-    {
-        group: "Academic", items: [
-            { name: "Upload Results", href: "/teacher/results", icon: <Upload size={18} /> },
-            { name: "Class Analytics", href: "/teacher/analytics", icon: <BarChart3 size={18} /> },
-        ]
-    },
-    {
-        group: "Communication", items: [
-            { name: "Send Notice", href: "/teacher/notice", icon: <MessageSquare size={18} /> },
-        ]
-    }
 ]
 
 export default function TeacherSidebar() {
@@ -46,7 +31,8 @@ export default function TeacherSidebar() {
             localStorage.removeItem("token")
             localStorage.removeItem("user")
             sessionStorage.clear()
-            await signOut({ callbackUrl: "https://skpsps.in", redirect: true })
+            try { await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }) } catch {}
+            router.push("/login")
         }
     }
 

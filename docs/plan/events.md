@@ -1,0 +1,48 @@
+# Domain Events, Outbox & Notification Routing
+
+All side-effect notifications are written atomically inside the business database transaction into `notification_outbox`. **No outbound external messaging runs in development/default mode** (`STRICT_OFFLINE_MODE` / disabled transports).
+
+## Delivery Modes
+
+1. **Strict / Disabled Mode (Default in Dev & Staging Dry Runs):**
+   - In-app `inbox_messages` rows are always written.
+   - Outbox rows are persisted with `status = 'suppressed'` or `'manual_required'`.
+   - Staff UI displays `"Manual delivery required"` with copyable approved bilingual text and logs manual handoff separately — **never fakes a delivered state**.
+2. **Configured Mode (Requires Owner Approval + Verified Credentials):**
+   - Separate Supabase Auth SMTP vs. school-domain transactional SMTP.
+   - Official WhatsApp Business Platform adapter behind feature flag with signature verification against raw webhook body and immediate `STOP` opt-out suppression.
+   - Workers invoke bounded batches via Supabase Cron using `lease_until`, exponential backoff, max attempts, and dead-letter queue.
+
+## Event Catalog
+
+| Event Key | Trigger Transaction | Primary Audience | Default Channels | Deduplication Tuple |
+| :--- | :--- | :--- | :--- | :--- |
+| `application.submitted` | Public admission submission | Applicant + Admissions queue | In-app + Email (if configured) | `(event_id, recipient_id, channel, template_v)` |
+| `application.status_changed` | Review / offer / waitlist / decline | Verified applicant | In-app + Email | Same |
+| `student.enrolled` | Offer accepted + required payment verified | Family + Registrar | In-app + Activation invite (queued unsent until approved) | Same |
+| `invoice.issued` | Fee plan billing batch | Eligible financial guardian | In-app | Same |
+| `claim.submitted` | Payer submits bank transfer UTR/proof | Payer + Finance queue | In-app (+ Email/WA if opted in) | Same |
+| `claim.clarification_requested` | Reviewer requests missing info | Payer | In-app + Email | Same |
+| `payment.posted` | Atomic credit match + receipt issued | Authorised payer | In-app + Email/WA (no full bank ref) | Same |
+| `payment.reversed` / `refund.posted` | Linked reversal / confirmed debit | Authorised payer + Principal | In-app + Email | Same |
+| `destination.changed` / `approved` | Payment destination edit/approval | Management + Accounts lead | In-app + Email | Same |
+| `attendance.absent` | Register **finalised** (never draft) | Active linked guardian | In-app (+ opted-in channel) | Same |
+| `attendance.corrected` | Post-finalisation correction | Active linked guardian | In-app | Same |
+| `results.released` | Exam controller publishes snapshot | Student + academic guardian | In-app | Same |
+| `ptm.booked` / `cancelled` | Slot booked/rescheduled | Guardian + Teacher | In-app | Same |
+| `incident.urgent` | Approved emergency alert | Scoped affected group | Approved channels (overrides quiet hours only if urgent) | Same |
+| `bot.handoff_created` | User consents to office follow-up | Assigned office queue | In-app | Same |
+| `guardian.link_revoked` | Registrar revokes link | Affected sessions + pending outbox | Cancel pending restricted sends at send-time | — |
+
+## Worker Safety Rules
+
+- Recheck recipient membership, active `guardian_student_links`, and consent/opt-out **at send time** before dispatching.
+- Never include passwords, OTPs, full bank references, or sensitive report PDFs in email/WhatsApp bodies.
+- Never replay old alerts in bulk when turning a channel on.
+
+## Phase P1.5 Database Alignment (`000009`)
+
+- `public.notification_preferences` added (school-wide `profile_id IS NULL` + per-profile overrides; `channel IN ('in_app','email','whatsapp','push')`).
+- Bootstrap defaults (`tools/bootstrap/institution-bootstrap.mjs`) keep `in_app = true`, **`email = false`**, **`whatsapp = false`**, **`push = false`**.
+- `school_settings_private.external_delivery_enabled` defaults to `false`; Cloudflare Worker `ENABLE_EXTERNAL_DELIVERY` remains `"false"`.
+- Cross-tab auth state notifications (`frontend/src/lib/auth/notify-tabs.ts`) emit **event types only** (`login`, `logout`, `mfa`, `password`) on `BroadcastChannel("skp-auth-state")` — zero tokens or PII.

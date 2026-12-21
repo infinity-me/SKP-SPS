@@ -26,7 +26,7 @@ const DEFAULTS: SiteSettings = {
     registrationNo: "REGN-2026-UP-001",
     primaryEmail: "skpspsmanihari09@gmail.com",
     phone: "9454331861, 8449790561",
-    address: "Village Manihari, Deoria, Uttar Pradesh, India",
+    address: "Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509",
     website: "https://skpsps.in",
     principalName: "Mrs. Shobha Sharma",
     established: "2009",

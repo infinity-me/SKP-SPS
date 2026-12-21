@@ -1,145 +1,71 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { motion } from "framer-motion"
-import { cn } from "@/lib/utils"
-import { studentService, attendanceService } from "@/lib/api"
-import {
-    Users,
-    CheckSquare,
-    Upload,
-    MessageSquare,
-    ArrowUpRight,
-    ClipboardList,
-    UserPlus
-} from "lucide-react"
-import {
-    BarChart,
-    Bar,
-    XAxis,
-    YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-    PieChart,
-    Pie,
-    Cell
-} from "recharts"
-
-const attendanceData = [
-    { name: "Mon", present: 42, total: 45 },
-    { name: "Tue", present: 44, total: 45 },
-    { name: "Wed", present: 40, total: 45 },
-    { name: "Thu", present: 45, total: 45 },
-    { name: "Fri", present: 43, total: 45 },
-]
-
-const performanceData = [
-    { name: "Grade A", value: 30 },
-    { name: "Grade B", value: 45 },
-    { name: "Grade C", value: 20 },
-    { name: "Grade D", value: 5 },
-]
-
-const COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444"]
+import { authService, studentService } from "@/lib/api"
+import { Users, AlertCircle } from "lucide-react"
 
 export default function TeacherDashboard() {
-    const [students, setStudents] = useState([])
+    const [students, setStudents] = useState<any[]>([])
+    const [user, setUser] = useState<any>(null)
     const [isLoading, setIsLoading] = useState(true)
-    const [mounted, setMounted] = useState(false)
+    const [error, setError] = useState("")
 
     useEffect(() => {
-        setMounted(true)
+        let active = true
         const fetchData = async () => {
             try {
-                const res = await studentService.getAll()
-                setStudents(res.data.data)
-            } catch (error) {
-                console.error("Failed to fetch teacher data")
+                const [profileRes, stuRes] = await Promise.all([
+                    authService.getProfile(),
+                    studentService.getAll(),
+                ])
+                if (!active) return
+                setUser(profileRes.user)
+                setStudents(stuRes.data?.data || [])
+            } catch (err: any) {
+                if (active) setError(err?.response?.data?.message || "Failed to load teacher dashboard.")
             } finally {
-                setIsLoading(false)
+                if (active) setIsLoading(false)
             }
         }
         fetchData()
+        return () => { active = false }
     }, [])
 
-    const markAllPresent = async () => {
-        // Simulation: Mark all students present for today
-        alert("Marking attendance for 45 students...")
+    if (isLoading) return <div className="p-8 text-sm text-slate-500">Loading teacher console…</div>
+    if (error) {
+        return (
+            <div className="p-6 bg-red-50 border border-red-100 rounded-2xl text-red-700 flex items-center gap-3 text-sm">
+                <AlertCircle size={18} /> {error}
+            </div>
+        )
     }
+
     return (
         <div className="space-y-8 pb-12">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-2xl font-heading font-black text-primary tracking-tight">Teacher Console</h1>
-                    <p className="text-muted-foreground text-sm">Class 10-A • 45 Students • Academic Session 2026</p>
-                </div>
-                <div className="flex gap-3">
-                    <button
-                        onClick={markAllPresent}
-                        className="flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-xl text-sm font-bold hover:bg-green-700 transition-all shadow-lg shadow-green-600/20"
-                    >
-                        <CheckSquare size={18} /> Mark Attendance
-                    </button>
-                </div>
+            <div>
+                <h1 className="text-2xl font-heading font-black text-primary tracking-tight">Teacher Console</h1>
+                <p className="text-muted-foreground text-sm">
+                    {user?.name || "Authenticated Staff"}
+                    {user?.teacherProfile?.designation ? ` • ${user.teacherProfile.designation}` : ""}
+                </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-                <TeacherStatCard label="Today's Attendance" value="95.5%" sub="43/45 Present" icon={<Users className="text-blue-500" />} />
-                <TeacherStatCard label="Average GPA" value="3.8" sub="Class Performance" icon={<ClipboardList className="text-purple-500" />} />
-                <TeacherStatCard label="Pending Results" value="12" sub="Unit Test - Physics" icon={<ClipboardList className="text-orange-500" />} />
-                <TeacherStatCard label="New Admission" value="1" sub="Joined this week" icon={<UserPlus className="text-green-500" />} />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div className="lg:col-span-2 bg-white p-8 rounded-3xl border border-slate-100 shadow-sm">
-                    <h3 className="font-heading font-bold text-primary mb-8">Weekly Attendance Registry</h3>
-                    <div className="h-[300px] w-full">
-                        {mounted && (
-                            <ResponsiveContainer width="100%" height="100%">
-                                <BarChart data={attendanceData}>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} dy={10} />
-                                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} />
-                                    <Tooltip contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 30px rgba(0,0,0,0.05)' }} />
-                                    <Bar dataKey="present" fill="#10b981" radius={[6, 6, 0, 0]} barSize={40} />
-                                </BarChart>
-                            </ResponsiveContainer>
-                        )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                    <div className="flex items-center justify-between mb-2">
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Active Student Records</p>
+                        <Users size={18} className="text-blue-500" />
                     </div>
+                    <p className="text-3xl font-heading font-black text-primary">{students.length}</p>
+                    <p className="text-xs text-slate-400 mt-1">Assignment-scoped class views arrive in Phase 5.</p>
                 </div>
-
-                <div className="bg-white p-8 rounded-3xl border border-slate-100 shadow-sm">
-                    <h3 className="font-heading font-bold text-primary mb-8 text-center" >Grade Distribution</h3>
-                    <div className="h-[200px] w-full">
-                        {mounted && (
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie data={performanceData} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">
-                                        {performanceData.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip />
-                                </PieChart>
-                            </ResponsiveContainer>
-                        )}
-                    </div>
+                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Attendance & Marks Entry</p>
+                    <p className="text-sm text-slate-600 mt-2">
+                        Sample charts and simulated attendance buttons have been removed. Real scheduled register drafting, finalisation, and subject marks submission roll out in Phase 5.
+                    </p>
                 </div>
             </div>
-        </div>
-    )
-}
-
-function TeacherStatCard({ label, value, sub, icon }: any) {
-    return (
-        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm group">
-            <div className="p-3 bg-slate-50 rounded-xl mb-4 w-fit group-hover:bg-primary/5 transition-colors">
-                {icon}
-            </div>
-            <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest mb-1">{label}</p>
-            <h3 className="text-2xl font-heading font-black text-primary mb-1">{value}</h3>
-            <p className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">{sub}</p>
         </div>
     )
 }

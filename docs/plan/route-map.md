@@ -1,0 +1,111 @@
+# Route Map — Existing Inventory vs. SKP School OS 2.0
+
+Reconciled against baseline commit `67681a9e7587f637471e8567d893f751a06cc721`.
+
+## Summary Counts (Reconciled)
+
+| Surface | Documented Earlier | Verified Actual | Drift / Notes |
+| :--- | :---: | :---: | :--- |
+| Backend active REST routes | 113 | **113** | 104 direct in `backend/server.js` + 9 in 4 mounted routers (`chat.js`: 1, `botRule.js`: 4, `chatbotSettings.js`: 2, `systemSettings.js`: 2) |
+| Backend unmounted legacy routes | 2 | **2** | `backend/routes/student.js` (`GET /`, `POST /`) |
+| `frontend/` App Router `page.tsx` | 44 | **44** | 16 `(public)` + 20 `admin` + 1 `teacher` + 3 `student` + 4 standalone |
+| `student-fee-app/` App Router `page.tsx` | 20 | **20** | 1 `/` redirect + 1 `/login` + 18 `/dashboard/**` (incl. 2 fee redirects) |
+| Unimplemented sidebar links in `frontend/` | 12 | **12** | 6 under `/teacher/*` + 6 under `/student/*` |
+
+## Web Route Consolidation Map (Target `apps/web/`)
+
+| Current Origin & Path | Current Status | Target v2 Route | Notes / Disposition |
+| :--- | :--- | :--- | :--- |
+| `frontend`: `/`, `/about`, `/principal`, `/rules`, `/toppers`, `/admission`, `/fees`, `/calendar`, `/notices`, `/circulars`, `/gallery`, `/store`, `/contact`, `/apply-teacher` | Live | Same public URLs under `(public)/` | Preserve URLs & SEO; add `/academics`, `/facilities`, `/disclosures`, `/policies`, `/alumni`, `/visit` in P3 |
+| `frontend`: `/[slug]` | Live (partial) | `/[slug]` | Render `hero`, `features`, `content`, `cta`; return real `404` on missing/unpublished; reserve system slugs |
+| `frontend`: `/pay-fees` | Mock checkout | `/pay-fees` → sign-in entry | **P0:** Disable mock payment & public personal lookup; redirect to protected payer flow in P4 |
+| `frontend`: `/profile` | Live | `(protected)/profile` | Require authentication |
+| `frontend`: `/login`, `/signup` | Live (Google OAuth active) | `(auth)/login`, `(auth)/activate`, `(auth)/recover` | Disable public staff/student signup; keep guest enquiries account-free |
+| `frontend`: `/dashboard` | Legacy (broken `/admin/finance` link) | Role-based redirect | Redirect by verified server role (`/student`, `/parent`, `/teacher`, `/staff`, `/management`, `/cms`) |
+| `frontend`: `/admin/content`, `/admin/pages`, `/admin/popup` | Live | `/cms/pages`, `/cms/campaigns` | Add draft/preview/publish/versioning |
+| `frontend`: `/admin/gallery`, `/admin/gallery/categories`, `/admin/toppers` | Live | `/cms/media`, `/cms/achievements` | Consented media only |
+| `frontend`: `/admin/notices`, `/admin/calendar`, `/admin/circulars` | Live | `/cms/publications` | Versioned with expiry dates |
+| `frontend`: `/admin/bot-rules` | Live (Groq) | `/cms/assistant` | Deterministic local school bot rules, aliases, answers, approval workflow |
+| `frontend`: `/admin/students`, `/admin/teachers`, `/admin/teachers/applications` | Live | `/staff/registry`, `/staff/hr` | Scoped departments |
+| `frontend`: `/admin/admissions`, `/admin/fees`, `/admin/results`, `/admin/store` | Live | `/staff/admissions`, `/staff/finance`, `/staff/exams`, `/staff/store` | Preserve actions; migrate fees to manual bank verification |
+| `frontend`: `/admin/analytics`, `/admin` | Mixed static/live | `/management` | Exceptions & deadlines, reconciled metrics only |
+| `frontend`: `/admin/settings` | Live (logs tab static) | `/settings` | Separate tabs + real append-only audit log |
+| `frontend`: `/teacher` | Static charts + alert | `/teacher` | Real assignments & unfinished registers |
+| `frontend`: `/teacher/{attendance,students,schedule,results,analytics,notice}` | Missing (6 dead links) | `/teacher/*` | Built in P5 (hide unimplemented links in P0) |
+| `frontend`: `/student`, `/student/results`, `/student/stationery` | Partial / bugs | `/student/*` | Shared contract with `apps/family-mobile` |
+| `frontend`: `/student/{attendance,homework,fees,receipts,profile,notices}` | Missing (6 dead links) | `/student/*` | Built in P5 (hide unimplemented links in P0) |
+| `student-fee-app`: `/`, `/login` | Live | Merged into `(auth)/login` | Origin-specific redirect at cutover |
+| `student-fee-app`: `/dashboard`, `/dashboard/analytics` | Live | `/staff`, `/management` | Real DB aggregates only |
+| `student-fee-app`: `/dashboard/students`, `/dashboard/staff`, `/dashboard/admissions` | Live | `/staff/registry`, `/staff/hr`, `/staff/admissions` | Single student record |
+| `student-fee-app`: `/dashboard/fees`, `/dashboard/fees/dues`, `/dashboard/fees/structure` | Live (2 redirects) | `/staff/finance` tabs | Manual verification ledger |
+| `student-fee-app`: `/dashboard/attendance` | Live (looped POST) | `/teacher/attendance`, `/staff/attendance` | Bulk draft → finalise → corrected revision |
+| `student-fee-app`: `/dashboard/exams`, `/dashboard/printables` | Field mismatch | `/staff/exams`, `/staff/reports` | Align on `marks`/`total`/`term` in P0; versioned snapshots in P5 |
+| `student-fee-app`: `/dashboard/import` | Broken TS + `/api/api` URL | `/staff/registry/import` | Staging dry-run before writes |
+| `student-fee-app`: `/dashboard/notices`, `/dashboard/calendar` | Live | `/cms/publications` | Unified CMS |
+| `student-fee-app`: `/dashboard/transport`, `/dashboard/inventory` | UI-only mock | `/staff/transport`, `/staff/inventory` | Built in P7 (clearly marked prototype until backed by DB) |
+| `student-fee-app`: `/dashboard/certificates` | UI-only mockup | `/staff/certificates` | Built in P7 (no fake PDF download) |
+| `student-fee-app`: `/dashboard/settings` | UI-only mockup (TS error) | `/settings` | Wire to single settings service |
+
+## P1.6 Administrator Workspace Endpoints & Pages (`frontend/`)
+
+| Route | Auth / MFA / CSRF | Purpose / Status |
+| :--- | :--- | :--- |
+| `GET /api/v1/admin/overview` | `settings.manage` \| `reports.management` + **`aal2`** | Real 12-step setup checklist + live row counts (`Cache-Control: private, no-store`) |
+| `GET / PATCH /api/v1/admin/institution` | `settings.manage` + **`aal2`** + CSRF on `PATCH` | View/edit `school_settings_public` (`draft` vs `published` kept distinct) + branches |
+| `GET / POST / PATCH /api/v1/admin/academic-years` | `settings.manage` + **`aal2`** + CSRF on write | List, create, and activate academic sessions |
+| `GET / POST /api/v1/admin/classes` | `settings.manage` + **`aal2`** + CSRF on write | List/create classes (`kind: "class"`) and sections (`kind: "section"`) |
+| `GET / POST /api/v1/admin/subjects` | `settings.manage` + **`aal2`** + CSRF on write | List and create subjects |
+| `GET /api/v1/admin/roles` | `roles.assign` \| `audit.read` \| `settings.manage` + **`aal2`** | Effective roles/permissions from DB + MFA & SoD rules |
+| `GET /api/v1/admin/audit` | `audit.read` + **`aal2`** | Append-only redacted rows via `public.get_admin_audit_events()` |
+| `GET / PATCH /api/v1/admin/settings-flags` | `settings.manage` + **`aal2`** + CSRF on write | Feature flags & notification defaults (external delivery locked in staging) |
+| `/admin/setup` | Protected SSR + `aal2` API | Live 12-step Institution Setup Checklist UI |
+| `/admin/institution` | Protected SSR + `aal2` API | Institution profile (`draft`/`published`), branches & feature flags UI |
+| `/admin/academics` | Protected SSR + `aal2` API | Academic sessions, classes, sections & subjects management UI |
+| `/admin/roles` | Protected SSR + `aal2` API | Effective 22-role × 53-permission matrix & SoD UI |
+| `/admin/audit` | Protected SSR + `aal2` API | Append-only IST audit history table |
+
+## Phase P1.4 & P1.5 Implemented Web Routes & API Endpoints (`frontend/`, Cloudflare Workers + Supabase)
+
+| Route | Auth / CSRF | Purpose / Status |
+| :--- | :--- | :--- |
+| `POST /api/v1/auth/login` | Public + **CSRF Origin** | Server-managed HttpOnly sign-in via `createServerClient`, resolves server identity/MFA, rejects suspended accounts (`403` + sign-out), `Cache-Control: private, no-store` |
+| `POST /api/v1/auth/logout` | Cookie + **CSRF Origin** | Server-side `signOut({ scope: "local" \| "global" })` supporting lost-device all-session revocation |
+| `POST /api/v1/auth/forgot-password` | Public + **CSRF Origin** | Anti-enumeration `resetPasswordForEmail` + offline office recovery note |
+| `POST /api/v1/auth/update-password` | Cookie + **CSRF Origin** | Authenticated password update / activation (min 12 chars; zero token exposure to JS) |
+| `GET /api/v1/auth/mfa` | Required (`401`/`403`) | Returns current AAL (`aal1`/`aal2`) and verified TOTP factors |
+| `POST /api/v1/auth/mfa/enroll` | Required + **CSRF Origin** | Starts TOTP MFA enrollment and returns QR URI / setup key |
+| `POST /api/v1/auth/mfa/verify` | Required + **CSRF Origin** | Challenges & verifies 6-digit TOTP code, upgrading HttpOnly cookie to `aal2` |
+| `GET /api/v1/health` | Public | Live Supabase reachability probe (`public.school_settings_public` HEAD), `hosting: "cloudflare-workers"`, `deliveryMode` |
+| `GET /api/v1/me` | Required (`401`/`403`) | Server-verified Supabase user, profile, active memberships, MFA (`aal1`/`aal2`) status, safe dashboard redirect |
+| `GET /api/v1/me/permissions` | Required (`401`/`403`) | School/branch-scoped permission codes derived strictly from DB `memberships` → `role_permissions` → `permissions` |
+| `GET /api/v1/me/children` | Required (`401`/`403`) | Verified, date-active, non-revoked `guardian_student_links` with explicit `scopes` (zero phone/email auto-linking) |
+| `GET /api/v1/public/school` | Public | Published `school_settings_public` row or owner-confirmed Manihari/Salempur/Deoria/UP/274509 identity (`null` for unconfirmed fields) |
+| `GET /api/v1/public/notices` | Public | Paginated published, non-expired `public.notices` (`locale`, `category`, `limit`, `cursor`) |
+| `GET /api/v1/public/calendar` | Public | Filtered published `public.calendar_events` (`from`, `to`, `type`, `locale`, `limit`) |
+| `POST /api/v1/bot/respond` | Public | Deterministic `packages/school-bot` connected to live Supabase public projections (`calendarEvents: null` when unavailable/empty — T14 safe) |
+| `POST /api/v1/payment-claims/validate` | Public dry-check | Phase 4 contract validator rejecting forged authority fields (`verified`, `status`, `receiptNo`, `schoolId`, `studentId`) |
+| `GET /auth/callback` | PKCE callback | Exchanges `?code=` with Supabase Auth; validates safe relative `next` path (blocks open redirects) |
+| `/login` | Public | BFF `/api/v1/auth/login` sign-in (zero `createBrowserClient`, Google OAuth & public role selector removed) |
+| `/signup` | Public | Invitation-only notice (public role-based self-registration disabled) |
+| `/auth/forgot-password` | Public | BFF `/api/v1/auth/forgot-password` recovery page |
+| `/auth/activate` | Invite/recovery session | BFF `/api/v1/auth/update-password` activation (min 12 chars) + MFA/dashboard handoff |
+| `/auth/mfa` | Authenticated | BFF `/api/v1/auth/mfa*` TOTP enrollment & verification (`aal1` → `aal2`) |
+| `/dashboard` | Protected (SSR) | Server-verified role redirect hub + `DashboardSessionActions` (Change Password, MFA, Sign Out, Revoke All Devices) + guardian children view |
+| `src/proxy.ts` | Edge/Workers | Session cookie refresh + protected route redirect + `Cache-Control: private, no-store, max-age=0` |
+
+## Backend API Endpoints Disposition (P0 Containment → Target `/api/v1`)
+
+| Legacy Endpoint(s) | P0 Action | Target `/api/v1` Replacement |
+| :--- | :--- | :--- |
+| `POST /api/fees/pay/:id` | **Disabled (`410`)** — no mock settlement | `POST /api/v1/payment-instructions`, `POST /api/v1/payment-claims`, `POST /api/v1/finance/claims/:id/decision` |
+| `GET /api/fees/lookup/:admissionNo` | **Require `auth` + `admin`/`teacher` or owner** | `GET /api/v1/me/invoices` |
+| `GET /api/init` | **Disabled unless `ALLOW_LOCAL_INIT=true` + env creds** | Supabase invitation & onboarding flow |
+| `POST /api/auth/google` (no `GOOGLE_CLIENT_ID`) | **Fail closed (`503`)** — remove demo fallback | Supabase Auth email/ID + recovery (Google retired after proof) |
+| `GET /api/students`, `/api/teachers`, `/api/teacher-application` | **Require `admin`/`teacher` (or `admin` for apps)** | Scoped `/api/v1/staff/*` & `/api/v1/me/children/*` |
+| `GET /api/fees` | **Require `admin`/`teacher` or own `studentProfile.id`** | `/api/v1/me/invoices` & `/api/v1/finance/invoices` |
+| `GET /api/results/my` | **Fix `req.user.userId`** | `/api/v1/me/student/reports` |
+| `POST /api/chat` | **Replace Groq with deterministic local bot; drop personal context leakage** | `POST /api/v1/bot/respond` |
+| `POST /api/import/students` | **Move above error handler; support `dryRun`; fix schema mismatch & ternary** | Staged `/api/v1/migration/batches` |
+| `POST /api/students`, `POST /api/teachers` | **No hardcoded default passwords; strip `password` from responses** | Invitation-based onboarding |
+| `backend/routes/student.js` | **Quarantined (unmounted)** | Remove after Express retirement |
+| `GET /api/health` | Keep (no sensitive details) | `GET /api/v1/health` |

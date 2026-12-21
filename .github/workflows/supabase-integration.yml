@@ -1,0 +1,184 @@
+name: Isolated Supabase Integration Tests
+
+on:
+  push:
+    branches: [main, 'phase1/**']
+    paths:
+      - 'supabase/**'
+      - 'tests/integration/**'
+      - 'tools/**'
+      - 'packages/**'
+      - 'frontend/src/**'
+      - '.github/workflows/supabase-integration.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  supabase-rls-and-auth-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install frontend and backend dependencies from lockfiles
+        run: |
+          (cd frontend && npm ci)
+          (cd backend && npm ci)
+
+      - name: Set up official Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start isolated local Supabase stack (never connects to hosted DB)
+        run: |
+          supabase start -x studio,imgproxy,vector,logflare
+          supabase status -o env > /tmp/local-supabase.env
+          source /tmp/local-supabase.env
+          echo "::add-mask::$ANON_KEY"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          echo "LOCAL_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_DB_URL=$DB_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000" >> "$GITHUB_ENV"
+          echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
+
+      - name: Replay migrations 000001..000013 on empty disposable DB
+        run: supabase db reset --no-seed
+
+      - name: Verify idempotent institution bootstrap (apply twice, 223 rows, zero drift)
+        run: |
+          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-bootstrap.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            DECLARE v_total bigint;
+            BEGIN
+              SELECT
+                (SELECT count(*) FROM public.schools) +
+                (SELECT count(*) FROM public.branches) +
+                (SELECT count(*) FROM public.school_settings_private) +
+                (SELECT count(*) FROM public.school_settings_public) +
+                (SELECT count(*) FROM public.roles) +
+                (SELECT count(*) FROM public.permissions) +
+                (SELECT count(*) FROM public.role_permissions) +
+                (SELECT count(*) FROM public.notification_preferences) +
+                (SELECT count(*) FROM public.feature_flags)
+              INTO v_total;
+              IF v_total <> 223 THEN
+                RAISE EXCEPTION 'BOOTSTRAP_COUNT_MISMATCH: expected 223, got %', v_total;
+              END IF;
+            END \$\$;
+          "
+
+      - name: Run synthetic SQL RLS, Storage, outbox, delegation, and privilege assertions
+        run: |
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
+            -c "SET skp.allow_synthetic_tests = 'yes';" \
+            -f supabase/tests/auth_rls_20_scenarios.sql
+
+      - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
+        run: |
+          pg_dump "$LOCAL_DB_URL" --format=custom --schema=public --schema=app_private -f /tmp/skp-dump.custom
+          createdb -h 127.0.0.1 -p 54322 -U postgres skp_restore_test || true
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);"
+          pg_restore --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges /tmp/skp-dump.custom || true
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            DECLARE v_r bigint; v_p bigint; v_g bigint;
+            BEGIN
+              SELECT count(*) INTO v_r FROM public.roles;
+              SELECT count(*) INTO v_p FROM public.permissions;
+              SELECT count(*) INTO v_g FROM public.role_permissions;
+              IF v_r <> 22 OR v_p <> 53 OR v_g <> 134 THEN
+                RAISE EXCEPTION 'RESTORE_MISMATCH: roles=% perms=% grants=%', v_r, v_p, v_g;
+              END IF;
+            END \$\$;
+          "
+          # Synthetic Storage byte checksum roundtrip
+          echo "SKP synthetic storage object checksum test" > /tmp/synth-obj.txt
+          EXPECTED_SHA=$(sha256sum /tmp/synth-obj.txt | awk '{print $1}')
+          curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/object/public-media/ci-restore-check.txt" \
+            -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: text/plain" \
+            --data-binary @/tmp/synth-obj.txt > /dev/null
+          curl -sf "$LOCAL_SUPABASE_URL/storage/v1/object/public/public-media/ci-restore-check.txt" -o /tmp/synth-obj-dl.txt
+          ACTUAL_SHA=$(sha256sum /tmp/synth-obj-dl.txt | awk '{print $1}')
+          if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+            echo "ERROR: Storage checksum mismatch!"
+            exit 1
+          fi
+          echo "PASS T15: Storage checksum matched ($ACTUAL_SHA)"
+
+      - name: Run frontend lint, typecheck, and dual production builds
+        working-directory: frontend
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+          npm run build:vinext
+          npm run build
+
+      - name: Start built local Next.js app against disposable Supabase
+        working-directory: frontend
+        run: |
+          npx next start -H 127.0.0.1 -p 3000 > /tmp/next-e2e.log 2>&1 &
+          echo "NEXT_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000/api/v1/health > /dev/null; then
+              echo "Local app ready on 127.0.0.1:3000"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/next-e2e.log
+          exit 1
+
+      - name: Run 24 authenticated Supabase E2E scenarios (zero skips permitted!)
+        run: |
+          mkdir -p artifacts
+          REQUIRE_LIVE_SUPABASE=true \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          E2E_REPORT_PATH=artifacts/supabase-e2e-report.json \
+          node tests/integration/supabase-auth-e2e.mjs
+
+      - name: Run unit, contract, and legacy backend regression suites
+        run: |
+          node --test \
+            packages/domain/tests/domain.test.js \
+            packages/school-bot/tests/school-bot.test.js \
+            backend/tests/p0-containment.test.js \
+            frontend/tests/auth-and-contracts.test.mjs \
+            frontend/tests/p15-security-and-rbac.test.mjs \
+            frontend/tests/p16-admin-and-bootstrap.test.mjs
+
+      - name: Verify live preview endpoint script passes against local app
+        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000
+
+      - name: Upload sanitized E2E report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-e2e-report
+          path: artifacts/supabase-e2e-report.json
+          if-no-files-found: ignore
+
+      - name: Tear down local app and disposable Supabase stack
+        if: always()
+        run: |
+          if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
+          supabase stop --no-backup || true
+          rm -f /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/skp-dump.custom /tmp/next-e2e.log /tmp/synth-obj.txt /tmp/synth-obj-dl.txt

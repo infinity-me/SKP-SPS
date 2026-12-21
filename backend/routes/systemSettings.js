@@ -1,46 +1,35 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../db');
-const jwt = require('jsonwebtoken');
+const auth = require('../middleware/auth');
 const { requireRole } = require('../middleware/roleAuth');
 
-const auth = (req, res, next) => {
-    let token = req.header('Authorization') || req.headers.authorization;
-    if (!token) return res.status(401).json({ message: 'No token provided' });
-    if (token.startsWith('Bearer ')) token = token.split(' ')[1];
-    try {
-        req.user = jwt.verify(token, process.env.JWT_SECRET);
-        next();
-    } catch (err) {
-        res.status(401).json({ message: 'Invalid or expired token' });
-    }
-};
-
+// Neutral defaults until school owner confirms official address/affiliation/principal in DB
 const DEFAULTS = {
     id: 1,
     schoolName: 'SKP Sainik Public School',
-    registrationNo: 'REGN-2026-UP-001',
-    primaryEmail: 'skpspsmanihari09@gmail.com',
-    phone: '9454331861, 8449790561',
-    address: 'Manihari, Kannauj, Uttar Pradesh',
+    registrationNo: '',
+    primaryEmail: '',
+    phone: '',
+    address: 'Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509',
     website: 'https://skpsps.in',
-    principalName: 'Mrs. Shobha Sharma',
-    established: '2009',
+    principalName: '',
+    established: '',
     affiliation: 'CBSE',
-    notifyAdmission: true,
-    notifyFeePayment: true,
+    notifyAdmission: false,
+    notifyFeePayment: false,
     notifyNewTeacher: false,
-    notifySystemAlerts: true,
-    emailDigestFreq: 'Daily',
+    notifySystemAlerts: false,
+    emailDigestFreq: 'Never',
     twoFactorAuth: false,
     ipWhitelisting: false,
     sessionTimeout: 60,
     allowedIPs: '',
-    primaryColor: '#0a2342',
+    primaryColor: '#183451',
     accentColor: '#d4af37',
     logoUrl: '',
     faviconUrl: '',
-    schoolTagline: "Shaping Tomorrow's Leaders Today",
+    schoolTagline: '',
 };
 
 // GET — public (used by frontend homepage etc.)

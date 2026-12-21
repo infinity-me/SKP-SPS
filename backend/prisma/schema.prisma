@@ -241,7 +241,7 @@ model SystemSetting {
   registrationNo      String   @default("REGN-2026-UP-001")
   primaryEmail        String   @default("skpspsmanihari09@gmail.com")
   phone               String   @default("9454331861, 8449790561")
-  address             String   @default("Manihari, Kannauj, Uttar Pradesh")
+  address             String   @default("Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509")
   website             String   @default("https://skpsps.in")
   principalName       String   @default("Mrs. Shobha Sharma")
   established         String   @default("2009")
@@ -269,7 +269,7 @@ model SystemSetting {
 // ─── Chatbot AI Settings ─────────────────────────────────────────────
 model ChatbotSetting {
   id               Int      @id @default(1)
-  schoolFullName   String   @default("SKP Sainik Public School, Manihari, Kannauj, UP")
+  schoolFullName   String   @default("SKP Sainik Public School, Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509")
   founded          String   @default("2009 by Shri Satyadev Kushwaha")
   affiliation      String   @default("CBSE")
   principal        String   @default("Mrs. Shobha Sharma")

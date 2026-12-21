@@ -1,0 +1,95 @@
+# Permissions & Capability Matrix
+
+Every protected operation resolves: **(1) verified Auth identity → (2) active `school_id` + `branch_id` membership → (3) role capability → (4) record-level relationship (`student_id`, `guardian_student_links`, `teaching_assignment`) → (5) record lifecycle state**.
+
+Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigation for authorization.
+
+## Target Capabilities
+
+| Capability | Visitor | Student | Guardian | Teacher / Sub | Admissions | Cashier / Accounts | Principal / Mgmt | CMS Editor | IT / Operator |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `cms.read_published` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| `cms.draft_edit` / `cms.publish` | — | — | — | — | — | — | Review | Yes | — |
+| `admission.submit_own` | Yes | — | — | — | — | — | — | — | — |
+| `admission.review` | — | — | — | — | Yes | — | View | — | — |
+| `records.read_self` | — | Yes | — | Own HR | Own HR | Own HR | Own HR | Own HR | Own HR |
+| `records.read_linked_child` | — | — | Scoped grant | — | — | — | — | — | — |
+| `records.read_assigned` | — | — | — | Assigned class/date | — | — | Aggregate | — | — |
+| `records.write_registry` | — | — | — | Request only | Enrol approved | — | — | — | — |
+| `attendance.finalise` | — | — | — | Assigned class | — | — | Correct w/ reason | — | — |
+| `marks.submit` / `marks.publish` | — | — | — | Submit assigned | — | — | Publish (controller) | — | — |
+| `finance.plan.manage` | — | — | — | — | — | Draft | Approve | — | — |
+| `finance.claim.submit` | App session | Only if granted | Financial grant | — | — | — | — | — | — |
+| `finance.claim.review` | — | — | — | — | — | Yes (no self-approve) | Escalation | — | — |
+| `finance.destination.change` | — | — | — | — | — | Propose | **Distinct approver** | — | — |
+| `finance.refund.post` | — | — | — | — | — | Record bank debit | Approve | — | — |
+| `bot.content.edit` / `approve` | — | — | — | — | — | — | Approve | Edit | — |
+| `permissions.grant` | — | — | — | — | — | — | Delegated | — | Lifecycle only |
+| `health.notes.read` / `counselling.read` | — | — | Emergency only | — | — | — | **Explicit need + reason + expiry** | — | — |
+
+## Separation of Duties Rules
+
+1. **Payment Destination Maker-Checker:** `created_by != approved_by` across **all** roles of the same person (enforced in DB constraint/transaction).
+2. **Payment Claim Review:** A user cannot verify/approve a claim they submitted.
+3. **Refunds:** Approval and actual bank-debit confirmation are distinct steps.
+4. **No Broad Admin Override for Sensitive Notes:** Health and counselling notes sit in dedicated restricted tables outside general analytics.
+5. **Guardian Scopes Are Independent:** Academic access ≠ financial access ≠ consent/decision-maker access. Expired or revoked links immediately fail policy checks.
+
+## Phase P1.4 & P1.5 Auth, MFA & RBAC Architecture (`packages/domain/src/permissions.js` + `frontend/src/lib/auth/`)
+
+- **Consistent session architecture (P1.5 fix):** **100% Server-Managed HttpOnly BFF**. `frontend/src/lib/supabase/client.ts` was removed so the browser never calls `createBrowserClient()` or touches auth cookies. Every auth mutation goes through `/api/v1/auth/*` with `credentials: "same-origin"`, CSRF `Origin`/`Referer` enforcement (`403 CSRF_ORIGIN_DENIED`), `HttpOnly; SameSite=Lax; Secure` (HTTPS-detected via `isRequestHttps()`), and `Cache-Control: private, no-store, max-age=0`.
+- **Single server resolver:** `resolveServerIdentity()` verifies `supabase.auth.getUser()` (never `getSession()` alone, never `user_metadata` or `localStorage`), checks `public.profiles.status = 'active'` (`403 ACCOUNT_SUSPENDED` otherwise), filters active `public.memberships` by `[valid_from, valid_to]` in `Asia/Kolkata`, and loads `roles` → `role_permissions` → `permissions`.
+- **DB-level MFA (AAL2) & scopes (`000009`):** `app_private.has_aal2()` enforces `MFA_AAL2_REQUIRED` for `authenticated` callers in `app_private.post_verified_payment_claim()`. `public.teaching_assignments` + `app_private.is_assigned_teacher()` encode class/section/subject & substitute scope. `public.delegations` models expiry-bounded temporary grants (`grantor <> delegate`).
+- **Staff MFA foundation:** `SENSITIVE_MFA_ROLES` (`admin`, `it_admin`, `principal`, `director`, `accountant`, `cashier`, `admissions`, `hr`, `academic_coordinator`, `cms_publisher`) require TOTP MFA (`aal2`) via `/auth/mfa`. **21 privileged permissions** (`MFA_REQUIRED_PERMISSIONS`) require `aal2`.
+- **Guardian links:** `resolveAuthorizedChildren()` returns only `guardians.verification_status = 'verified'` + non-revoked + date-active `guardian_student_links` rows matching `school_id` with explicit `scopes`.
+- **Profile immutability trigger:** `trg_guard_profile_self_update` rejects ordinary `authenticated` updates to `auth_user_id`, `status`, or `login_id`.
+- **Dependency cleanup (P1.5 & P1.6):** `next-auth`, `@auth/core`, `razorpay`, `@prisma/client`, `prisma` **removed** from `frontend/package.json`; unused `next-auth@^4.24.13` **removed** from root `package.json` (`36` packages removed, `0` vulnerabilities). `backend/` retains `passport-google-oauth20`/`google-auth-library` until Express retires (zero `generative-ai`/`razorpay` imports remain in `backend/`).
+- **Effective Postgres 17 Database Privileges (verified post-`000012`):** `excess_grants = 0` (zero `TRUNCATE`/`TRIGGER`/`REFERENCES` left on `anon`/`authenticated`); `anon_select_tables = 8` (published projections only); `anon_write_tables = 0`; `auth_delete_tables = 0`. Sensitive admin config writes require `app_private.is_sensitive_action_allowed(school_id, 'settings.manage')` (`has_capability` + `has_aal2()` + `session_not_revoked()`).
+- **Global logout JWT mitigation (P1.6):** `POST /api/v1/auth/logout?scope=global` calls `public.revoke_my_other_sessions()`, stamping `profiles.sessions_invalidated_at` so stale JWT access tokens fail `session_not_revoked()` immediately for sensitive operations even before 1h JWT expiry.
+- **Proxy-header trust guard (P1.6):** `frontend/src/lib/security/https.ts` (`isRequestHttps()`) never allows untrusted `X-Forwarded-Proto: http` to downgrade `Secure` auth cookies on HTTPS or non-loopback production hosts.
+
+### Complete Effective Role × Permission Matrix (22 Roles, 53 Permissions, 134 Grants)
+
+Source of truth: [`packages/domain/src/permissions.js`](../../packages/domain/src/permissions.js) (enforced in `frontend/tests/p15-security-and-rbac.test.mjs`).
+
+| Role Code | Count | Granted Permission Codes |
+| :--- | :---: | :--- |
+| `admin` | 22 | `students.read`, `students.create`, `students.update`, `students.archive`, `students.export`, `records.read_all`, `records.write_registry`, `guardians.verify`, `attendance.read`, `attendance.correct`, `fees.read`, `results.read`, `admission.review`, `cms.edit`, `cms.review`, `cms.publish`, `settings.manage`, `roles.assign`, `permissions.grant`, `audit.read`, `reports.management`, `hr.read` |
+| `it_admin` | 4 | `settings.manage`, `roles.assign`, `permissions.grant`, `audit.read` *(zero routine student/finance access)* |
+| `principal` | 20 | `students.read`, `records.read_all`, `attendance.read`, `attendance.correct`, `fees.read`, `fees.refund`, `fees.reverse`, `finance.destination.approve`, `results.read`, `results.review`, `results.publish`, `results.correct`, `marks.publish`, `admission.review`, `admission.decide`, `cms.review`, `cms.publish`, `audit.read`, `reports.management`, `hr.read` |
+| `director` | 13 | `students.read`, `records.read_all`, `attendance.read`, `fees.read`, `fees.refund`, `fees.reverse`, `finance.destination.approve`, `results.read`, `admission.review`, `admission.decide`, `audit.read`, `reports.management`, `hr.read` |
+| `accountant` | 13 | `students.read`, `fees.read`, `fees.generate`, `fees.collect`, `fees.verify`, `fees.refund`, `fees.reverse`, `fees.close_period`, `finance.plan.manage`, `finance.claim.review`, `finance.destination.change`, `audit.read`, `reports.management` *(cannot self-approve destination!)* |
+| `cashier` | 5 | `students.read`, `fees.read`, `fees.collect`, `fees.verify`, `finance.claim.review` |
+| `receptionist` | 3 | `students.read`, `admission.review`, `security.gate` |
+| `admissions` | 7 | `students.read`, `students.create`, `guardians.verify`, `admission.review`, `admission.decide`, `admission.enrol`, `records.write_registry` |
+| `academic_coordinator` | 10 | `students.read`, `records.read_all`, `attendance.read`, `attendance.correct`, `results.read`, `results.review`, `results.publish`, `results.correct`, `marks.publish`, `reports.management` |
+| `teacher` | 6 | `students.read`, `attendance.read`, `attendance.mark`, `attendance.finalise`, `results.read`, `results.enter` *(scoped by `teaching_assignments`)* |
+| `student` | 3 | `students.read_own`, `attendance.read`, `results.read` |
+| `guardian` | 4 | `students.read_linked`, `attendance.read`, `results.read`, `fees.read` *(scoped by verified active `guardian_student_links`)* |
+| `hr` | 4 | `hr.read`, `hr.manage`, `audit.read`, `reports.management` |
+| `librarian` | 2 | `students.read`, `library.manage` |
+| `transport_manager` | 3 | `students.read`, `transport.manage`, `transport.read_assigned` |
+| `nurse` | 3 | `students.read`, `health.notes.read`, `health.notes.write` *(no admin/principal override)* |
+| `counsellor` | 3 | `students.read`, `counselling.read`, `counselling.write` *(no admin/principal override)* |
+| `warden` | 3 | `students.read`, `hostel.manage`, `attendance.read` |
+| `driver` | 1 | `transport.read_assigned` |
+| `guard` | 1 | `security.gate` |
+| `cms_editor` | 1 | `cms.edit` |
+| `cms_publisher` | 3 | `cms.edit`, `cms.review`, `cms.publish` |
+
+*(Wait: exact `principal` grant count is `20` — `sum = 22+4+20+13+13+5+3+7+10+6+3+4+4+2+3+3+3+3+1+1+1+3 = 134`! Let's fix the `19` typo in the same moment or right after checking!)*
+
+## P0 Containment Applied to Legacy Express Backend
+
+| Endpoint | Before P0 | After P0 |
+| :--- | :--- | :--- |
+| `POST /api/fees/pay/:id` | Public, marks fee `paid` | Disabled (`410 MANUAL_VERIFICATION_REQUIRED`) |
+| `GET /api/fees/lookup/:admissionNo` | Public PII + dues lookup | `auth` + `admin`/`teacher` or owning student only |
+| `GET /api/students` | Any authenticated role (`guest` included!) | `admin` or `teacher` |
+| `GET /api/teachers` | Any authenticated role (`guest` included!) | `admin` or `teacher` |
+| `GET /api/fees` | Any authenticated role could read any `?studentId=` | `admin`/`teacher` or student reading strictly their own `studentProfile.id` |
+| `GET /api/teacher-application` | Any authenticated role | `admin` only |
+| `GET /api/init` | Public bootstrap with hardcoded password | Disabled unless `ALLOW_LOCAL_INIT=true` + env credentials |
+| `POST /api/auth/google` (no client ID) | Mock guest JWT issued | Fail closed (`503`) |
+| `User` serialization | Returned bcrypt `password` hash | Explicit safe projection omits `password` |
+| `POST /api/chat` | Sent personal DB data to Groq | Deterministic local engine; zero external inference; no private data in public chat |

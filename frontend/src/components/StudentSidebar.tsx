@@ -15,30 +15,20 @@ import {
     ShoppingBag,
     LogOut
 } from "lucide-react"
-import { signOut } from "next-auth/react"
 
 const studentMenuItems = [
     {
         group: "Academic", items: [
             { name: "Dashboard", href: "/student", icon: <LayoutDashboard size={18} /> },
-            { name: "Attendance", href: "/student/attendance", icon: <Calendar size={18} /> },
             { name: "Results", href: "/student/results", icon: <FileCheck size={18} /> },
-            { name: "Homework", href: "/student/homework", icon: <BookOpen size={18} /> },
         ]
     },
     {
-        group: "Financial", items: [
-            { name: "Pay Fees", href: "/student/fees", icon: <CreditCard size={18} /> },
-            { name: "Receipts", href: "/student/receipts", icon: <ShoppingCart size={18} /> },
+        group: "Campus", items: [
             { name: "Stationery Store", href: "/student/stationery", icon: <ShoppingBag size={18} /> },
+            { name: "My Profile", href: "/profile", icon: <User size={18} /> },
         ]
     },
-    {
-        group: "Personal", items: [
-            { name: "Profile", href: "/student/profile", icon: <User size={18} /> },
-            { name: "Notices", href: "/student/notices", icon: <Bell size={18} /> },
-        ]
-    }
 ]
 
 export default function StudentSidebar() {
@@ -50,7 +40,8 @@ export default function StudentSidebar() {
             localStorage.removeItem("token")
             localStorage.removeItem("user")
             sessionStorage.clear()
-            await signOut({ callbackUrl: "https://skpsps.in", redirect: true })
+            try { await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }) } catch {}
+            router.push("/login")
         }
     }
 

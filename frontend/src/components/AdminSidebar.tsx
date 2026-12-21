@@ -23,11 +23,24 @@ import {
     Edit3,
     Tag,
     Trophy,
+    ShieldCheck,
+    Building2,
+    Layers,
+    History,
+    CheckSquare,
     ExternalLink
 } from "lucide-react"
-import { signOut } from "next-auth/react"
 
 const menuItems = [
+    {
+        group: "School OS Setup", items: [
+            { name: "Setup Checklist", href: "/admin/setup", icon: <CheckSquare size={18} /> },
+            { name: "Institution Profile", href: "/admin/institution", icon: <Building2 size={18} /> },
+            { name: "Academics Setup", href: "/admin/academics", icon: <Layers size={18} /> },
+            { name: "Roles & Permissions", href: "/admin/roles", icon: <ShieldCheck size={18} /> },
+            { name: "Audit History", href: "/admin/audit", icon: <History size={18} /> },
+        ]
+    },
     {
         group: "General", items: [
             { name: "Overview", href: "/admin", icon: <LayoutDashboard size={18} /> },
@@ -83,7 +96,8 @@ export default function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
             localStorage.removeItem("token")
             localStorage.removeItem("user")
             sessionStorage.clear()
-            await signOut({ callbackUrl: "https://skpsps.in", redirect: true })
+            try { await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" }) } catch {}
+            router.push("/login")
         }
     }
 

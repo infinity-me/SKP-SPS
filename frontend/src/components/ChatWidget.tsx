@@ -1,20 +1,21 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import Link from "next/link"
 import { motion, AnimatePresence } from "framer-motion"
 import { MessageSquare, X, Send, Bot, User, Loader2, Sparkles, ChevronDown, RefreshCw } from "lucide-react"
 import { cn } from "@/lib/utils"
-import api from "@/lib/api"
 
 interface Message {
     role: 'user' | 'assistant'
     content: string
+    actionLink?: string | null
     error?: boolean
 }
 
 const INITIAL_MESSAGE: Message = {
     role: 'assistant',
-    content: "Namaste! 🙏 Welcome to SKP Sainik Public School.\n\nI can help you with:\n• Admissions & Fees\n• Notices & Events\n• Results & Attendance\n• Contact Info\n\nWhat would you like to know?"
+    content: "Namaste! Welcome to SKP Sainik Public School.\n\nI can help you with:\n• Admissions & Published Fees\n• Notices & Calendar\n• Contact Info\n\nWhat would you like to know?"
 }
 
 // Renders plain text with newlines as <br> tags
@@ -35,6 +36,7 @@ export default function ChatWidget() {
     const [isOpen, setIsOpen] = useState(false)
     const [message, setMessage] = useState("")
     const [history, setHistory] = useState<Message[]>([INITIAL_MESSAGE])
+    const [menuState, setMenuState] = useState<Record<string, unknown> | null>(null)
     const [isLoading, setIsLoading] = useState(false)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const inputRef = useRef<HTMLInputElement>(null)
@@ -61,30 +63,37 @@ export default function ChatWidget() {
         setIsLoading(true)
 
         try {
-            // Send only the last 10 messages as history context
-            const historyToSend = history.slice(-10)
-            const res = await api.post('/chat', { message: trimmed, history: historyToSend })
+            const response = await fetch('/api/v1/bot/respond', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: trimmed, menuState }),
+            })
+            const data = (await response.json().catch(() => null)) as {
+                success?: boolean
+                reply?: string
+                message?: string
+                actionLink?: string | null
+                menuState?: Record<string, unknown> | null
+            } | null
 
-            if (res.data?.success && res.data?.reply) {
-                setHistory(prev => [...prev, { role: 'assistant', content: res.data.reply }])
+            if (response.ok && data?.success && typeof data.reply === 'string') {
+                const replyText = data.reply
+                setMenuState(data.menuState ?? null)
+                setHistory(prev => [...prev, {
+                    role: 'assistant',
+                    content: replyText,
+                    actionLink: typeof data.actionLink === 'string' && data.actionLink.startsWith('/') ? data.actionLink : null,
+                }])
             } else {
-                const errorText = res.data?.message || "Sorry, I couldn't get a response. Please try again."
+                const errorText = data?.message || "Sorry, I couldn't get a response. Please try again."
                 setHistory(prev => [...prev, { role: 'assistant', content: errorText, error: true }])
             }
-        } catch (error: any) {
-            console.error("Chat Error:", error)
-
-            let displayMsg = "I'm having trouble connecting right now. Please try again or call us at +91 9454331861."
-
-            if (error.response?.data?.message) {
-                displayMsg = error.response.data.message
-            } else if (error.message === "Network Error") {
-                displayMsg = "Cannot reach the server. Please check your internet connection."
-            } else if (error.code === 'ECONNABORTED') {
-                displayMsg = "The request timed out. The server might be busy — please try again."
-            }
-
-            setHistory(prev => [...prev, { role: 'assistant', content: displayMsg, error: true }])
+        } catch {
+            setHistory(prev => [...prev, {
+                role: 'assistant',
+                content: "I'm having trouble connecting right now. Please try again or visit the Contact page.",
+                error: true
+            }])
         } finally {
             setIsLoading(false)
         }
@@ -99,6 +108,7 @@ export default function ChatWidget() {
 
     const handleReset = () => {
         setHistory([INITIAL_MESSAGE])
+        setMenuState(null)
         setMessage("")
         inputRef.current?.focus()
     }
@@ -177,6 +187,17 @@ export default function ChatWidget() {
                                                 : "bg-white text-slate-700 border border-slate-100 rounded-tl-none"
                                     )}>
                                         <MessageContent content={msg.content} />
+                                        {msg.actionLink && (
+                                            <div className="mt-2 pt-2 border-t border-slate-100">
+                                                <Link
+                                                    href={msg.actionLink}
+                                                    onClick={() => setIsOpen(false)}
+                                                    className="inline-flex items-center text-[11px] font-bold text-primary hover:underline"
+                                                >
+                                                    Open {msg.actionLink} →
+                                                </Link>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             ))}

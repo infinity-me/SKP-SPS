@@ -1,0 +1,11 @@
+{
+  "name": "@skp/school-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deterministic multilingual (EN/HI/Hinglish) school chatbot engine with zero external AI calls.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "scripts": {
+    "test": "node --test tests/school-bot.test.js"
+  }
+}

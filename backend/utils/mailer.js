@@ -21,14 +21,19 @@ const createTransporter = () => {
     });
 };
 
-const ADMIN_EMAIL = 'skpspsmanihari09@gmail.com';
-const SCHOOL_NAME = 'SKP Sainik Public School';
+const ADMIN_EMAIL = process.env.ADMIN_ALERT_EMAIL || '';
+const SCHOOL_NAME = process.env.SCHOOL_DISPLAY_NAME || 'SKP Sainik Public School';
 
-// ─── Send email (fire-and-forget, never throws) ─────────────────────────────
+// ─── Send email (disabled by default unless ENABLE_EXTERNAL_DELIVERY=true) ──
 async function sendMail({ subject, html }) {
-    if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
-        console.warn('[Mailer] GMAIL_USER or GMAIL_APP_PASSWORD not set in .env — skipping email.');
-        return;
+    if (process.env.ENABLE_EXTERNAL_DELIVERY !== 'true') {
+        console.info(`[Mailer] External delivery disabled — queued/skipped: "${subject}"`);
+        return { delivered: false, reason: 'DELIVERY_DISABLED' };
+    }
+
+    if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD || !ADMIN_EMAIL) {
+        console.warn('[Mailer] GMAIL_USER, GMAIL_APP_PASSWORD, or ADMIN_ALERT_EMAIL not set — skipping email.');
+        return { delivered: false, reason: 'NOT_CONFIGURED' };
     }
 
     try {

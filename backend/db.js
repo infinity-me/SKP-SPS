@@ -16,14 +16,16 @@ const prisma = new PrismaClient({
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
 });
 
-// Warm-up check on startup
-(async () => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
-        console.log('✅ Database connected via Neon WebSocket driver');
-    } catch (err) {
-        console.error('⚠️  DB startup check failed:', err.message.substring(0, 200));
-    }
-})();
+// Warm-up check on startup (skipped in unit/smoke tests to avoid touching remote DBs)
+if (process.env.NODE_ENV !== 'test' && process.env.DATABASE_URL) {
+    (async () => {
+        try {
+            await prisma.$queryRaw`SELECT 1`;
+            console.log('✅ Database connected via Neon WebSocket driver');
+        } catch (err) {
+            console.error('⚠️  DB startup check failed:', err.message.substring(0, 200));
+        }
+    })();
+}
 
 module.exports = prisma;

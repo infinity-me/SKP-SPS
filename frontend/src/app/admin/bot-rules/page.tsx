@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 type Tab = "rules" | "settings"
 
 const SETTINGS_FIELDS = [
-    { key: "schoolFullName", label: "School Full Name", icon: <GraduationCap size={16} />, placeholder: "SKP Sainik Public School, Manihari, Kannauj, UP", multiline: false },
+    { key: "schoolFullName", label: "School Full Name", icon: <GraduationCap size={16} />, placeholder: "SKP Sainik Public School, Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509", multiline: false },
     { key: "founded", label: "Founded / Established By", icon: <Info size={16} />, placeholder: "2009 by Shri Satyadev Kushwaha", multiline: false },
     { key: "affiliation", label: "Board Affiliation", icon: <Info size={16} />, placeholder: "CBSE", multiline: false },
     { key: "principal", label: "Principal Name", icon: <User size={16} />, placeholder: "Mrs. Shobha Sharma", multiline: false },

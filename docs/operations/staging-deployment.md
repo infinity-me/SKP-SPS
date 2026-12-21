@@ -1,0 +1,99 @@
+# Cloudflare Workers Staging Deployment Runbook
+
+## Target Staging Worker
+
+- **Worker Name:** `skp-school-os-staging`
+- **Expected Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Config File:** [`frontend/cloudflare.config.ts`](../../frontend/cloudflare.config.ts) (`vinext` + `cf@1.2.0`, `compatibilityDate: "2026-12-20"`, `compatibilityFlags: ["nodejs_compat"]`, `workersDev: true`, `previewUrls: true`, Observability Logs + Traces + Issues enabled with `redactQueryString: true`).
+- **Cloudflare Account:** `983f1497bd9c7601f70d9dc6342027c2` (`Mauryaman2005@gmail.com's Account`)
+- **Production Domain (NOT attached yet):** `skpsps.in` (pending zone ID `d548e117b511dbfcedb6168db74a8063`, assigned NS `cheryl.ns.cloudflare.com`, `houston.ns.cloudflare.com`).
+
+> **Hard Safety Boundary:** During staging, do **NOT** attach `skpsps.in` or `www.skpsps.in`, do **NOT** change GoDaddy nameservers, do **NOT** delete legacy Vercel projects (`skp-sps`, `skpsps`), Render, or Neon, and do **NOT** touch unrelated Workers (`businnexx`, `businnex-api-gateway`). Keep `ENABLE_EXTERNAL_DELIVERY=false`.
+
+## Verified Local Build & Dry-Run Metrics (2026-12-21)
+
+- `npx next typegen`: exit `0`
+- `npx tsc --noEmit`: exit `0`
+- `npm run build:vinext`: exit `0` (RSC + SSR + Client bundles built cleanly)
+- `npm run build` (`next build` Turbopack 16.2.2): exit `0` (`47/47` static + `19` dynamic + `ƒ Proxy`)
+- `npx cf deploy --dry-run --prebuilt`: exit `0`
+  - Static assets: **`170` files** (`frontend/.cloudflare/output/v1/workers/default/assets`)
+  - Worker upload size: **`3222.96 KiB` raw / `842.67 KiB` gzip**
+  - Bindings: `env.ASSETS` (`Assets`)
+
+## P1.6 Latency Decomposition & Bundle Update (2026-12-21)
+
+- **Bundle (`npx cf deploy --dry-run --prebuilt`):** exit `0` — **`180` assets**, **`3409.80 KiB` raw / `884.63 KiB` gzip**, binding `env.ASSETS`. Client asset secret scan: **CLEAN** (zero `sb_secret_`, `service_role`, `GROQ_API_KEY`, `GEMINI_API_KEY`, or `GOOGLE_CLIENT_SECRET`).
+- **Measured Cold-Start Breakdown (India → `eu-west-1` Supabase `pbabwsihoffmlujgykdp`):**
+  - Direct Supabase HTTP (NO Worker / NO `vinext`): `#1 = 2,209ms` (cold DNS + TLS + `eu-west-1` RTT + DB), `#2 = 878ms`, `#3 = 894ms` (PowerShell `Invoke-WebRequest`).
+  - Local `workerd` boot time (`vite preview`): `17,917ms` (dev preview server start, not production Worker runtime).
+  - Local `workerd` cold `GET /api/v1/health` (1st request): **`7,172ms`** (`~4.96s` Worker/vinext isolate cold-init on top of `~2.21s` cold DNS/TLS/DB).
+  - Local `workerd` warm `GET /api/v1/health` (#2 / #3): **`291ms` / `295ms`** (matches `public/school` `301ms`, `public/notices` `324ms`, `public/calendar` `376ms`).
+  - Zero-DB Worker middleware/API routes (`401` / `307` / `403`): **`21–81ms`**.
+- **25/25 P1.6 local `workerd` checks passed** (all 8 `/api/v1/admin/*` return `401` + `Cache-Control: no-store, private`; cross-origin `PATCH /api/v1/admin/institution` returns `403`; all 5 `/admin/{setup,institution,academics,roles,audit}` return `307 /login?next=...` + `no-store, private`; `/gallery` & `/store` return `200` with zero missing `hero-pattern.png`).
+
+## Local `workerd` Cold-Start vs. Warm Latency Audit (2026-12-21)
+
+Measured directly against local `npx vite preview --host 127.0.0.1 --port 4189` hitting live hosted Supabase `skpsps` (`pbabwsihoffmlujgykdp`, `eu-west-1`) — **no warmup skipped or concealed**:
+
+| Endpoint | Status | First (Cold) | Warm | Cache-Control |
+| :--- | :---: | :---: | :---: | :--- |
+| `GET /api/v1/health` | `200` | **`8,475ms`** | `404ms` / `396ms` | `no-store` |
+| `GET /api/v1/public/school` | `200` | `374ms` | `340ms` | `no-store` |
+| `GET /api/v1/public/notices` | `200` | `303ms` | — | `public, s-maxage=60, stale-while-revalidate=300` |
+| `GET /api/v1/public/calendar` | `200` | `301ms` | — | `public, s-maxage=300, stale-while-revalidate=600` |
+| `GET /` (SSR) | `200` | `895ms` | — | `no-store, must-revalidate` |
+| `GET /about`, `/admission`, `/contact`, `/login` | `200` | `69–85ms` | — | `no-store, must-revalidate` |
+| `GET /api/v1/me`, `/permissions`, `/children`, `/auth/mfa` | `401` | `22–35ms` | — | `no-store` (`no-store, private` on `/auth/mfa`) |
+| `POST /api/v1/bot/respond` (EN / HI / private) | `200` | `1,116ms` / `819ms` / `330ms` | — | `no-store` |
+| `POST /api/v1/payment-claims/validate` (forged) | `422` | `30ms` | — | `no-store, must-revalidate, no-cache, max-age=0, private` |
+| `POST /api/v1/auth/login` (cross-origin / headerless) | `403` | `48ms` / `32ms` | — | `no-store` |
+| `POST /api/v1/auth/logout` (cross-origin) | `403` | `38ms` | — | `no-store` |
+| `GET /dashboard`, `/admin`, `/student`, `/teacher` | `307` → `/login` | `22–33ms` | — | `no-store, max-age=0, private` |
+
+### Cold-Start & Placement Analysis (`eu-west-1`)
+
+- **Why the first `/api/v1/health` request takes `8.5s` locally (and timed out at `10s` in P1.4):** Isolate startup + first outbound TLS connection & DNS handshake to `pbabwsihoffmlujgykdp.supabase.co` (`eu-west-1`, Ireland) from India adds ~8 seconds once per cold start; subsequent warm requests drop to **`301–404ms`** (pure India → `eu-west-1` RTT per query).
+- **Recommended Cloudflare Placement Decision:**
+  1. Enable **Cloudflare Smart Placement** (`placement: { mode: "smart" }`) once remote staging is live and measure real edge vs. placed TTFB (Workers Smart Placement moves server execution closer to Supabase `eu-west-1` instead of executing 160ms+ away in India for multi-query SSR pages).
+  2. For future **production**, evaluate creating a **Mumbai (`ap-south-1`)** Supabase project for low latency to Salempur, Deoria, UP families (do NOT migrate or create another project during staging).
+  3. On `POST /api/v1/bot/respond`, latency (`819–1,116ms`) reflects sequential Supabase public projection queries from India → `eu-west-1`; once Smart Placement or edge caching of public projections (`notices`/`calendar`) lands, this drops sharply.
+
+## Owner Steps to Complete Remote Staging Deploy (`blocked` on `cf auth login`)
+
+`npx cf auth whoami` currently reports `authenticated: false` (separate from the MCP plugin). Do **NOT** use `--temporary-account`.
+
+```bash
+cd frontend
+
+# 1. Authenticate cf CLI with the Cloudflare account owning 983f1497bd9c7601f70d9dc6342027c2
+npx cf auth login
+
+# 2. Verify authenticated account (must be Mauryaman2005@gmail.com's Account)
+npx cf auth whoami
+
+# 3. Ensure build-time public env vars are present in frontend/.env.local
+#    (NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+#     NEXT_PUBLIC_APP_ORIGIN=https://skp-school-os-staging.mauryaman2005.workers.dev)
+#    and ENABLE_EXTERNAL_DELIVERY=false is configured on the Worker runtime.
+
+# 4. Build & deploy to staging Worker ONLY (no custom domain attached)
+npm run build:vinext && npx cf deploy --prebuilt
+```
+
+5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
+6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
+
+## Status (2026-12-21)
+
+- **Local build & `cf deploy --dry-run --prebuilt`:** `locally verified` (exit `0`).
+- **Local `workerd` runtime verification:** `locally verified` (`31/31` checks).
+- **Remote Cloudflare deployment (`skp-school-os-staging`):** `blocked` / `pending owner action` (`cf auth login` required).
+- **Remote endpoint verification:** `blocked` (awaits remote deployment).
+
+## Worker Runtime & Build-Time Config Check + `sb_secret_` Verification (2026-12-21)
+
+- `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are baked into the Worker server bundle by Vite (`URL_FILES: 1`, `PUB_FILES: 2`).
+- `ENABLE_EXTERNAL_DELIVERY` defaults to `false` when unset; confirm explicitly as `ENABLE_EXTERNAL_DELIVERY=false` in Cloudflare Worker Variables after deploy.
+- Bundle secret audit: public `assets/` has **0** matches; server `bundle/` has 1 prefix-check hit inside `@supabase/supabase-js` (`e.startsWith('sb_publishable_')||e.startsWith('sb_secret_')`) — **zero real credentials present**.
+- Local `workerd` verifier (`tools/verify/verify-preview-or-remote.mjs`): **`46/46` PASS (`VERIFIER_EXIT_CODE:0`)**, fixing the prior PowerShell self-kill `exit -1`.

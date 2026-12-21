@@ -21,16 +21,7 @@ const MENU: { id: Section; label: string; icon: React.ReactNode }[] = [
     { id: "logs",          label: "System Logs",      icon: <MoreHorizontal size={16} /> },
 ]
 
-const SYSTEM_LOGS = [
-    { time: "Today, 12:44 PM", event: "Admin logged in",          level: "info" },
-    { time: "Today, 11:30 AM", event: "Settings updated",         level: "success" },
-    { time: "Today, 10:15 AM", event: "New admission received",   level: "info" },
-    { time: "Yesterday",       event: "Bot rule added",           level: "info" },
-    { time: "Yesterday",       event: "Failed login attempt",     level: "warn" },
-    { time: "2 days ago",      event: "Gallery updated",          level: "info" },
-    { time: "2 days ago",      event: "Circular published",       level: "success" },
-    { time: "3 days ago",      event: "Fee payment received",     level: "success" },
-]
+const SYSTEM_LOGS: { time: string; event: string; level: string }[] = []
 
 interface Settings {
     schoolName: string; registrationNo: string; primaryEmail: string; phone: string
@@ -185,7 +176,7 @@ export default function SettingsPage() {
                                             <Input value={settings.phone} onChange={v => set("phone", v)} placeholder="9454331861" />
                                         </Field>
                                         <Field label="Full Address" icon={<MapPin size={14} />} className="md:col-span-2">
-                                            <Input value={settings.address} onChange={v => set("address", v)} placeholder="Manihari, Kannauj, UP" />
+                                            <Input value={settings.address} onChange={v => set("address", v)} placeholder="Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509" />
                                         </Field>
                                         <Field label="Website URL" icon={<Link2 size={14} />}>
                                             <Input value={settings.website} onChange={v => set("website", v)} placeholder="https://skpsps.in" />
@@ -328,23 +319,12 @@ export default function SettingsPage() {
                             {/* ── SYSTEM LOGS ─────────────────────────────────────── */}
                             {activeSection === "logs" && (
                                 <div className="bg-white p-8 rounded-3xl border border-slate-100 shadow-sm space-y-6">
-                                    <SectionHeader icon={<MoreHorizontal size={18} className="text-gold-500" />} title="System Logs" sub="Recent activity from the admin panel." />
-                                    <div className="divide-y divide-slate-50">
-                                        {SYSTEM_LOGS.map((log, i) => (
-                                            <div key={i} className="flex items-center justify-between py-4 gap-4">
-                                                <div className="flex items-center gap-3">
-                                                    <div className={cn("w-2 h-2 rounded-full shrink-0", {
-                                                        "bg-emerald-400": log.level === "success",
-                                                        "bg-blue-400":    log.level === "info",
-                                                        "bg-amber-400":   log.level === "warn",
-                                                    })} />
-                                                    <p className="text-sm font-bold text-primary">{log.event}</p>
-                                                </div>
-                                                <p className="text-[10px] font-black text-slate-300 uppercase tracking-widest shrink-0">{log.time}</p>
-                                            </div>
-                                        ))}
+                                    <SectionHeader icon={<MoreHorizontal size={18} className="text-gold-500" />} title="System Logs" sub="Append-only audit trail arrives in Phase 1 (Supabase)" />
+                                    <div className="p-8 bg-slate-50 rounded-2xl border border-slate-100 text-center space-y-2">
+                                        <p className="text-sm font-bold text-primary">No persistent audit log connected yet</p>
+                                        <p className="text-xs text-slate-500">Restricted filterable audit events are served from <code>app_private.audit_events</code> (AAL2 required).</p>
+                                        <a href="/admin/audit" className="inline-flex px-4 py-2 bg-primary text-white rounded-xl text-xs font-bold hover:opacity-90">Open Audit History</a>
                                     </div>
-                                    <p className="text-[10px] text-slate-300 font-bold uppercase tracking-widest text-center">Full audit logs available via server console</p>
                                 </div>
                             )}
 

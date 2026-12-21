@@ -1,0 +1,73 @@
+name: SKP School OS 2.0 CI
+
+on:
+  push:
+    branches: [main, 'phase1/**']
+  pull_request:
+
+jobs:
+  domain-and-bot-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run domain unit tests
+        run: node --test packages/domain/tests/domain.test.js
+      - name: Run deterministic school-bot tests (60+ EN/HI/Hinglish)
+        run: node --test packages/school-bot/tests/school-bot.test.js
+      - name: Run frontend auth, role, MFA, and school-identity contract tests
+        run: node --test frontend/tests/auth-and-contracts.test.mjs
+      - name: Run P1.5 RBAC, CSRF, and bootstrap dry-run tests
+        run: node --test frontend/tests/p15-security-and-rbac.test.mjs
+      - name: Run P1.6 bootstrap conflict, admin lock, checklist, and cookie security tests
+        run: node --test frontend/tests/p16-admin-and-bootstrap.test.mjs
+      - name: Validate institution bootstrap dry-run (no DB writes)
+        run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
+
+  backend-p0-containment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install backend deps
+        working-directory: backend
+        run: npm ci
+      - name: Syntax check backend JS
+        run: |
+          find backend -name '*.js' -not -path '*/node_modules/*' -print0 | xargs -0 -n1 node --check
+      - name: Run P0 HTTP containment smoke tests (no external DB)
+        run: node --test backend/tests/p0-containment.test.js
+      - name: Fail if Vercel config or active external AI SDKs appear
+        run: |
+          if grep -rnE "api\.groq\.com|@google/generative-ai|openai" backend/routes/chat.js backend/utils/contextManager.js; then
+            echo "ERROR: External AI dependency found in active chat runtime!"
+            exit 1
+          fi
+          if [ -f vercel.json ] || [ -f frontend/vercel.json ] || [ -f student-fee-app/vercel.json ]; then
+            echo "ERROR: vercel.json is prohibited (Cloudflare Workers target per ADR 0001)!"
+            exit 1
+          fi
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - working-directory: frontend
+        run: npm ci && npx cf workers types && npx tsc --noEmit && npm run build:vinext && npm run build
+
+  student-fee-app-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - working-directory: student-fee-app
+        run: npm ci && npx tsc --noEmit && npm run build

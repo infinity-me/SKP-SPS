@@ -1,0 +1,106 @@
+/**
+ * Confirmed official school identity for SKP Sainik Public School.
+ * Unconfirmed fields (phone, email, principal name, CBSE affiliation code) MUST remain null
+ * until approved and published in `public.school_settings_public`.
+ */
+
+export const SCHOOL_TIMEZONE = "Asia/Kolkata" as const;
+
+export const CONFIRMED_SCHOOL_INFO = Object.freeze({
+  schoolName: "SKP Sainik Public School",
+  village: "Manihari",
+  road: "Deoria Road",
+  blockCity: "Salempur",
+  district: "Deoria",
+  state: "Uttar Pradesh",
+  pinCode: "274509",
+  country: "India",
+  formattedAddress:
+    "Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509, India",
+});
+
+export interface PublicSchoolProjection {
+  schoolName: string;
+  village: string | null;
+  road: string | null;
+  blockCity: string | null;
+  district: string | null;
+  state: string | null;
+  pinCode: string | null;
+  country: string;
+  formattedAddress: string;
+  phone: string | null;
+  email: string | null;
+  officeHours: string | null;
+  principalName: string | null;
+  affiliationCode: string | null;
+  academicSession: string | null;
+  socialLinks: Record<string, string>;
+  publishedRowPresent: boolean;
+  updatedAt: string | null;
+}
+
+export function buildFormattedAddress(parts: {
+  village?: string | null;
+  road?: string | null;
+  blockCity?: string | null;
+  district?: string | null;
+  state?: string | null;
+  pinCode?: string | null;
+  country?: string | null;
+}): string {
+  const segments: string[] = [];
+  if (parts.village) segments.push(`Vill: ${parts.village}`);
+  if (parts.road) segments.push(parts.road);
+  if (parts.blockCity) segments.push(parts.blockCity);
+  if (parts.district) segments.push(`Dist: ${parts.district}`);
+  if (parts.state) segments.push(parts.state);
+  if (parts.pinCode) segments.push(parts.pinCode);
+  if (parts.country) segments.push(parts.country);
+  return segments.join(", ");
+}
+
+export function getUnpublishedSchoolFallback(): PublicSchoolProjection {
+  return {
+    schoolName: CONFIRMED_SCHOOL_INFO.schoolName,
+    village: CONFIRMED_SCHOOL_INFO.village,
+    road: CONFIRMED_SCHOOL_INFO.road,
+    blockCity: CONFIRMED_SCHOOL_INFO.blockCity,
+    district: CONFIRMED_SCHOOL_INFO.district,
+    state: CONFIRMED_SCHOOL_INFO.state,
+    pinCode: CONFIRMED_SCHOOL_INFO.pinCode,
+    country: CONFIRMED_SCHOOL_INFO.country,
+    formattedAddress: CONFIRMED_SCHOOL_INFO.formattedAddress,
+    phone: null,
+    email: null,
+    officeHours: null,
+    principalName: null,
+    affiliationCode: null,
+    academicSession: null,
+    socialLinks: {},
+    publishedRowPresent: false,
+    updatedAt: null,
+  };
+}
+
+export function getSchoolTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SCHOOL_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const map: Record<string, string> = {};
+  for (const p of parts) map[p.type] = p.value;
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function isSafeInternalPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.startsWith("/") &&
+    !path.startsWith("//") &&
+    !path.includes("\\") &&
+    !path.includes("://")
+  );
+}

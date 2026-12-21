@@ -1,0 +1,78 @@
+# Data Map — Legacy Sources to Supabase PostgreSQL Schema
+
+## Current Persistence Sources
+
+| Source | Models / Tables / Columns | Active? | Target Disposition |
+| :--- | :--- | :---: | :--- |
+| `backend/prisma/schema.prisma` (Neon Postgres) | **24 models** (6 committed SQL migrations + later `db push` models) | Yes | Export read-only, map via UUID crosswalk into Supabase SQL migrations |
+| `database_schema.sql` | 8 early tables (incl. Razorpay `transactions`) | No | Archive outside runtime after P9 |
+| `backend/data/*.json` | 7 early JSON files | No | Archive outside runtime after P9 |
+| `VIDYAOne/` (`(LocalDB)\v11.0` / `VIDYACOMM` + `VIDYA_SESS_*`) | 19 exported active-student columns (missing full fee ledger & historical enrolments) | Desktop source | Read-only extraction via `export-vidyaone-students.ps1`, staged dry-run import |
+
+## Prisma Model → Supabase Table Mapping
+
+| Legacy Prisma Model | Target Supabase Table(s) | Migration Notes |
+| :--- | :--- | :--- |
+| `User` | `auth.users` + `public.profiles` + `public.memberships` | Never copy `User.password` hashes/JWTs/default passwords; link `auth_user_id` explicitly; never use `User.id` as `Student.id` |
+| `Student` | `public.students` + `public.enrolments` | Separate permanent student identity from year/section placement; keep `admission_no` unique per `school_id` |
+| *(new)* | `public.guardians` + `public.guardian_student_links` | Extracted father/mother/phone/email become **unverified candidates** until registrar verifies |
+| `Teacher` | `public.employees` + `public.memberships` | Separate employee HR record from login role & teaching assignments |
+| `Fee` | `public.invoices` + `public.invoice_lines` (+ staged evidence) | Convert rupees to **integer paise**; legacy `status = 'paid'` requires reconciliation against real books because mock `/api/fees/pay/:id` existed |
+| `FeeStructure` | `public.fee_plans` + `public.fee_plan_items` | Versioned per academic year/class |
+| *(new)* | `public.payment_destinations`, `payment_instructions`, `payment_claims`, `bank_credits`, `payments`, `payment_allocations`, `receipts`, `reversals`, `refunds`, `journal_entries`, `journal_lines`, `close_periods` | Manual bank transfer verification & double-entry ledger (zero payment gateway) |
+| `Attendance` | `public.attendance_sessions` + `public.attendance_entries` | One entry per `(session_id, enrolment_id)`; draft → finalised → corrected revision |
+| `Result` | `public.examinations`, `papers`, `grading_versions`, `marks`, `report_snapshots` | Preserve `marks` and `total` denominator; distinguish missing vs. absent vs. exempt |
+| `Admission` | `public.enquiries` + `public.applications` + `public.seat_quotas` + `public.offers` | Convert once only with row lock; link pre-enrolment debtor account |
+| `TeacherApplication` | `public.vacancies` + `public.job_applications` | Private resume objects; restricted HR access |
+| `Circular` | `public.circulars` | Separate school rules from general circulars |
+| `Notice` | `public.notices` | Expiry dates + locale + published state |
+| `CalendarEvent` | `public.calendar_events` | Explicit `Asia/Kolkata` date semantics |
+| `Photo`, `PhotoCategory` | `public.media_assets`, `public.photo_categories` | Consent flag + private vs. public bucket split |
+| `Stationery`, `Order` | `public.store_products`, `public.store_orders`, `public.stock_movements` | Separate from tuition ledger; transactional stock reservation |
+| `Page` | `public.pages`, `public.page_revisions` | Versioned block JSON schema (`hero`, `features`, `content`, `cta`) |
+| `PopupSetting` | `public.campaigns` | Frequency cap + effective dates |
+| `SiteContent`, `SystemSetting`, `AdmissionSetting` | `public.school_settings` + `public.site_content_entries` | Split public projection from private security/notification config |
+| `BoardTopper` | `public.achievements` | Consented publication; no startup auto-seed or auto-delete |
+| `BotRule`, `ChatbotSetting` | `public.bot_intents`, `public.bot_aliases`, `public.bot_answers`, `public.bot_conversations` | Editorial draft → approved; zero LLM prompt settings |
+| *(new)* | `private.audit_events`, `private.idempotency_keys`, `public.inbox_messages`, `public.notification_templates`, `public.notification_outbox`, `public.notification_preferences`, `public.webhook_events` | Append-only audit & durable outbox |
+| *(new)* | `public.migration_batches`, `public.migration_staging_rows` | Batch checksum, row hash, disjoint counts |
+
+## VIDYAOne Active Student CSV Mapping
+
+| CSV Column | Target Field | Transformation / Guard |
+| :--- | :--- | :--- |
+| `AdmissionNo` | `students.admission_no` | Preserve string & leading zeros; never auto-generate silent fake duplicates on conflict |
+| `SrNo` | `students.external_refs.vidyaone_sr_no` | External traceability |
+| `StudentName` | `students.full_name` | UTF-8, trim, preserve Hindi/Devanagari |
+| `FatherName`, `MotherName` | Candidate guardian rows | Never activate login or link automatically |
+| `DateOfBirth`, `AdmissionDate` | `date` (`YYYY-MM-DD`) | Date-only; quarantine ambiguous formats |
+| `Gender` | `students.gender` (optional) | Controlled enum or null; verify school policy |
+| `Mobile`, `Email` | Unverified contact candidates | Never use as unique student login identity or auto-merge key |
+| `Address`, `City`, `State`, `Pincode` | `students.address_json` | Preserve raw source text in staging |
+| `Category`, `Religion`, `AadharNo` | **Excluded by default** | Require explicit owner legal purpose/retention approval before ingesting |
+| `ClassName`, `Section` | `enrolments` placement | Explicit mapping table; **no silent default to `Class I` / `A`** |
+
+## Active Hosted Supabase Schema (`skpsps` — `pbabwsihoffmlujgykdp`, Postgres 17.12, `eu-west-1`)
+
+- **Migrations applied (`000001`–`000012`):** `61/61` `public` tables + `2/2` `app_private` tables have RLS enabled (`0` security errors, `2` intentional `WARN` `0029` notices for `get_admin_audit_events` & `revoke_my_other_sessions`, `0` health issues, **`0` `unindexed_foreign_keys`**, **`excess_grants = 0`** after revoking `TRUNCATE`/`TRIGGER`/`REFERENCES`, `anon_select_tables = 8` public projections only, `anon_write_tables = 0`, `auth_delete_tables = 0`, `105` `unused_index` `INFO` expected on an empty DB).
+- **Phase P1.6 additions (`000011` + `000012`):** `profiles.sessions_invalidated_at` (guarded against self-tampering), `app_private.session_not_revoked()`, `app_private.is_sensitive_action_allowed()`, `public.revoke_my_other_sessions()`, `app_private.audit_admin_table_change()` trigger on 10 admin config tables, `public.get_admin_audit_events()`, and AAL2-gated `INSERT`/`UPDATE` RLS policies (zero `DELETE` grants).
+- **Generated TypeScript types:** `packages/database-types/src/index.ts` (`106,265` bytes, regenerated from live `skpsps` after `000011`).
+- **Phase P1.4 public projection tables (`000006`):** `public.school_settings_public`, `public.notices`, `public.calendar_events`, `public.fee_plans`, `public.fee_plan_items` — **zero seed/demo rows inserted** (hosted DB strictly empty until owner-approved bootstrap/publish).
+- **Phase P1.5 tables & hardening (`000009` + `000010`):**
+  - `public.school_settings_public` extended with nullable `short_name`, `domain`.
+  - `public.school_settings_private` (operational config: timezone, currency, locale, `mfa_enforced_for_staff`, `strict_offline_mode`, `external_delivery_enabled`).
+  - `public.notification_preferences` (school-wide + per-profile channel defaults; email/whatsapp/push `false`).
+  - `public.feature_flags` (manual payments, zero external AI, no public signup, multi-school off, SMTP/WA off).
+  - `public.teaching_assignments` (class/section/subject & substitute teacher scope with `valid_from`/`valid_to`).
+  - `public.delegations` (expiry-bounded temporary permission delegation; `grantor <> delegate` check; covering index `idx_delegations_delegate_profile` added in `000010`).
+  - `public.reversal_allocations` (invoice-scoped partial multi-invoice reversal integrity, wired into `app_private.post_verified_payment_claim()`).
+  - `app_private.has_aal2()` & `app_private.is_assigned_teacher()` helpers; DB-level `MFA_AAL2_REQUIRED` enforcement for `authenticated` callers in `app_private.post_verified_payment_claim()`.
+- **Generated TypeScript types:** `packages/database-types/src/index.ts` (`105,540` bytes, regenerated from live `skpsps` after `000009`).
+- **Institution bootstrap vs synthetic seed:** Legitimate institution config lives in `tools/bootstrap/institution-bootstrap.mjs` (dry-run verified, zero writes executed yet); synthetic fixtures live solely in `supabase/seed.sql` and `supabase/tests/auth_rls_20_scenarios.sql` (forbidden on hosted `skpsps`).
+
+## Data Discrepancies Pending Owner Confirmation
+
+1. Official address: **CONFIRMED (2026-12-20)** as `SKP Sainik Public School, Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509, India` (reconcile any stale Kannauj/Indore/`274001` rows during migration).
+2. Principal name: `Mrs. Shobha Sharma` vs `Dr. Rajendra Prasad Maurya` vs `Dr. Ravi Kumar`.
+3. CBSE Affiliation No.: `2131950` vs `1031234` vs `2260123`.
+4. Existing `User.profilePic` base64 Data URIs → migrate bytes to private/public Supabase Storage buckets with hash verification.
