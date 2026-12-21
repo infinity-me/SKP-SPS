@@ -65,7 +65,15 @@ export async function GET(request: NextRequest) {
   const sectionId = sp.get("sectionId")?.trim() || "";
   const sort = sp.get("sort") === "admission_no" ? "admission_no" : "full_name";
   const dir = sp.get("dir") === "desc" ? false : true;
-  const searchHeader = request.headers.get("x-registry-search")?.trim() || "";
+  const rawSearchHeader = request.headers.get("x-registry-search")?.trim() || "";
+  let searchHeader = rawSearchHeader;
+  if (rawSearchHeader) {
+    try {
+      searchHeader = decodeURIComponent(rawSearchHeader);
+    } catch {
+      searchHeader = rawSearchHeader;
+    }
+  }
   const q = (searchHeader || sp.get("q")?.trim() || "").slice(0, 80);
 
   let query = supabase

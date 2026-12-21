@@ -45,9 +45,9 @@ export default function RegistryHomePage() {
     if (classId) params.set("classId", classId);
     if (sectionId) params.set("sectionId", sectionId);
 
-    // Send search text in header instead of URL query string to avoid leaking PII into logs!
+    // Percent-encode UTF-8 search text in header so Hindi/Unicode works and PII stays off URL logs!
     const headers: Record<string, string> = {};
-    if (appliedSearch.trim()) headers["x-registry-search"] = appliedSearch.trim();
+    if (appliedSearch.trim()) headers["x-registry-search"] = encodeURIComponent(appliedSearch.trim());
 
     const res = await fetch(`/api/v1/registry/students?${params.toString()}`, {
       credentials: "same-origin",

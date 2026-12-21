@@ -155,12 +155,13 @@ async function main() {
 
   const reg1 = await makeUser('reg1', school.id, 'admin');
   const reg2 = await makeUser('reg2', school.id, 'admin');
+  const regAal1User = await makeUser('reg-aal1', school.id, 'admin');
   const itAdmin = await makeUser('it', school.id, 'it_admin');
   const teacher = await makeUser('teacher', school.id, 'teacher');
   const guardUser = await makeUser('guardian', school.id, 'guardian');
 
   const reg1Aal1 = new Map();
-  await appReq('/api/v1/auth/login', { method: 'POST', jar: reg1Aal1, body: { email: reg1.email, password: pw } });
+  await appReq('/api/v1/auth/login', { method: 'POST', jar: reg1Aal1, body: { email: regAal1User.email, password: pw } });
   const reg1Jar = await loginAal2(reg1.email);
   const reg2Jar = await loginAal2(reg2.email);
   const itJar = await loginAal2(itAdmin.email);
@@ -231,8 +232,8 @@ async function main() {
     pupil2Id = (a.res.status === 201 ? a : b).json.student.id;
   });
 
-  await runCase('R03', 'Search via X-Registry-Search header locates Hindi name without URL query PII', async () => {
-    const s = await appReq('/api/v1/registry/students', { jar: reg1Jar, headers: { 'x-registry-search': 'आरव' } });
+  await runCase('R03', 'Search via percent-encoded X-Registry-Search header locates Hindi name without URL query PII', async () => {
+    const s = await appReq('/api/v1/registry/students', { jar: reg1Jar, headers: { 'x-registry-search': encodeURIComponent('आरव') } });
     assert(s.res.status === 200 && s.json.items.some((x) => x.id === pupil1Id), 'Hindi search failed');
   });
 
