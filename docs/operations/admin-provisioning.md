@@ -74,8 +74,13 @@ To send an invitation email instead (after SMTP is approved): switch `--mode=inv
 - **Wrong email linked:** Set `memberships.status = 'revoked'` and `profiles.status = 'suspended'` via Supabase SQL Editor, then re-run with the confirmed email.
 - **Lost MFA device:** Owner recovers via Supabase Dashboard → Authentication → Users → MFA Factors, revokes the lost factor, and re-enrolls at `/auth/mfa`.
 
-## Status (2026-12-21)
+## Status (2026-12-21 — Gate G7 `PASS`)
 
-- **Script:** `IMPLEMENTED`, `UNIT TESTED` (`p16` lock tests), and `LOCALLY VERIFIED` in dry-run mode (`writesExecuted: 0`, lazy dynamic SDK import fixed in `35b64e0`).
+- **Script:** `IMPLEMENTED`, `UNIT TESTED` (`p16` lock tests), and `LOCALLY VERIFIED` in dry-run mode (`writesExecuted: 0`).
 - **Bootstrap prerequisite (G5):** **`PASS`** (`223` records committed on `pbabwsihoffmlujgykdp`; `schools` & `roles` rows exist).
-- **First real admin created on `skpsps` (G7):** **`BLOCKED` / `PENDING OWNER ACTION`** (`auth.users = 0`; owner must create & email-verify their account in Supabase Dashboard → Authentication → Users, add staging `/auth/callback` redirect URL, run `--apply --confirm-provision=SKP_FIRST_ADMIN` privately, and enroll TOTP at `/auth/mfa`).
+- **First real admin linked on `skpsps` (G7):** **`PASS`** — Owner-confirmed Auth user `d58c46a9-3ca2-4010-93f6-52efca837f9f` (`email_confirmed: true`) linked via transactional, lock-checked SQL on `pbabwsihoffmlujgykdp`:
+  - `public.profiles.id`: `a4e8304f-d8ec-4031-80c1-cac7258d245c` (`display_name = "Maurya Aman Satyendra"`, `status = "active"`, `locale = "en"`)
+  - `public.memberships.id`: `e41f2110-4576-4aca-a481-1d563c76a5c0` (`role = "admin"`, `status = "active"`, `22` effective permissions incl. `records.write_registry` & `guardians.verify`)
+  - `app_private.audit_events`: `bootstrap.first_admin_provisioned` logged at `2026-12-21 11:09:56.374942+00` (`recoveryOverrideUsed: false`, redacted metadata only — zero email/secret/password).
+  - First-admin lock active (`active_admin_count = 1`).
+- **Pending Owner Private Step (MFA + G8 walkthrough):** Confirm `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` is saved in **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**, sign in privately at `/login`, enroll TOTP at `/auth/mfa` (`verified_mfa_factors` currently `0`), and walk through `/admin/*` & `/staff/registry/*`.

@@ -84,7 +84,28 @@ npm run build:vinext && npx cf deploy --prebuilt
 5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
 6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
 
-## Live Remote Cloudflare Staging Deployment (2026-12-21 — Gate G6 `PASS`)
+## Live Remote Cloudflare Staging Deployment — Phase 2 (`P2-F` Anon/Infra Verified, 2026-12-21)
+
+- **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
+- **Live Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Phase 2 Version ID:** **`53e25167-269b-40eb-a410-89a7ea0b574d`** (tag: `phase2-50a9816`)
+- **Phase 1 Rollback Version ID:** **`08a30d98-f1d0-4ee6-8ba4-71aed033ad4a`** (tag: `phase1-2db87e8`)
+- **Source Revision:** `phase2/registry-migration` (`50a9816`, built on green CI `28eaac7` / `0c3e6cf` + synced types from hosted `000015` `20261221111155`)
+- **Build & Upload:** `194` assets (`80` uploaded, `100` reused), `3585.11 KiB` raw / `920.64 KiB` gzip, Worker startup **`40 ms`**, binding `env.ASSETS`, **`PUBLIC_ASSET_SECRET_HITS=0`**, **zero custom domains bound**.
+- **Build/Runtime Config:** `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` baked from local config, `NEXT_PUBLIC_APP_ORIGIN=https://skp-school-os-staging.mauryaman2005.workers.dev`, `ENABLE_EXTERNAL_DELIVERY=false`, `ALLOW_ISOLATED_MIGRATION_WRITES` unset (`LIVE_IMPORT_DISABLED` hard-enforced because remote URL is non-loopback).
+- **Remote Verification (`node tools/verify/verify-preview-or-remote.mjs --base=https://skp-school-os-staging.mauryaman2005.workers.dev --phase2`):** **`SUMMARY: total=59 pass=59 fail=0`** (`exit 0`), plus `5/5` extra spot-checks (`POST /api/v1/registry/{imports,transitions}`, `GET /api/v1/registry/students/:id` → `401`, `GET /staff/registry/:id`, `GET /admin/students` → `307`, all `no-store, private`).
+- **Measured Latency (India → `CF-RAY=a6d680c1edb378c3-SIN` → Supabase `eu-west-1`):**
+  - `COLD GET /api/v1/health`: `200`, **`3,761 ms`** (`WARM1`: `907 ms`, `WARM2`: `1,108 ms`)
+  - Public SSR (`/`, `/about`, `/admission`, `/contact`, `/gallery`, `/store`, `/login`, `/signup`, `/auth/*`): `200`, `331–1,710 ms`
+  - Public APIs (`/public/{school,notices,calendar}`): `200`, `1,121–1,806 ms`
+  - Chatbot EN / HI / private: `200`, `931–1,443 ms`
+  - Forged payment validator: `422`, `379 ms`
+  - `HEAD /images/logo.png`: `200`, `229 ms`
+  - Anon APIs (`/me*`, `/auth/mfa`, `/admin/*`, `/registry/*`): `401` `private, no-store` (`148–1,367 ms`)
+  - Anon SSR (`/dashboard`, `/admin/*`, `/student`, `/teacher`, `/staff/registry/*`): `307` `private, no-store` (`150–938 ms`)
+  - **Signed-in UI walkthrough (`G8` + `P2-F`):** Pending owner TOTP enrollment at `/auth/mfa`.
+
+## Live Remote Cloudflare Staging Deployment — Phase 1 Baseline (2026-12-21 — Gate G6 `PASS`)
 
 - **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
 - **Live Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
