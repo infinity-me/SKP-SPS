@@ -682,16 +682,28 @@ ALTER TABLE public.migration_mapping_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.source_crosswalks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.migration_merge_reviews ENABLE ROW LEVEL SECURITY;
 
--- Zero anon access explicitly (mirrors 000014)
+-- Zero anon access and zero default DELETE/TRUNCATE/TRIGGER/REFERENCES grants (mirrors 000012/000014)!
 REVOKE ALL ON TABLE
+  public.students,
+  public.guardians,
+  public.guardian_student_links,
+  public.enrolments,
   public.student_documents,
   public.student_events,
+  public.migration_batches,
+  public.migration_staging_rows,
   public.migration_mapping_versions,
   public.source_crosswalks,
   public.migration_merge_reviews
-FROM anon;
+FROM PUBLIC, anon, authenticated;
 
 GRANT SELECT ON TABLE
+  public.students,
+  public.guardians,
+  public.guardian_student_links,
+  public.enrolments,
+  public.migration_batches,
+  public.migration_staging_rows,
   public.student_documents,
   public.student_events,
   public.migration_mapping_versions,
