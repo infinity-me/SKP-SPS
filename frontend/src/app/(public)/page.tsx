@@ -72,6 +72,8 @@ export default async function Home() {
         formattedAddress={s.formattedAddress}
         academicSession={s.academicSession}
         openIntakeCount={openIntakeCount}
+        principalName={s.principalName}
+        phone={s.phone}
       />
 
       {/* Quick family tasks */}
