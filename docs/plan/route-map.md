@@ -78,6 +78,17 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 
 ## Phase 2 Canonical Student Registry Endpoints & Pages (`frontend/`, branch `phase2/registry-migration`)
 
+## Phase 3 Public Website, CMS, Admissions & Office Routes (`frontend/`, branch `phase3/website-cms-admissions`)
+
+| Surface | Paths | Auth / Status |
+| :--- | :--- | :--- |
+| Public Website (200 verified) | `/`, `/about`, `/principal`, `/academics`, `/facilities`, `/faculty`, `/school-life`, `/clubs`, `/scholarships`, `/admission`, `/prospectus`, `/visit`, `/fees`, `/pay-fees`, `/notices`, `/circulars`, `/calendar`, `/rules`, `/gallery`, `/achievements`, `/toppers`, `/disclosures`, `/policies`, `/faq`, `/contact`, `/alumni`, `/careers`, `/store`, `/sitemap.xml`, `/robots.txt`, `/[slug]` (404 on missing/unpublished/reserved) | Public, `noindex` on staging |
+| Redirects (verified live) | `/apply-teacher` → `307 /careers`; `/images/logo.png` → `308 /brand/logo.svg?v=3`; `/images/school-img3.jpeg` → `308 /images/campus-hero-1280.webp`; `/images/about-bg.jpg` → `308 /images/campus-vertical-768.webp`; `/images/bot-icon.png` → `308 /images/bot-icon-256.webp` | Shared via `frontend/legacy-redirects.mjs` |
+| CMS Editor (`OfficeShell`) | `/cms/pages`, `/cms/campaigns`, `/cms/publications`, `/cms/media`, `/cms/achievements` | Auth + `cms.edit` / `cms.publish` (`307 /login` anon) |
+| Admissions & Operations (`OfficeShell`) | `/staff/admissions`, `/staff/operations` | Auth + `admission.review` / `hr.read` / `settings.manage` (`307 /login` anon) |
+| Phase 3 Public APIs | `GET /api/v1/public/{home,pages/[slug],publications,directory}`, `POST /api/v1/public/submissions`, `GET /api/v1/admissions/intakes`, `POST /api/v1/admissions/{applications,status,documents}` | Public w/ CSRF/Zod/hashed token guards |
+| Phase 3 Staff / Store APIs | `/api/v1/cms/{overview,pages,manage}`, `/api/v1/staff/{admissions,operations}`, `/api/v1/store/orders` | `401 private, no-store` when anon |
+
 | Route | Auth / MFA / CSRF | Purpose / Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/registry/overview` | `students.read` \| `records.read_all` \| `records.write_registry` \| `guardians.verify` | Active session/branch context, scoped counts, academic refs, capabilities (`private, no-store`) |

@@ -84,6 +84,23 @@ npm run build:vinext && npx cf deploy --prebuilt
 5. Add `https://skp-school-os-staging.mauryaman2005.workers.dev/auth/callback` to **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**.
 6. Re-run the remote verification matrix against `https://skp-school-os-staging.mauryaman2005.workers.dev` and record cold first-request vs. warm latency separately.
 
+## Live Remote Cloudflare Staging Deployment — Phase 3 (`phase3-f038d37`, 2026-12-22)
+
+- **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)
+- **Live Staging URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`0c2ed33e-2c17-4ba7-874a-2d920ce53a78`** (tag: `phase3-f038d37`, deployed `2026-12-21T14:19Z`)
+- **Rollback Version IDs:**
+  - Office UI Redesign (Phase 2): **`8789aca9-0dbf-448d-9347-6a62972ce2c9`** (tag: `office-ui-8c93517`)
+  - Initial Phase 2 deploy: **`53e25167-269b-40eb-a410-89a7ea0b574d`** (tag: `phase2-50a9816`)
+  - Phase 1 baseline: **`08a30d98-f1d0-4ee6-8ba4-71aed033ad4a`** (tag: `phase1-2db87e8`)
+- **Source Revision:** `phase3/website-cms-admissions` (`f038d37`, CI [`50818638791`](https://github.com/infinity-me/SKP-SPS/actions/runs/50818638791) + [`50818638788`](https://github.com/infinity-me/SKP-SPS/actions/runs/50818638788) both `success` on `c8e636a` + synced DB types `f038d37`)
+- **Build & Upload:** `201` assets read (`107` uploaded, `79` reused), **`3551.98 KiB` raw / `898.25 KiB` gzip** (down from `3730.02 KiB` pre-Phase-3!), Worker startup **`50 ms`**, binding `env.ASSETS` only, **`CF_ASSET_SECRET_HITS=0`**, **`domains: []`** (unrelated Workers `businnexx` and `businnex-api-gateway` untouched; `skpsps.in` untouched).
+- **Remote Verification (`node tools/verify/verify-preview-or-remote.mjs --base=https://skp-school-os-staging.mauryaman2005.workers.dev --phase3`):**
+  - **`SUMMARY: total=108 pass=108 fail=0`** (`exit 0`).
+  - Legacy redirects verified: `/images/logo.png` → `308 /brand/logo.svg?v=3`, `/images/school-img3.jpeg` → `308 /images/campus-hero-1280.webp`, `/images/about-bg.jpg` → `308 /images/campus-vertical-768.webp`, `/images/bot-icon.png` → `308 /images/bot-icon-256.webp`, `/apply-teacher` → `307 /careers`.
+  - Measured latency (India → Cloudflare → Supabase `eu-west-1`): `COLD GET /api/v1/health`: **`6,736 ms`**, `WARM1`: **`993 ms`**, `WARM2`: **`941 ms`**; `/` `1,931 ms`, `/login` `265 ms`, `/public/school` `2,277 ms`, `/public/notices` `576 ms`, `/public/calendar` `499 ms`, `/sitemap.xml` `144 ms`, `/robots.txt` `139 ms`, anon 401/307 `107–357 ms`.
+  - Brand/icon/asset propagation note: Immediately after deploy, static JS chunks returned transient `404` during the brief edge propagation window; once propagated, all `30/30` HTML JS chunks returned `200` (`HIT` / `immutable`), and fresh-profile headless Chrome passed **`22/22`** (`0` console errors, homepage transfer **`936 KB`**, mobile login `campusPhotoFetched=false`, zero overflow across `320`/`390`/`768`/`1440`/`200%` zoom).
+
 ## Live Remote Cloudflare Staging Deployment — Office UI Redesign (`office-ui-8c93517`, 2026-12-21)
 
 - **Worker Name:** `skp-school-os-staging` (account `983f1497bd9c7601f70d9dc6342027c2`, `mauryaman2005@gmail.com`)

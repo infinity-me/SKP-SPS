@@ -47,6 +47,11 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
 - **Effective Postgres 17 Database Privileges (verified post-`000012`):** `excess_grants = 0` (zero `TRUNCATE`/`TRIGGER`/`REFERENCES` left on `anon`/`authenticated`); `anon_select_tables = 8` (published projections only); `anon_write_tables = 0`; `auth_delete_tables = 0`. Sensitive admin config writes require `app_private.is_sensitive_action_allowed(school_id, 'settings.manage')` (`has_capability` + `has_aal2()` + `session_not_revoked()`).
 - **Global logout JWT mitigation (P1.6):** `POST /api/v1/auth/logout?scope=global` calls `public.revoke_my_other_sessions()`, stamping `profiles.sessions_invalidated_at` so stale JWT access tokens fail `session_not_revoked()` immediately for sensitive operations even before 1h JWT expiry.
 - **Proxy-header trust guard (P1.6):** `frontend/src/lib/security/https.ts` (`isRequestHttps()`) never allows untrusted `X-Forwarded-Proto: http` to downgrade `Secure` auth cookies on HTTPS or non-loopback production hosts.
+- **Phase 3 CMS, Admissions, HR & Store Scoping (`000016` — 2026-12-22):**
+  - Public `anon` `SELECT` is restricted strictly to published/open/consented projections (`cms_media_assets`, `cms_campaigns`, `publications`, `achievements`, `faculty_profiles`, `admission_intakes`, `visit_slots`, `job_vacancies`, `store_products`); **`anon_write = 0`**, **`auth_delete = 0`**, and `seat_quotas` has **no** `anon` grant.
+  - `application_access_tokens` stores SHA-256 hashes only and has **zero** `anon`/`authenticated` policies (`service_role` only).
+  - Atomic seat holds (`offer_application_seat`, `release_application_hold`), enrolment conversion (`convert_application_to_student` — blocks unpaid payable apps with `PAYMENT_VERIFICATION_PENDING`), campus visit locking (`book_visit_slot`), and store stock reservations (`reserve_store_order`, `cancel_store_order`) are `service_role`-only `SECURITY DEFINER` RPCs invoked solely by permission-checked server API routes with CSRF checks.
+  - `job_applications` stay restricted to `hr.read` / `hr.manage`; `enquiries`, `visit_bookings`, `application_*` stay restricted to `admission.review`; `store_orders` stay restricted to owning `profile_id` or `settings.manage`.
 
 ### Complete Effective Role × Permission Matrix (22 Roles, 53 Permissions, 134 Grants)
 
