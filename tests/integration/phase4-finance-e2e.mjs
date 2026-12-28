@@ -740,35 +740,53 @@ await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (�
   const d1Utc = "2026-07-10T06:00:00Z"; // 11:30 IST
   const d2Utc = "2026-07-11T06:00:00Z"; // 11:30 IST
 
-  // Approved opening balance ₹200 cash, ₹0 bank effective d1
+  // Approved opening balance ₹200 cash, ₹0 bank effective d1 (Accountant proposes -> Principal approves!)
   const obProp = await c1Acct.jar.req("/api/v1/finance/operations", {
     method: "POST",
     json: { action: "propose_opening_balance", effectiveDate: d1, openingCashPaise: 20000, openingBankPaise: 0, reason: "Verified opening float" },
   });
   assert.equal(obProp.status, 201, obProp.text);
-  assert.equal((await c1Prin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "approve_opening_balance", openingBalanceId: obProp.json.openingBalance.id } })).status, 200);
+  // Self-approval blocked!
+  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "approve_opening_balance", openingBalanceId: obProp.json.openingBalance.id } })).status, 403);
+  const obApp = await c1Prin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "approve_opening_balance", openingBalanceId: obProp.json.openingBalance.id } });
+  assert.equal(obApp.status, 200, obApp.text);
+
+  // Empty zero-cash day closes cleanly with explicit N/A reason!
+  const emptyDayClose = await c1Acct.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "close_period", periodStart: "2026-07-08", periodEnd: "2026-07-08", periodType: "day", cashCountApplicable: false, cashCountNaReason: "School closed holiday — zero cash activity" },
+  });
+  assert.equal(emptyDayClose.status, 200, emptyDayClose.text);
 
   // Synthetic student + debtor + payments placed strictly inside IST windows
-  const { data: st } = await admin.from("students").insert({ school_id: c1SchoolId, admission_no: "C1-001", full_name: "C1 Pupil", dob: "2016-01-01", status: "active" }).select("id").single();
-  const { data: da } = await admin.from("debtor_accounts").insert({ school_id: c1SchoolId, student_id: st.id }).select("id").single();
-  await admin.from("payments").insert([
+  const { data: st, error: stErr } = await admin.from("students").insert({ school_id: c1SchoolId, admission_no: "C1-001", full_name: "C1 Pupil", dob: "2016-01-01", status: "active" }).select("id").single();
+  assert.ifError(stErr);
+  const { data: da, error: daErr } = await admin.from("debtor_accounts").insert({ school_id: c1SchoolId, student_id: st.id }).select("id").single();
+  assert.ifError(daErr);
+  const { error: pErr } = await admin.from("payments").insert([
     { school_id: c1SchoolId, debtor_id: da.id, mode: "cash", amount_paise: 80000, unapplied_credit_paise: 0, settled_at: d1, posted_at: d1Utc, posted_by: c1Cash.profileId, reference_masked: "CASH" },
     { school_id: c1SchoolId, debtor_id: da.id, mode: "upi", amount_paise: 120000, unapplied_credit_paise: 5000, settled_at: d1, posted_at: d1Utc, posted_by: c1Acct.profileId, reference_masked: "U120" },
   ]);
+  assert.ifError(pErr);
   // Paid cash expense ₹100 on d1
-  const { data: vch } = await admin.from("expense_vouchers").insert({ school_id: c1SchoolId, voucher_no: "C1-V1", budget_head: "OPS", payee_name: "Chalk Vendor", description: "Chalk", amount_paise: 10000, expense_date: d1, status: "approved", created_by: c1Acct.profileId, approved_by: c1Prin.profileId }).select("id").single();
-  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "record_vendor_payment", voucherId: vch.id, mode: "cash", externalRef: "CSHSLIP1", paidDate: d1, amountPaise: 10000 } })).status, 200);
+  const { data: vch, error: vErr } = await admin.from("expense_vouchers").insert({ school_id: c1SchoolId, voucher_no: "C1-V1", budget_head: "OPS", payee_name: "Chalk Vendor", description: "Chalk", amount_paise: 10000, expense_date: d1, status: "approved", created_by: c1Acct.profileId, approved_by: c1Prin.profileId }).select("id").single();
+  assert.ifError(vErr);
+  const vpRes = await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "record_vendor_payment", voucherId: vch.id, mode: "cash", externalRef: "CSHSLIP1", paidDate: d1, amountPaise: 10000 } });
+  assert.equal(vpRes.status, 200, vpRes.text);
 
   // Check D1 summary: gross ₹2,000, expected cash ₹900, expected bank ₹1,200, expense ₹100
   const d1Sum = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d1}&periodEnd=${d1}`);
+  assert.equal(d1Sum.status, 200, d1Sum.text);
   assert.equal(d1Sum.json.report.trialDay.grossCollectionsPaise, 200000);
   assert.equal(d1Sum.json.report.trialDay.expectedCashPaise, 90000);
   assert.equal(d1Sum.json.report.trialDay.expectedBankPaise, 120000);
   assert.equal(d1Sum.json.report.trialDay.expensesPaidPaise, 10000);
 
   // D1 shortage ₹880 blocked & recorded; recount ₹900 closes cleanly!
-  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 88000, bankReconciliationRef: "C1-STMT-D1" } })).status, 422);
-  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 90000, bankReconciliationRef: "C1-STMT-D1", note: "Recounted exact ₹900" } })).status, 200);
+  const d1Short = await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 88000, bankReconciliationRef: "C1-STMT-D1" } });
+  assert.equal(d1Short.status, 422, d1Short.text);
+  const d1Close = await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 90000, bankReconciliationRef: "C1-STMT-D1", note: "Recounted exact ₹900" } });
+  assert.equal(d1Close.status, 200, d1Close.text);
 
   // D2: cash ₹300 + confirmed ₹50 bank refund debit (from prior ₹1,200 UPI overpayment!)
   const { data: pUpi } = await admin.from("payments").select("id").eq("school_id", c1SchoolId).eq("mode", "upi").single();
@@ -776,6 +794,7 @@ await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (�
   await admin.from("refunds").insert({ school_id: c1SchoolId, payment_id: pUpi.id, debtor_id: da.id, amount_paise: 5000, reason: "C1 refund test", status: "refunded", requested_by: c1Acct.profileId, approved_by: c1Prin.profileId, debit_confirmed_by: c1Cash.profileId, bank_debit_ref: "C1RFD50", bank_debited_at: d2, debit_confirmed_at: d2Utc, unapplied_credit_only: true });
 
   const d2Sum = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d2}&periodEnd=${d2}`);
+  assert.equal(d2Sum.status, 200, d2Sum.text);
   assert.equal(d2Sum.json.report.trialDay.openingCashPaise, 90000, "D2 must inherit D1 closing cash ₹900!");
   assert.equal(d2Sum.json.report.trialDay.grossCollectionsPaise, 30000);
   assert.equal(d2Sum.json.report.trialDay.netCollectionsPaise, 25000);
@@ -784,11 +803,50 @@ await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (�
 
   // Combined D1+D2: gross ₹2,300, net ₹2,250, expense ₹100, total funds ₹2,350!
   const both = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d1}&periodEnd=${d2}`);
+  assert.equal(both.status, 200, both.text);
   assert.equal(both.json.report.trialDay.grossCollectionsPaise, 230000);
   assert.equal(both.json.report.trialDay.netCollectionsPaise, 225000);
   assert.equal(both.json.report.trialDay.expensesPaidPaise, 10000);
   assert.equal(both.json.report.trialDay.expectedClosingPaise, 235000);
-  return { d1ExpectedCash: 90000, d2OpenCash: 90000, d2Net: 25000, combinedGross: 230000, combinedNet: 225000, combinedFunds: 235000 };
+
+  // IST midnight boundary: 2026-07-12T18:29:59Z = 23:59:59 IST (07-12), 18:30:00Z = 00:00:00 IST (07-13)
+  await admin.from("payments").insert([
+    { school_id: c1SchoolId, debtor_id: da.id, mode: "cash", amount_paise: 11100, unapplied_credit_paise: 0, settled_at: "2026-07-12", posted_at: "2026-07-12T18:29:59Z", posted_by: c1Cash.profileId, reference_masked: "M12" },
+    { school_id: c1SchoolId, debtor_id: da.id, mode: "cash", amount_paise: 22200, unapplied_credit_paise: 0, settled_at: "2026-07-13", posted_at: "2026-07-12T18:30:00Z", posted_by: c1Cash.profileId, reference_masked: "M13" },
+  ]);
+  const s12 = await c1Acct.jar.req("/api/v1/finance/operations?periodStart=2026-07-12&periodEnd=2026-07-12");
+  const s13 = await c1Acct.jar.req("/api/v1/finance/operations?periodStart=2026-07-13&periodEnd=2026-07-13");
+  assert.equal(s12.json.report.trialDay.grossCollectionsPaise, 11100, "23:59:59 IST must land on 2026-07-12");
+  assert.equal(s13.json.report.trialDay.grossCollectionsPaise, 22200, "00:00:00 IST must land on 2026-07-13");
+
+  // Custody transfer (₹200 cash -> bank on 2026-07-14): changes cash/bank split with ZERO new income!
+  const dep = await c1Cash.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "record_cash_deposit", depositDate: "2026-07-14", amountPaise: 20000, bankSlipRef: "SLIP714A" },
+  });
+  assert.equal(dep.status, 201, dep.text);
+  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "verify_cash_deposit", depositId: dep.json.deposit.id, decision: "verify" } })).status, 200);
+  const s14 = await c1Acct.jar.req("/api/v1/finance/operations?periodStart=2026-07-14&periodEnd=2026-07-14");
+  assert.equal(s14.json.report.trialDay.grossCollectionsPaise, 0, "Custody deposit must NOT create income!");
+  assert.equal(s14.json.report.summary.bankDepositCustodyPaise, 20000);
+
+  // C5: >50 journal lines export (28 entries x 2 lines = 56 lines -> 57 CSV rows including header!)
+  for (let i = 0; i < 28; i++) {
+    const { data: je } = await admin.from("journal_entries").insert({
+      school_id: c1SchoolId, entry_ref: `BULK-${String(i).padStart(3, "0")}`, source_type: "adjustment",
+      posted_date: "2026-07-15", memo: `Line ${i}`, posted_by: c1Acct.profileId,
+    }).select("id").single();
+    await admin.from("journal_lines").insert([
+      { school_id: c1SchoolId, journal_entry_id: je.id, account_code: "BANK_CLEARING", debit_paise: 100, credit_paise: 0 },
+      { school_id: c1SchoolId, journal_entry_id: je.id, account_code: "ACCOUNTS_RECEIVABLE", debit_paise: 0, credit_paise: 100 },
+    ]);
+  }
+  const bulkCsv = await c1Acct.jar.req("/api/v1/finance/operations?export=journal_csv&periodStart=2026-07-15&periodEnd=2026-07-15");
+  assert.equal(bulkCsv.status, 200);
+  const csvRowCount = bulkCsv.text.replace(/^\uFEFF/, "").trim().split(/\r?\n/).length;
+  assert.equal(csvRowCount, 57, `Expected 1 header + 56 journal lines without truncation, got ${csvRowCount}`);
+
+  return { d1ExpectedCash: 90000, d2OpenCash: 90000, d2Net: 25000, combinedGross: 230000, combinedNet: 225000, combinedFunds: 235000, istBoundaryOk: true, custodyDepositZeroIncome: true, bulkCsvLines: 56 };
 });
 
 fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });

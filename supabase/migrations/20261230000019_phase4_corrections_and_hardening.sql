@@ -1320,7 +1320,10 @@ BEGIN
   IF v_actor IS NULL OR NOT app_private.session_not_revoked() THEN
     RAISE EXCEPTION 'AUTH_REQUIRED' USING ERRCODE = '28000';
   END IF;
-  IF NOT app_private.has_aal2() OR NOT app_private.has_capability(p_school_id, 'fees.close_period') THEN
+  IF NOT app_private.has_aal2() OR NOT (
+    app_private.has_capability(p_school_id, 'fees.close_period')
+    OR app_private.has_capability(p_school_id, 'finance.destination.approve')
+  ) THEN
     RAISE EXCEPTION 'FORBIDDEN' USING ERRCODE = '42501';
   END IF;
   SELECT * INTO v_ob FROM public.opening_balances
