@@ -292,6 +292,8 @@ DECLARE
   v_has_bank_activity boolean := false;
   v_prev_cp RECORD;
   v_ob RECORD;
+  v_has_prev_cp boolean := false;
+  v_has_ob boolean := false;
   v_expected_cash bigint;
   v_expected_bank bigint;
   v_gross_total bigint;
@@ -318,7 +320,8 @@ BEGIN
   v_start_utc := (p_period_start::timestamp AT TIME ZONE 'Asia/Kolkata');
   v_end_excl_utc := ((p_period_end + 1)::timestamp AT TIME ZONE 'Asia/Kolkata');
 
-  -- Opening cash & bank: prefer latest prior CLOSED period, else latest approved opening_balances!
+  -- Opening cash & bank: compare latest prior CLOSED period vs latest approved opening_balances
+  -- (an approved opening balance with effective_date > prior close's period_end supersedes an earlier empty/prior close!)
   SELECT cp.closing_cash_paise, cp.closing_bank_paise, cp.period_end, cp.id
   INTO v_prev_cp
   FROM public.close_periods cp
@@ -328,26 +331,27 @@ BEGIN
     AND cp.period_end < p_period_start
   ORDER BY cp.period_end DESC, cp.revision_no DESC
   LIMIT 1;
+  v_has_prev_cp := FOUND;
 
-  IF FOUND THEN
+  SELECT ob.opening_cash_paise, ob.opening_bank_paise, ob.effective_date
+  INTO v_ob
+  FROM public.opening_balances ob
+  WHERE ob.school_id = p_school_id
+    AND ob.status = 'approved'
+    AND (p_branch_id IS NULL OR ob.branch_id IS NULL OR ob.branch_id = p_branch_id)
+    AND ob.effective_date <= p_period_start
+  ORDER BY ob.effective_date DESC, ob.approved_at DESC NULLS LAST
+  LIMIT 1;
+  v_has_ob := FOUND;
+
+  IF v_has_ob AND (NOT v_has_prev_cp OR v_ob.effective_date > v_prev_cp.period_end) THEN
+    v_open_cash := v_ob.opening_cash_paise;
+    v_open_bank := v_ob.opening_bank_paise;
+    v_open_source := 'opening_balance:' || v_ob.effective_date::text;
+  ELSIF v_has_prev_cp THEN
     v_open_cash := v_prev_cp.closing_cash_paise;
     v_open_bank := v_prev_cp.closing_bank_paise;
     v_open_source := 'prior_close:' || v_prev_cp.period_end::text;
-  ELSE
-    SELECT ob.opening_cash_paise, ob.opening_bank_paise, ob.effective_date
-    INTO v_ob
-    FROM public.opening_balances ob
-    WHERE ob.school_id = p_school_id
-      AND ob.status = 'approved'
-      AND (p_branch_id IS NULL OR ob.branch_id IS NULL OR ob.branch_id = p_branch_id)
-      AND ob.effective_date <= p_period_start
-    ORDER BY ob.effective_date DESC
-    LIMIT 1;
-    IF FOUND THEN
-      v_open_cash := v_ob.opening_cash_paise;
-      v_open_bank := v_ob.opening_bank_paise;
-      v_open_source := 'opening_balance:' || v_ob.effective_date::text;
-    END IF;
   END IF;
 
   -- Gross receipts by posting timestamp in IST half-open UTC interval (NEVER bounded by 50 rows!)
