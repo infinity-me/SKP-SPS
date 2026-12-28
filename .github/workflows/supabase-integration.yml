@@ -74,7 +74,7 @@ jobs:
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
           # Simulate an already-published school profile before applying 000017
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET publish_status = 'published', published_at = now(), phone = '9999900000';"
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261228000017_phase3_completion.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 134 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
