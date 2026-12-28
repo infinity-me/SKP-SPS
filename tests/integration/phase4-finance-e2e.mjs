@@ -186,21 +186,25 @@ const schoolId = schoolRow.id;
 
 // Setup synthetic year, class, section, actors
 const today = new Date().toISOString().slice(0, 10);
-const { data: ay } = await admin
+const tag = crypto.randomUUID().slice(0, 6).toUpperCase();
+const { data: ay, error: ayErr } = await admin
   .from("academic_years")
-  .insert({ school_id: schoolId, code: `P4-AY-${crypto.randomUUID().slice(0, 6)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true })
+  .insert({ school_id: schoolId, code: `P4-AY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false })
   .select("id")
   .single();
-const { data: cls } = await admin
+assert.ifError(ayErr);
+const { data: cls, error: clsErr } = await admin
   .from("classes")
-  .insert({ school_id: schoolId, name: `P4 Class ${crypto.randomUUID().slice(0, 4)}`, sort_order: 99 })
+  .insert({ school_id: schoolId, code: `P4_CLS_${tag}`, name: `P4 Class ${tag}`, sort_order: 99 })
   .select("id")
   .single();
-const { data: sec } = await admin
+assert.ifError(clsErr);
+const { data: sec, error: secErr } = await admin
   .from("sections")
   .insert({ school_id: schoolId, class_id: cls.id, name: "A", capacity: 30 })
   .select("id")
   .single();
+assert.ifError(secErr);
 
 const accountant = await createUserWithRole({ schoolId, roleCodes: ["accountant"], displayName: "P4 Accountant" });
 const cashier = await createUserWithRole({ schoolId, roleCodes: ["cashier"], displayName: "P4 Cashier" });
@@ -211,22 +215,27 @@ const guardianB = await createUserWithRole({ schoolId, roleCodes: ["guardian"], 
 const aal1Cashier = await createUserWithRole({ schoolId, roleCodes: ["cashier"], displayName: "P4 AAL1 Cashier", enrollMfa: false });
 
 // Synthetic student + verified active financial guardian link (ONLY Guardian A!)
-const { data: student1 } = await admin
+const { data: student1, error: st1Err } = await admin
   .from("students")
-  .insert({ school_id: schoolId, admission_no: `P4-001-${crypto.randomUUID().slice(0, 4)}`, full_name: "P4 Synthetic Pupil", dob: "2016-05-10", status: "active" })
+  .insert({ school_id: schoolId, admission_no: `P4-001-${tag}`, full_name: "P4 Synthetic Pupil", dob: "2016-05-10", status: "active" })
   .select("id")
   .single();
-await admin.from("enrolments").insert({ school_id: schoolId, student_id: student1.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, effective_from: "2026-04-01", status: "active" });
+assert.ifError(st1Err);
+const { error: enrErr } = await admin.from("enrolments").insert({ school_id: schoolId, student_id: student1.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, effective_from: "2026-04-01", status: "active" });
+assert.ifError(enrErr);
 
-const { data: gRecA } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianA.profileId, full_name: "Guardian A", verification_status: "verified" }).select("id").single();
-await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRecA.id, student_id: student1.id, relationship: "father", scopes: ["academic", "finance"], starts_at: "2026-01-01" });
+const { data: gRecA, error: gAErr } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianA.profileId, full_name: "Guardian A", verification_status: "verified" }).select("id").single();
+assert.ifError(gAErr);
+const { error: glErr } = await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRecA.id, student_id: student1.id, relationship: "father", scopes: ["academic", "finance"], starts_at: "2026-01-01" });
+assert.ifError(glErr);
 
 // Second student (unlinked to Guardian A)
-const { data: student2 } = await admin
+const { data: student2, error: st2Err } = await admin
   .from("students")
-  .insert({ school_id: schoolId, admission_no: `P4-002-${crypto.randomUUID().slice(0, 4)}`, full_name: "P4 Unrelated Pupil", dob: "2016-06-11", status: "active" })
+  .insert({ school_id: schoolId, admission_no: `P4-002-${tag}`, full_name: "P4 Unrelated Pupil", dob: "2016-06-11", status: "active" })
   .select("id")
   .single();
+assert.ifError(st2Err);
 
 let destV1 = null;
 let workedDebtorId = null;
@@ -477,7 +486,7 @@ await runScenario("F04", "Idempotent fee plan & billing batch re-run creates zer
 });
 
 await runScenario("F05", "Applicant fee -> instruction -> UTR claim -> verify -> clears payment_verified_at -> single enrolment", async () => {
-  const { data: intake } = await admin
+  const { data: intake, error: intErr } = await admin
     .from("admission_intakes")
     .insert({
       school_id: schoolId,
@@ -489,6 +498,7 @@ await runScenario("F05", "Applicant fee -> instruction -> UTR claim -> verify ->
     })
     .select("id")
     .single();
+  assert.ifError(intErr);
 
   const anonJar = new JarSession();
   const apply = await anonJar.req("/api/v1/admissions/applications", {
