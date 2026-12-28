@@ -77,6 +77,13 @@ ALTER TABLE public.close_periods
 CREATE INDEX IF NOT EXISTS idx_close_periods_reopen_req ON public.close_periods (reopen_requested_by) WHERE reopen_requested_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_close_periods_reopen_app ON public.close_periods (reopen_approved_by) WHERE reopen_approved_by IS NOT NULL;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'close_periods_school_id_id_key') THEN
+    ALTER TABLE public.close_periods ADD CONSTRAINT close_periods_school_id_id_key UNIQUE (school_id, id);
+  END IF;
+END $$;
+
 -- Append-only immutable close snapshot / discrepancy / reopen / reclose history!
 CREATE TABLE IF NOT EXISTS public.close_period_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
