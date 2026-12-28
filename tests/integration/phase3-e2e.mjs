@@ -123,50 +123,61 @@ async function main() {
   assert(serviceKey && anonKey, 'Missing local Supabase keys in env.');
 
   const adminSb = createClient(LOCAL_SUPABASE_URL, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
-  const { data: school } = await adminSb.from('schools').select('id').eq('slug', 'skp-sainik-public-school').single();
-  const { data: branch } = await adminSb.from('branches').select('id').eq('school_id', school.id).eq('is_primary', true).single();
-  const { data: roles } = await adminSb.from('roles').select('id, code');
+  const stamp = Date.now();
+  const { data: school, error: sErr } = await adminSb.from('schools').select('id').eq('slug', 'skp-sainik-public-school').single();
+  assert(!sErr && school?.id, `School missing: ${sErr?.message}`);
+  const { data: branch, error: bErr } = await adminSb.from('branches').select('id').eq('school_id', school.id).eq('is_default', true).single();
+  assert(!bErr && branch?.id, `Default branch missing: ${bErr?.message}`);
+  const { data: roles, error: rErr } = await adminSb.from('roles').select('id, code');
+  assert(!rErr && Array.isArray(roles), `Roles missing: ${rErr?.message}`);
   const roleId = Object.fromEntries(roles.map((r) => [r.code, r.id]));
 
-  const mkUser = async (email, displayName, roleCode) => {
-    const pw = `SkpP3!${crypto.randomBytes(6).toString('hex')}`;
-    const { data: existingList } = await adminSb.auth.admin.listUsers({ perPage: 200 });
-    const prev = existingList?.users?.find((u) => u.email === email);
-    if (prev) await adminSb.auth.admin.deleteUser(prev.id).catch(() => {});
+  const mkUser = async (label, displayName, roleCode) => {
+    assert(roleId[roleCode], `Role code missing: ${roleCode}`);
+    const email = `p3-${label}-${stamp}@local.test`;
+    const pw = `SkpP3!${crypto.randomBytes(6).toString('hex')}#Aa`;
     const { data: u, error: ue } = await adminSb.auth.admin.createUser({ email, password: pw, email_confirm: true });
     assert(!ue && u.user, `Failed creating ${email}: ${ue?.message}`);
     const { data: prof, error: pe } = await adminSb
       .from('profiles')
-      .upsert({ auth_user_id: u.user.id, display_name: displayName, status: 'active' }, { onConflict: 'auth_user_id' })
+      .insert({ auth_user_id: u.user.id, display_name: displayName, status: 'active' })
       .select('id')
       .single();
     assert(!pe && prof, `Profile failed for ${email}: ${pe?.message}`);
-    await adminSb.from('memberships').upsert(
-      { school_id: school.id, branch_id: branch.id, profile_id: prof.id, role_id: roleId[roleCode], status: 'active' },
-      { onConflict: 'school_id,profile_id,role_id' }
-    );
+    const { error: me } = await adminSb.from('memberships').insert({
+      school_id: school.id,
+      branch_id: branch.id,
+      profile_id: prof.id,
+      role_id: roleId[roleCode],
+      valid_from: '2025-01-01',
+      status: 'active',
+    });
+    assert(!me, `Membership failed for ${email}: ${me?.message}`);
     return { email, pw, authId: u.user.id, profileId: prof.id, jar: new Map() };
   };
 
-  const adminUser = await mkUser('p3-admin@p3e2e.test', 'P3 Admin', 'admin');
-  const teacherUser = await mkUser('p3-teacher@p3e2e.test', 'P3 Teacher', 'teacher');
-  const buyerUser = await mkUser('p3-buyer@p3e2e.test', 'P3 Buyer', 'parent');
+  const adminUser = await mkUser('admin', 'P3 Admin', 'admin');
+  const teacherUser = await mkUser('teacher', 'P3 Teacher', 'teacher');
+  const buyerUser = await mkUser('buyer', 'P3 Buyer', 'guardian');
 
   // Sign in all 3 + enrol & verify MFA (AAL2) for admin
   for (const u of [adminUser, teacherUser, buyerUser]) {
     const login = await appReq('/api/v1/auth/login', { method: 'POST', jar: u.jar, body: { email: u.email, password: u.pw } });
     assert(login.res.status === 200, `Login failed for ${u.email}: ${login.res.status}`);
   }
-  const enroll = await appReq('/api/v1/auth/mfa', { method: 'POST', jar: adminUser.jar, body: { action: 'enroll', friendlyName: 'P3 CI TOTP' } });
-  assert(enroll.res.status === 200 && enroll.json?.secret, `MFA enroll failed: ${enroll.res.status}`);
+  const enroll = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar: adminUser.jar });
+  assert(enroll.res.status === 200 && enroll.json?.factorId && enroll.json?.secret, `MFA enroll failed: ${enroll.res.status} ${enroll.text}`);
   const code = generateTotp(enroll.json.secret);
-  const verify = await appReq('/api/v1/auth/mfa', { method: 'POST', jar: adminUser.jar, body: { action: 'verify', factorId: enroll.json.factorId, code } });
-  assert(verify.res.status === 200, `MFA verify failed: ${verify.res.status}`);
+  const verify = await appReq('/api/v1/auth/mfa/verify', { method: 'POST', jar: adminUser.jar, body: { factorId: enroll.json.factorId, code } });
+  assert(verify.res.status === 200 && verify.json?.mfa?.currentLevel === 'aal2', `MFA verify failed: ${verify.res.status} ${verify.text}`);
 
-  // Synthetic year, class, section
-  const { data: yr } = await adminSb.from('academic_years').upsert({ school_id: school.id, code: 'P3E2E-2026', starts_on: '2026-04-01', ends_on: '2027-03-31', is_active: true }, { onConflict: 'school_id,code' }).select('id').single();
-  const { data: cls } = await adminSb.from('classes').upsert({ school_id: school.id, code: 'P3E2E-C1', name: 'P3 Test Class', sort_order: 97 }, { onConflict: 'school_id,code' }).select('id').single();
-  const { data: sec } = await adminSb.from('sections').upsert({ school_id: school.id, class_id: cls.id, name: 'A', capacity: 10 }, { onConflict: 'school_id,class_id,name' }).select('id').single();
+  // Synthetic year, class, section (unique per run, is_active: false to avoid colliding with prior tests)
+  const { data: yr, error: yErr } = await adminSb.from('academic_years').insert({ school_id: school.id, code: `P3E2E-${stamp}`, starts_on: '2028-04-01', ends_on: '2029-03-31', is_active: false }).select('id').single();
+  assert(!yErr && yr?.id, `Academic year failed: ${yErr?.message}`);
+  const { data: cls, error: cErr } = await adminSb.from('classes').insert({ school_id: school.id, code: `P3E2E-C1-${stamp}`, name: 'P3 Test Class', sort_order: 97 }).select('id').single();
+  assert(!cErr && cls?.id, `Class failed: ${cErr?.message}`);
+  const { data: sec, error: secErr } = await adminSb.from('sections').insert({ school_id: school.id, class_id: cls.id, name: 'A', capacity: 10 }).select('id').single();
+  assert(!secErr && sec?.id, `Section failed: ${secErr?.message}`);
 
   const results = [];
   const run = async (id, label, fn) => {
@@ -210,7 +221,7 @@ async function main() {
         locale: 'en',
         title: 'Bilingual Campus Guide',
         summary: 'Unique search token xylophone-skp',
-        blocks: [{ type: 'richtext', id: 'b1', heading: 'Welcome', body: 'Official campus handbook for families.' }],
+        blocks: [{ id: 'b1', type: 'content', props: { heading: 'Welcome', body: 'Official campus handbook for families.' } }],
       },
     });
     assert(createEn.res.status === 201, `Create EN page failed: ${createEn.res.status} ${createEn.text}`);
@@ -226,7 +237,7 @@ async function main() {
     // Request Hindi -> labelled fallback to English + Vary header
     const hiFallback = await appReq('/api/v1/public/pages/p3-bilingual-info?locale=hi');
     assert(hiFallback.res.status === 200, `HI fallback failed: ${hiFallback.res.status}`);
-    assert(hiFallback.json?.fallbackFromEnglish === true, 'Expected fallbackFromEnglish=true');
+    assert(hiFallback.json?.page?.fallbackFromEnglish === true, 'Expected page.fallbackFromEnglish=true');
     assert((hiFallback.res.headers.get('vary') || '').toLowerCase().includes('cookie'), 'Missing Vary Cookie header');
 
     // Cookie SSR html lang="hi"
@@ -264,7 +275,7 @@ async function main() {
         slug: 'p3-starter-block',
         locale: 'en',
         title: 'Starter Page',
-        blocks: [{ type: 'richtext', id: 's1', heading: 'Section Heading', body: 'Write school-approved copy here.' }],
+        blocks: [{ id: 's1', type: 'content', props: { heading: 'Section Heading', body: 'Write school-approved copy here.' } }],
       },
     });
     assert(starter.res.status === 201, 'Draft starter create failed');
@@ -284,14 +295,14 @@ async function main() {
         locale: 'en',
         title: 'Full Eight Block Showcase',
         blocks: [
-          { type: 'hero', id: 'b1', heading: 'Our School', subheading: 'Disciplined learning' },
-          { type: 'richtext', id: 'b2', heading: 'Overview', body: 'Approved school copy for testing.' },
-          { type: 'image_text', id: 'b3', heading: 'Campus', body: 'Main campus overview.', imageUrl: '/images/campus-hero-768.webp', imageAlt: 'Campus', imagePosition: 'left' },
-          { type: 'highlights', id: 'b4', heading: 'Values', items: [{ label: 'Discipline', detail: 'Daily routine' }] },
-          { type: 'faq', id: 'b5', heading: 'Questions', items: [{ question: 'Timings?', answer: 'Office hours posted.' }] },
-          { type: 'document_list', id: 'b6', heading: 'Docs', items: [{ title: 'Handbook', href: '/prospectus' }] },
-          { type: 'gallery', id: 'b7', heading: 'Photos', items: [{ src: `${LOCAL_SUPABASE_URL}/storage/v1/object/public/public-media/${publishedAssetKey}`, alt: 'Verified P3 test photo', caption: 'Test' }] },
-          { type: 'cta', id: 'b8', heading: 'Visit Us', body: 'Schedule a tour.', ctaLabel: 'Book Visit', ctaHref: '/visit' },
+          { id: 'b1', type: 'hero', props: { title: 'Our School', subtitle: 'Disciplined learning' } },
+          { id: 'b2', type: 'features', props: { heading: 'Values', items: [{ title: 'Discipline', description: 'Daily routine' }] } },
+          { id: 'b3', type: 'content', props: { heading: 'Campus', body: 'Main campus overview.', imageUrl: '/images/campus-hero-768.webp', imageAlt: 'Campus', imagePosition: 'left' } },
+          { id: 'b4', type: 'cta', props: { title: 'Visit Us', body: 'Schedule a tour.', buttonText: 'Book Visit', buttonLink: '/visit' } },
+          { id: 'b5', type: 'image', props: { imageUrl: '/images/campus-hero-768.webp', imageAlt: 'Campus building', caption: 'Main campus' } },
+          { id: 'b6', type: 'gallery', props: { heading: 'Photos', items: [{ imageUrl: `https://local.test/storage/v1/object/public/public-media/${publishedAssetKey}`, imageAlt: 'Verified P3 test photo', caption: 'Test' }] } },
+          { id: 'b7', type: 'faq', props: { heading: 'Questions', items: [{ question: 'Timings?', answer: 'Office hours posted.' }] } },
+          { id: 'b8', type: 'document', props: { heading: 'Docs', items: [{ title: 'Handbook', url: '/prospectus', meta: 'PDF' }] } },
         ],
       },
     });
@@ -321,17 +332,16 @@ async function main() {
     assert(teacherTry.res.status === 403, `Teacher should be denied CMS publish, got ${teacherTry.res.status}`);
 
     const draft2 = await appReq('/api/v1/cms/pages', {
-      method: 'POST',
+      method: 'PATCH',
       jar: adminUser.jar,
       body: {
+        action: 'save_draft',
         pageId: livePageId,
-        slug: 'p3-bilingual-info',
-        locale: 'en',
         title: 'Future Revision Title',
-        blocks: [{ type: 'richtext', id: 'f1', heading: 'Upcoming', body: 'Scheduled future copy.' }],
+        blocks: [{ id: 'f1', type: 'content', props: { heading: 'Upcoming', body: 'Scheduled future copy.' } }],
       },
     });
-    assert(draft2.res.status === 201, 'Draft v2 failed');
+    assert(draft2.res.status === 200, `Draft v2 failed: ${draft2.res.status} ${draft2.text}`);
     const futureAt = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
     const pubFut = await appReq('/api/v1/cms/pages', {
       method: 'PATCH',
@@ -355,7 +365,7 @@ async function main() {
     const expPage = await appReq('/api/v1/cms/pages', {
       method: 'POST',
       jar: adminUser.jar,
-      body: { slug: 'p3-expired-check', locale: 'en', title: 'Expired Info', blocks: [{ type: 'richtext', id: 'e1', heading: 'Old', body: 'Expired content.' }] },
+      body: { slug: 'p3-expired-check', locale: 'en', title: 'Expired Info', blocks: [{ id: 'e1', type: 'content', props: { heading: 'Old', body: 'Expired content.' } }] },
     });
     await appReq('/api/v1/cms/pages', {
       method: 'PATCH',
@@ -511,7 +521,7 @@ async function main() {
 
   await run('P3-07', 'TRUE concurrent Promise.all race locks: final seat, final visit slot, final store item', async () => {
     // (a) Final seat race (1 fresh seat for a dedicated class)
-    const { data: clsR } = await adminSb.from('classes').upsert({ school_id: school.id, code: 'P3RACE-C', name: 'Race Class', sort_order: 96 }, { onConflict: 'school_id,code' }).select('id').single();
+    const { data: clsR } = await adminSb.from('classes').insert({ school_id: school.id, code: `P3RACE-${stamp}`, name: 'Race Class', sort_order: 96 }).select('id').single();
     const { data: intakeR } = await adminSb.from('admission_intakes').upsert({ school_id: school.id, academic_year_id: yr.id, class_id: clsR.id, status: 'open', waitlist_enabled: true }, { onConflict: 'school_id,academic_year_id,class_id' }).select('id').single();
     await adminSb.from('seat_quotas').upsert({ school_id: school.id, academic_year_id: yr.id, class_id: clsR.id, total_seats: 1, held_seats: 0, enrolled_seats: 0 }, { onConflict: 'school_id,academic_year_id,class_id' });
     const [ra, rb] = await Promise.all([
