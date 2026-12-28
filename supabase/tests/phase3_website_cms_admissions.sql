@@ -296,11 +296,11 @@ BEGIN
 
   -- Future-scheduled publish keeps older live revision pointer + rejects stale version
   INSERT INTO public.pages (school_id, slug, locale) VALUES (v_school, 'p3-sched-test', 'en') RETURNING id INTO v_page;
-  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status)
-  VALUES (v_school, v_page, 1, 'Live v1', '[]'::jsonb, 'draft') RETURNING id INTO v_rev1;
+  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status, author_id)
+  VALUES (v_school, v_page, 1, 'Live v1', '[]'::jsonb, 'draft', v_prof) RETURNING id INTO v_rev1;
   PERFORM public.publish_page_revision(v_school, v_page, v_rev1, 1, NULL, NULL, 'v1', v_prof);
-  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status)
-  VALUES (v_school, v_page, 2, 'Future v2', '[]'::jsonb, 'draft') RETURNING id INTO v_rev2;
+  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status, author_id)
+  VALUES (v_school, v_page, 2, 'Future v2', '[]'::jsonb, 'draft', v_prof) RETURNING id INTO v_rev2;
   PERFORM public.publish_page_revision(v_school, v_page, v_rev2, 2, now() + interval '2 days', NULL, 'future', v_prof);
   SELECT published_revision_id INTO v_pub_ptr FROM public.pages WHERE id = v_page;
   IF v_pub_ptr <> v_rev1 THEN
