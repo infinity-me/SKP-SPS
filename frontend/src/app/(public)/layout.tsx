@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Navbar from "@/components/Navbar";
 import NoticeBar from "@/components/NoticeBar";
 import HomePopup from "@/components/HomePopup";
@@ -15,17 +16,21 @@ export default async function PublicLayout({
   children: React.ReactNode;
 }>) {
   const supabase = createSupabasePublicClient();
-  const [{ school }, locale] = await Promise.all([
+  const [{ school }, locale, cookieStore] = await Promise.all([
     fetchPublicSchool(supabase),
     getServerPublicLocale(),
+    cookies(),
   ]);
+  const hasAuthCookie = cookieStore
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token") && Boolean(c.value));
 
   return (
     <PublicLocaleProvider initialLocale={locale}>
       <SiteSettingsProvider initialSchool={school}>
         <HomePopup />
         <header className="sticky top-0 z-50 flex flex-col bg-[#183451]">
-          <Navbar />
+          <Navbar initialHasAuthCookie={hasAuthCookie} />
           <NoticeBar />
         </header>
         <main id="main-content" className="min-h-[60vh]">

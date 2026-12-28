@@ -91,7 +91,12 @@ export default async function DashboardHubPage() {
 
         {identity.activeRoles.includes("guardian") && (
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-base font-bold text-primary">Verified Linked Children</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-primary">Verified Linked Children</h2>
+              <Link href="/student/fees" className="inline-flex min-h-[40px] items-center rounded-lg bg-[#183451] px-4 text-xs font-semibold text-white">
+                View Fees & Receipts
+              </Link>
+            </div>
             {children.length === 0 ? (
               <p className="text-sm text-slate-600">
                 No verified child links are currently active on your account. Please contact the school office for relationship verification.

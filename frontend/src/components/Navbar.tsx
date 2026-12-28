@@ -33,7 +33,7 @@ const PRIMARY_LINKS = [
   { name: "Contact", hi: "संपर्क", href: "/contact" },
 ];
 
-export default function Navbar() {
+export default function Navbar({ initialHasAuthCookie = false }: { initialHasAuthCookie?: boolean }) {
   const pathname = usePathname();
   const { locale: lang, toggleLocale, tr } = usePublicLocale();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -42,6 +42,7 @@ export default function Navbar() {
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!initialHasAuthCookie) return;
     let active = true;
     fetch("/api/v1/me", { credentials: "same-origin", cache: "no-store" })
       .then((res) => {
@@ -53,7 +54,7 @@ export default function Navbar() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialHasAuthCookie]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {

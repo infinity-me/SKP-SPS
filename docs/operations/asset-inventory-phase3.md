@@ -66,12 +66,15 @@ All 7 giant original raster files were removed with `git rm` after verifying rep
 - Retained `.neon.tech` **solely** inside `tools/migration/target-guard.mjs` `FORBIDDEN_SUBSTRINGS` as a defensive block.
 - `frontend/` and `student-fee-app/` have zero Neon dependencies or runtime configuration.
 
-### Remote Neon Test Project Deletion (`BLOCKED` — expired local `neonctl` auth)
-- **Verified non-secret legacy endpoint ID:** `ep-broad-grass-a43o5251` (`us-east-1.aws.neon.tech`, referenced only in gitignored local `backend/.env` and `backend/.env.local`).
-- **Why blocked:** Local `~/.config/neonctl/credentials.json` is expired, `NEON_API_KEY` is not set, and no Neon MCP server is connected in this environment.
-- **No data export requested or required** (owner explicitly waived migration of old test records).
-- **Exact owner deletion steps (do NOT delete your Neon account or organisation):**
-  1. Run `npx neonctl@latest login` in your terminal.
-  2. Run `npx neonctl@latest projects list` and match the **specific project** whose endpoint ID is **`ep-broad-grass-a43o5251`** (confirm it is ONLY the old SKP test project and is not shared with any other app).
-  3. Delete only that project by explicit ID: `npx neonctl@latest projects delete <VERIFIED_PROJECT_ID>`.
-  4. Verify with `npx neonctl@latest projects get <VERIFIED_PROJECT_ID>` (or `projects list`) that it is deleted/scheduled for deletion, then remove the stale `DATABASE_URL` / `DIRECT_URL` lines pointing to `ep-broad-grass-a43o5251` from your local `backend/.env` and `backend/.env.local`.
+### Remote Neon Test Project Deletion (`DELETED` from active list — recoverable until `2027-01-04T16:23:12Z`)
+- **Verified unique endpoint-to-project mapping (read-only API verification on `2026-12-28`):**
+  - Compute endpoint ID: `ep-broad-grass-a43o5251` (`us-east-1.aws.neon.tech`, idle since `2026-12-20T14:17:59Z`)
+  - Branch ID: `br-dry-wildflower-a4mt3mu6` (`production`, `archived` since `2026-12-21T14:26:54Z`, DB `neondb`)
+  - Parent Project ID: **`delicate-king-02365524`** (`name: "SKP SPS"`, `org_id: org-noisy-thunder-73235857`, `pg_version: 17`, `aws-us-east-1`)
+- **Deletion timestamp:** **`2026-12-28T16:23:25.970Z`** via `npx neonctl@latest projects delete delicate-king-02365524`.
+- **Active vs Recoverable status:**
+  - Confirmed **absent** from active projects list (`GET /projects/delicate-king-02365524` returned `project not found`).
+  - Confirmed in Neon recoverable list with **`recoverable_until: "2027-01-04T16:23:12Z"`** (**NOT** permanently erased until after that provider recovery window).
+  - All unrelated projects in `org-noisy-thunder-73235857` (`Businnex`, `Stock Management`, `samarpan`) and `org-calm-salad-72901150` remain untouched.
+- **Local env cleanup:** `ep-broad-grass-a43o5251` URLs were already removed from local `backend/.env` and `backend/.env.local` during Phase 3 completion.
+- **VIDYAOne separation:** This retired Neon resource was disposable test data only; the future real student import (`P2-G`) via the admin panel remains completely separate and deferred.

@@ -17,8 +17,10 @@ if (!baseArg) {
 const BASE = baseArg.slice('--base='.length).replace(/\/+$/, '');
 const isRemoteHttps = BASE.startsWith('https://');
 const expectDraftSchool = process.argv.includes('--expect-draft-school');
-const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3');
-const runP3 = process.argv.includes('--phase3');
+const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4');
+const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4');
+const runP4 = process.argv.includes('--phase4');
+const expectLiveFinanceOff = process.argv.includes('--expect-live-finance-off');
 
 const results = [];
 
@@ -241,6 +243,48 @@ async function main() {
         expectStatus: [307],
         expectCacheContains: ['private', 'no-store'],
         expectLocationPrefix: '/login?next=',
+      });
+    }
+  }
+
+  if (runP4) {
+    for (const ep of [
+      '/api/v1/me/invoices',
+      '/api/v1/finance/destinations',
+      '/api/v1/finance/plans',
+      '/api/v1/finance/statement-batches',
+      '/api/v1/finance/bank-credits',
+      '/api/v1/finance/claims',
+      '/api/v1/finance/operations',
+    ]) {
+      await check(`GET ${ep} (anon)`, ep, {
+        expectStatus: [401],
+        expectCacheContains: ['private', 'no-store'],
+      });
+    }
+    await check('GET /api/v1/receipts/00000000-0000-0000-0000-000000000001 (anon)', '/api/v1/receipts/00000000-0000-0000-0000-000000000001', {
+      expectStatus: [403, 404],
+      expectCacheContains: ['private', 'no-store'],
+    });
+    for (const p of ['/staff/finance', '/admin/fees', '/admin/settings/finance/destinations', '/student/fees']) {
+      await check(`SSR ${p} (anon)`, p, {
+        expectStatus: [307, 200],
+      });
+    }
+    if (expectLiveFinanceOff) {
+      await check('POST /api/v1/payment-instructions (live off)', '/api/v1/payment-instructions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: BASE },
+        body: { studentId: '00000000-0000-0000-0000-000000000001', allocations: [] },
+        expectStatus: [403],
+        expectCacheContains: ['private', 'no-store'],
+      });
+      await check('POST /api/v1/payment-claims (live off)', '/api/v1/payment-claims', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: BASE },
+        body: {},
+        expectStatus: [403],
+        expectCacheContains: ['private', 'no-store'],
       });
     }
   }

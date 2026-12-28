@@ -23,6 +23,8 @@ import {
   FileSpreadsheet,
   CheckSquare,
   CalendarDays,
+  Landmark,
+  ReceiptIndianRupee,
 } from "lucide-react";
 import { OfficeLocaleProvider, useOfficeLocale } from "./LocaleContext";
 import { NAV_LABELS, pickText, roleDisplayName } from "@/lib/i18n/school-labels";
@@ -117,6 +119,19 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
   const canSeeCms = hasAny(["cms.edit", "cms.review", "cms.publish"]);
   const canSeeAdmissions = hasAny(["admission.review", "admission.decide", "admission.enrol"]);
   const canSeeHr = hasAny(["hr.read", "hr.manage"]);
+  const canSeeFinance = hasAny([
+    "fees.read",
+    "fees.verify",
+    "fees.collect",
+    "fees.generate",
+    "finance.destination.change",
+    "finance.destination.approve",
+    "fees.close_period",
+  ]);
+  const inFinance =
+    pathname.startsWith("/staff/finance") ||
+    pathname.startsWith("/admin/fees") ||
+    pathname.startsWith("/admin/settings/finance");
 
   const inStudents = pathname.startsWith("/staff/registry");
   const inSetup =
@@ -323,6 +338,33 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
               <CheckSquare size={18} aria-hidden="true" />
               <span>{t("Admissions", "प्रवेश")}</span>
             </Link>
+          )}
+
+          {canSeeFinance && (
+            <div className="space-y-1">
+              <Link
+                href="/staff/finance"
+                onClick={() => setSidebarOpen(false)}
+                className={navLinkClass(inFinance)}
+              >
+                <ReceiptIndianRupee size={18} aria-hidden="true" />
+                <span>{t("Fees & accounts", "फ़ीस व लेखा")}</span>
+              </Link>
+              <div className="ml-5 border-l border-slate-200 pl-3 space-y-0.5">
+                <Link href="/staff/finance" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname === "/staff/finance")}>
+                  <ReceiptIndianRupee size={15} aria-hidden="true" />
+                  <span>{t("Verify payments", "भुगतान सत्यापन")}</span>
+                </Link>
+                <Link href="/admin/fees" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname === "/admin/fees")}>
+                  <FileSpreadsheet size={15} aria-hidden="true" />
+                  <span>{t("Fee plans & bills", "फ़ीस योजना व बिल")}</span>
+                </Link>
+                <Link href="/admin/settings/finance/destinations" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/admin/settings/finance"))}>
+                  <Landmark size={15} aria-hidden="true" />
+                  <span>{t("Receiving accounts", "प्राप्ति बैंक खाते")}</span>
+                </Link>
+              </div>
+            </div>
           )}
 
           {(canSeeAdmissions || canSeeHr) && (

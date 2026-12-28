@@ -2,7 +2,7 @@ name: SKP School OS 2.0 CI
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**']
   pull_request:
 
 jobs:
@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 24
       - name: Run domain unit tests
-        run: node --test packages/domain/tests/domain.test.js packages/domain/tests/registry.test.js
+        run: node --test packages/domain/tests/domain.test.js packages/domain/tests/registry.test.js packages/domain/tests/finance.test.js
       - name: Run Phase 2 migration adapter, target-guard, and 500-pupil scale tests
         run: node --test tools/migration/tests/rehearsal.test.mjs
       - name: Run deterministic school-bot tests (60+ EN/HI/Hinglish)

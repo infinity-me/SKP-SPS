@@ -1,0 +1,51 @@
+# Phase 4 Finance Rollback, Security & Accountant Trial-Day Worksheet
+
+## 1. Urgent Pre-Live Security Action (Owner)
+- **`SUPABASE_SECRET_KEY` on Cloudflare Worker `skp-school-os-staging`:** During the Phase 4 audit (`2026-12-28`), the active dashboard version (`bdb4e40d-31ba-4d1f-a79b-59b7d7c3d61a`) was found to hold `SUPABASE_SECRET_KEY` as **`plain_text`** rather than encrypted **`secret_text`**.
+- **Required Owner Action:**
+  1. Rotate that Supabase secret key in Supabase Dashboard (`pbabwsihoffmlujgykdp` → Project Settings → API Keys).
+  2. Delete the `plain_text` variable from Cloudflare Dashboard → Workers → `skp-school-os-staging` → Settings → Variables and Secrets.
+  3. Re-add the rotated key strictly as an encrypted **Secret** (`type: secret_text`):
+     `cd frontend && npx cf workers secrets put SUPABASE_SECRET_KEY --worker skp-school-os-staging`
+  4. Sign in privately at `/login` (with MFA AAL2) and verify `GET /api/v1/admin/server-status` returns:
+     `serverKeyConfigured: true`, `keySlot: "secret_key"`, `serverDbReachable: true`, `privateStorageReachable: true`, `externalDeliveryEnabled: false`.
+
+## 2. Live Collections Safety Lock
+- On hosted staging, `ENABLE_LIVE_FINANCE` remains **unset / `false`**.
+- All live collection/posting endpoints fail closed with `403 FINANCE_LIVE_DISABLED`.
+- `/pay-fees` displays a clear notice that online submissions are paused and renders **zero** live QR codes or real bank details.
+- External messaging remains disabled (`ENABLE_EXTERNAL_DELIVERY=false`).
+- Real student data migration (`P2-G`) remains deferred (`LIVE_IMPORT_DISABLED`).
+
+## 3. Rollback & Recovery Procedure (Zero Data Loss)
+1. **Disable affected writes immediately:** keep/unset `ENABLE_LIVE_FINANCE` (`false`) on `skp-school-os-staging`.
+2. **Preserve all financial records:** NEVER truncate, delete, or restore a stale database backup over committed `payments`, `payment_allocations`, `receipts`, `reversals`, `reversal_allocations`, `refunds`, `journal_entries`, `journal_lines`, `close_periods`, or `app_private.audit_events`.
+3. **Roll back Worker version if needed:** restore the previous compatible Worker version (e.g. `7ea50d2b-dbd6-4461-9ec6-264e674bd403` / `9bd439ba-e30d-499b-a273-d5c3d4988814`) while preserving encrypted `SUPABASE_SECRET_KEY` and all non-secret bindings. Migration `20261229000018_phase4_finance_complete.sql` is additive and compatible with prior Phase 3 reads.
+4. **Database defects:** apply reviewed forward-only repair migrations after isolated replay testing.
+5. **Post-recovery reconciliation:** compare `SUM(debit_paise) - SUM(credit_paise)` on `public.journal_lines` (must equal `0`), confirm unique `receipts` serial continuity, and verify `bank_credits` vs `payments` (credit-once invariant).
+
+## 4. School Owner Decision Log (Defaults Disabled Until Decided)
+| Policy Item | Current Default | Decision Needed From |
+|---|---|---|
+| Excess payment -> unapplied credit | **Disabled** (`allow_unapplied_credit = false`) | School Owner & Accountant |
+| Multi-debtor sibling allocation | **Disabled** (single debtor per instruction) | School Owner & Accountant |
+| Late-fee / penalty rules | **Unconfigured** (`null`) | School Owner |
+| Actual school bank / UPI destination | **None configured** on staging | Accountant proposes; Principal/Director approves |
+| Receipt serial prefix per session | `SKP-REC-<YEAR>` / `SKP-CSH-<YEAR>` / `SKP-CHQ-<YEAR>` | Accountant |
+| Live collections activation | **Disabled** (`ENABLE_LIVE_FINANCE=false`) | Owner + Accountant sign-off after trial day |
+
+> **Separation of Duties Note:** The single hosted administrator (**Maurya Aman Satyendra**) cannot sign both sides of an approval (maker-checker blocks `created_by = approved_by` and `requested_by = approved_by = debit_confirmed_by`). Before live activation, the school must invite separate named staff profiles for Accountant, Cashier, and Principal/Director (each with MFA AAL2).
+
+## 5. Printable Accountant Trial-Day Sign-Off Checklist
+- [ ] Chart of accounts codes reviewed (`BANK_CLEARING`, `CASH_ON_HAND`, `ACCOUNTS_RECEIVABLE`, `UNAPPLIED_CREDIT`, `OPERATING_EXPENSE`).
+- [ ] Receipt serial numbering & financial-year reset confirmed.
+- [ ] Receiving bank account passbook & UPI beneficiary name independently verified by Principal/Director.
+- [ ] Excess-credit handling policy signed off (keep as credit vs manual refund/resolution).
+- [ ] Counter cash opening float, closing count, variance note, and distinct handover sign-off rehearsed.
+- [ ] 3-person refund rule (request -> approve -> confirmed unique bank debit) rehearsed.
+- [ ] Trial-day worksheet printed from `/staff/finance` → **Reports & trial-day sheet** shows **Journal imbalance = ₹0** and **Unexplained day-close variance = ₹0**.
+
+Signatures:
+- Cashier: _______________________ Date: __________
+- Accountant: ____________________ Date: __________
+- Principal / Director: ____________ Date: __________

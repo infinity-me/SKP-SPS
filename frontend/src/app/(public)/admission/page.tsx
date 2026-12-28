@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CheckCircle2, Upload, Printer, Search, Info, Eye } from "lucide-react";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
 import { formatIstDisplay } from "@/lib/cms/ist";
+import { ApplicantFeePanel } from "@/components/public/ApplicantFeePanel";
 
 interface IntakeItem {
   id: string;
@@ -635,6 +636,8 @@ export default function AdmissionPage() {
                     </ul>
                   )}
                 </form>
+
+                <ApplicantFeePanel referenceCode={record.referenceCode} accessToken={tokenInput} hi={hi} />
 
                 {record.timeline.length > 0 && (
                   <div className="border-t border-slate-100 pt-5">

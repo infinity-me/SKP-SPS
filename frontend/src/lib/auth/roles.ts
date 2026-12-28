@@ -98,7 +98,7 @@ export function resolveDashboardRoute(roles: string[]): {
     return { currentRoute: "/admin", targetRoute: "/management" };
   }
   if (set.has("accountant") || set.has("cashier")) {
-    return { currentRoute: "/admin/fees", targetRoute: "/staff/finance" };
+    return { currentRoute: "/staff/finance", targetRoute: "/staff/finance" };
   }
   if (set.has("admissions") || set.has("receptionist")) {
     return { currentRoute: "/admin/admissions", targetRoute: "/staff/admissions" };

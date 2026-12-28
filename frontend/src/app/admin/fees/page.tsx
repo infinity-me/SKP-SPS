@@ -1,427 +1,346 @@
-"use client"
+"use client";
 
-import { useState, useEffect } from "react"
-import { motion } from "framer-motion"
-import { feeService, feeStructureService } from "@/lib/api"
-import { 
-    CreditCard, 
-    BadgeIndianRupee, 
-    MoreHorizontal, 
-    FileCheck,
-    Search,
-    Download,
-    Trash2,
-    X,
-    Plus,
-    CheckCircle2
-} from "lucide-react"
-import { cn } from "@/lib/utils"
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FileSpreadsheet, Plus, Trash2, Eye, CheckCircle2, RefreshCw } from "lucide-react";
+import { useOfficeLocale } from "@/components/office/LocaleContext";
+import { formatINR } from "@/lib/finance/format";
 
-export default function FeesPage() {
-    const [view, setView] = useState<"records" | "structure">("records")
-    const [fees, setFees] = useState([])
-    const [structures, setStructures] = useState([])
-    const [isLoading, setIsLoading] = useState(true)
-    const [searchTerm, setSearchTerm] = useState("")
-    
-    // Generation state
-    const [isGenerating, setIsGenerating] = useState(false)
-    const [genMonth, setGenMonth] = useState("April")
-    const [genYear, setGenYear] = useState(new Date().getFullYear())
+interface FeePlanItem {
+  id: string;
+  fee_head: string;
+  frequency: string;
+  amount_paise: number;
+}
 
-    useEffect(() => {
-        if (view === "records") fetchFees()
-        else fetchStructure()
-    }, [view])
+interface FeePlan {
+  id: string;
+  academic_year_id: string;
+  class_id: string;
+  label: string;
+  status: string;
+  allow_unapplied_credit: boolean;
+  fee_plan_items: FeePlanItem[];
+}
 
-    const fetchFees = async () => {
-        try {
-            setIsLoading(true)
-            const res = await feeService.getAll()
-            setFees(res.data.data)
-        } catch (error) {
-            console.error("Failed to fetch fees")
-        } finally {
-            setIsLoading(false)
-        }
+interface BillingBatch {
+  id: string;
+  batch_key: string;
+  label: string;
+  period_label: string;
+  due_date: string;
+  status: string;
+  billed_count: number;
+  skipped_existing_count: number;
+  total_paise: number;
+}
+
+interface YearOpt { id: string; code: string; is_active: boolean }
+interface ClassOpt { id: string; name: string }
+
+export default function AdminFeesPage() {
+  const { t } = useOfficeLocale();
+  const [plans, setPlans] = useState<FeePlan[]>([]);
+  const [batches, setBatches] = useState<BillingBatch[]>([]);
+  const [years, setYears] = useState<YearOpt[]>([]);
+  const [classes, setClasses] = useState<ClassOpt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Plan builder
+  const [academicYearId, setAcademicYearId] = useState("");
+  const [classId, setClassId] = useState("");
+  const [label, setLabel] = useState("");
+  const [allowCredit, setAllowCredit] = useState(false);
+  const [heads, setHeads] = useState<Array<{ feeHead: string; frequency: "monthly" | "quarterly" | "annual" | "one_time"; amountRupees: string }>>([
+    { feeHead: "Tuition Fee", frequency: "monthly", amountRupees: "" },
+  ]);
+
+  // Billing preview / issue
+  const [billPlanId, setBillPlanId] = useState("");
+  const [periodLabel, setPeriodLabel] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [preview, setPreview] = useState<{
+    totalTargeted: number;
+    toBillCount: number;
+    skippedExistingCount: number;
+    unitTotalPaise: number;
+    totalToIssuePaise: number;
+  } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/v1/finance/plans", { credentials: "same-origin", cache: "no-store" });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(data?.message || t("You do not have permission to view fee plans.", "आपको फ़ीस योजना देखने की अनुमति नहीं है।"));
+      } else {
+        setPlans(data?.plans ?? []);
+        setBatches(data?.batches ?? []);
+        setYears(data?.academicYears ?? []);
+        setClasses(data?.classes ?? []);
+      }
+    } catch {
+      setError(t("Unable to load fee plans right now.", "फ़ीस योजना लोड नहीं हो सकी।"));
+    } finally {
+      setLoading(false);
     }
+  }, [t]);
 
-    const fetchStructure = async () => {
-        try {
-            setIsLoading(true)
-            const res = await feeStructureService.getAll()
-            setStructures(res.data.data)
-        } catch (error) {
-            console.error("Failed to fetch structure")
-        } finally {
-            setIsLoading(false)
-        }
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleCreatePlan = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const items = heads.map((h) => ({
+      feeHead: h.feeHead.trim(),
+      frequency: h.frequency,
+      amountPaise: Math.round(Number(h.amountRupees) * 100),
+    }));
+    if (items.some((i) => !i.feeHead || !Number.isFinite(i.amountPaise) || i.amountPaise < 0)) {
+      setError(t("Enter valid fee head names and non-negative amounts.", "सही फ़ीस शीर्षक और राशि दर्ज करें।"));
+      return;
     }
-
-    const handleGenerateFees = async () => {
-        if (!confirm(`Generate ${genMonth} ${genYear} fees for all students based on the structure?`)) return
-        try {
-            setIsGenerating(true)
-            const res = await feeService.generate(genMonth, genYear)
-            alert(res.data.message)
-            if (view === "records") fetchFees()
-        } catch (error) {
-            alert("Error generating fees")
-        } finally {
-            setIsGenerating(false)
-        }
+    const res = await fetch("/api/v1/finance/plans", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "create_plan", academicYearId, classId, label, allowUnappliedCredit: allowCredit, items }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      setError(data?.message || t("Could not save fee plan.", "फ़ीस योजना सहेजी नहीं जा सकी।"));
+    } else {
+      setNotice(t("Fee plan saved.", "फ़ीस योजना सहेजी गई।"));
+      setLabel("");
+      await load();
     }
+  };
 
-    const [isModalOpen, setIsModalOpen] = useState(false)
-    const [isEdit, setIsEdit] = useState(false)
-    const [selectedId, setSelectedId] = useState<number | null>(null)
-
-    // Form data for both
-    const [feeFormData, setFeeFormData] = useState({
-        studentId: "",
-        amount: "",
-        type: "Monthly Tuition",
-        status: "pending",
-        dueDate: new Date().toISOString().split('T')[0]
-    })
-    
-    const [structFormData, setStructFormData] = useState({
-        className: "Class 1",
-        feeType: "Monthly Tuition",
-        amount: "",
-        description: ""
-    })
-
-    const handleFormSubmit = async (e: React.FormEvent) => {
-        e.preventDefault()
-        try {
-            if (view === "records") {
-                const data = {
-                    ...feeFormData,
-                    studentId: parseInt(feeFormData.studentId),
-                    amount: parseFloat(feeFormData.amount),
-                    dueDate: new Date(feeFormData.dueDate)
-                }
-                if (isEdit && selectedId) {
-                    await feeService.update(selectedId, data)
-                } else {
-                    await feeService.create(data)
-                }
-                fetchFees()
-            } else {
-                const data = {
-                    ...structFormData,
-                    amount: parseFloat(structFormData.amount)
-                }
-                if (isEdit && selectedId) {
-                    await feeStructureService.update(selectedId, data)
-                } else {
-                    await feeStructureService.create(data)
-                }
-                fetchStructure()
-            }
-            setIsModalOpen(false)
-        } catch (error) {
-            alert("Error saving record")
-        }
+  const handlePreview = async () => {
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/v1/finance/plans", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "preview_billing", feePlanId: billPlanId, periodLabel, dueDate }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      setError(data?.message || t("Could not preview bills.", "बिल पूर्वावलोकन उपलब्ध नहीं है।"));
+    } else {
+      setPreview(data.preview);
     }
+  };
 
-    const handleEditFee = (fee: any) => {
-        setSelectedId(fee.id)
-        setIsEdit(true)
-        setFeeFormData({
-            studentId: fee.studentId.toString(),
-            amount: fee.amount.toString(),
-            type: fee.type,
-            status: fee.status,
-            dueDate: new Date(fee.dueDate).toISOString().split('T')[0]
-        })
-        setIsModalOpen(true)
+  const handleIssue = async () => {
+    setError(null);
+    setNotice(null);
+    const batchKey = `BAT-${billPlanId.slice(0, 8)}-${periodLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "-")}-${dueDate}`;
+    const res = await fetch("/api/v1/finance/plans", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "issue_billing", feePlanId: billPlanId, periodLabel, dueDate, batchKey }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      setError(data?.message || t("Could not issue bills.", "बिल जारी नहीं हो सके।"));
+    } else {
+      setNotice(t(`Issued ${data.billedCount} bills (${data.skippedExistingCount} already billed earlier).`, `${data.billedCount} बिल जारी हुए (${data.skippedExistingCount} पहले से जारी)।`));
+      setPreview(null);
+      await load();
     }
+  };
 
-    const handleEditStruct = (struct: any) => {
-        setSelectedId(struct.id)
-        setIsEdit(true)
-        setStructFormData({
-            className: struct.className,
-            feeType: struct.feeType,
-            amount: struct.amount.toString(),
-            description: struct.description || ""
-        })
-        setIsModalOpen(true)
-    }
-
-    const handleDeleteFee = async (id: number) => {
-        if (confirm("Delete this fee record?")) {
-            try {
-                await feeService.delete(id)
-                fetchFees()
-            } catch (error) {
-                alert("Error deleting fee")
-            }
-        }
-    }
-
-    const handleDeleteStruct = async (id: number) => {
-        if (confirm("Remove this entry from fee structure?")) {
-            try {
-                await feeStructureService.delete(id)
-                fetchStructure()
-            } catch (error) {
-                alert("Error deleting structure")
-            }
-        }
-    }
-
-    const filteredFees = fees.filter((f: any) => 
-        f.student?.admissionNo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        f.type.toLowerCase().includes(searchTerm.toLowerCase())
-    )
-
-    return (
-        <div className="space-y-8 pb-12">
-            {/* Header with Switcher */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-xl md:text-2xl font-heading font-black text-primary tracking-tight italic uppercase">Finance Management</h1>
-                    <p className="text-muted-foreground text-[10px] font-black uppercase tracking-widest">Collections, Structure & Automation</p>
-                </div>
-                <div className="flex bg-white p-1 rounded-2xl border border-slate-100 shadow-sm self-start lg:self-auto">
-                    <button 
-                        onClick={() => setView("records")}
-                        className={cn("px-4 md:px-6 py-2 md:py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all", 
-                            view === "records" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:text-primary")}
-                    >
-                        Log
-                    </button>
-                    <button 
-                        onClick={() => setView("structure")}
-                        className={cn("px-4 md:px-6 py-2 md:py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all", 
-                            view === "structure" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:text-primary")}
-                    >
-                        Structure
-                    </button>
-                </div>
-            </div>
-
-            {view === "records" ? (
-                <>
-                    {/* Automation & Action Bar */}
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div className="flex items-center gap-4 bg-white p-2 rounded-2xl border border-slate-100 italic">
-                            <select 
-                                value={genMonth} onChange={e => setGenMonth(e.target.value)}
-                                className="bg-transparent border-none text-[10px] font-black text-primary outline-none px-2 uppercase tracking-widest"
-                            >
-                                {["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map(m => (
-                                    <option key={m} value={m}>{m}</option>
-                                ))}
-                            </select>
-                            <input 
-                                type="number" value={genYear} onChange={e => setGenYear(parseInt(e.target.value))}
-                                className="w-16 bg-transparent border-none text-[10px] font-black text-primary outline-none uppercase tracking-widest"
-                            />
-                            <button 
-                                onClick={handleGenerateFees}
-                                disabled={isGenerating}
-                                className="px-4 py-2 bg-gold-500 text-primary rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gold-600 disabled:opacity-50 transition-all shadow-lg shadow-gold-500/10"
-                            >
-                                {isGenerating ? "Generating..." : "Generate Monthly Fees"}
-                            </button>
-                        </div>
-                        <button 
-                            onClick={() => {
-                                setIsEdit(false)
-                                setFeeFormData({ studentId: "", amount: "", type: "Monthly Tuition", status: "pending", dueDate: new Date().toISOString().split('T')[0] })
-                                setIsModalOpen(true)
-                            }}
-                            className="flex items-center gap-2 px-6 py-3 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-navy-800 transition-all shadow-lg shadow-primary/20"
-                        >
-                            <Plus size={16} /> Individual Collection
-                        </button>
-                    </div>
-
-                    {/* Stats */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-                        <div className="p-6 md:p-8 bg-primary rounded-2xl md:rounded-3xl text-white relative overflow-hidden">
-                            <BadgeIndianRupee className="text-gold-500 mb-6" size={32} />
-                            <h3 className="text-[10px] font-black text-white/50 uppercase tracking-widest mb-1">M-T-D Revenue</h3>
-                            <p className="text-2xl md:text-3xl font-heading font-black italic">₹{fees.reduce((acc, curr: any) => curr.status === 'paid' ? acc + curr.amount : acc, 0).toLocaleString()}</p>
-                        </div>
-                        <div className="p-6 md:p-8 bg-white border border-slate-100 rounded-2xl md:rounded-3xl">
-                            <CreditCard className="text-red-500 mb-6" size={32} />
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Outstanding</h3>
-                            <p className="text-2xl md:text-3xl font-heading font-black italic text-primary">₹{fees.reduce((acc, curr: any) => curr.status === 'pending' ? acc + curr.amount : acc, 0).toLocaleString()}</p>
-                        </div>
-                        <div className="p-6 md:p-8 bg-white border border-slate-100 rounded-2xl md:rounded-3xl sm:col-span-2 lg:col-span-1">
-                            <CheckCircle2 className="text-emerald-500 mb-6" size={32} />
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Paid Invoices</h3>
-                            <p className="text-2xl md:text-3xl font-heading font-black italic text-primary">{fees.filter((f: any) => f.status === 'paid').length}</p>
-                        </div>
-                    </div>
-
-                    {/* Table */}
-                    <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-                        <div className="p-6 md:p-8 border-b border-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                            <h3 className="text-xs font-black text-primary uppercase tracking-widest italic">Transaction Log</h3>
-                            <div className="relative w-full sm:w-72">
-                                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                                <input 
-                                    type="text" 
-                                    placeholder="Search by ID or Type..." 
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border-none rounded-xl text-[10px] font-bold outline-none placeholder:text-slate-300"
-                                />
-                            </div>
-                        </div>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left">
-                                <thead className="bg-slate-50/50">
-                                    <tr>
-                                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Type / Student</th>
-                                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Due Date</th>
-                                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Amount</th>
-                                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Status</th>
-                                        <th className="px-8 py-4"></th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-50">
-                                    {isLoading ? (
-                                        [1, 2, 3].map(i => <tr key={i} className="animate-pulse"><td colSpan={5} className="px-8 py-10 bg-slate-50/20" /></tr>)
-                                    ) : filteredFees.map((row: any) => (
-                                        <tr key={row.id} className="hover:bg-slate-50/50 group transition-colors">
-                                            <td className="px-8 py-6">
-                                                <p className="text-sm font-bold text-primary">{row.type}</p>
-                                                <p className="text-[10px] text-slate-400 font-bold uppercase">Cadet: {row.student?.user?.name || "N/A"} (#{row.student?.admissionNo})</p>
-                                            </td>
-                                            <td className="px-8 py-6 text-xs text-slate-500 font-medium">{new Date(row.dueDate).toLocaleDateString()}</td>
-                                            <td className="px-8 py-6 text-sm font-heading font-black text-primary italic">₹{row.amount.toLocaleString()}</td>
-                                            <td className="px-8 py-6">
-                                                <span className={cn(
-                                                    "text-[10px] font-black px-3 py-1 rounded-lg uppercase tracking-wider",
-                                                    row.status === "paid" ? "bg-emerald-50 text-emerald-600" : "bg-orange-50 text-orange-600"
-                                                )}>
-                                                    {row.status}
-                                                </span>
-                                            </td>
-                                            <td className="px-8 py-6 text-right">
-                                                <div className="flex gap-2 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-                                                    <button onClick={() => handleEditFee(row)} className="p-2 text-slate-400 hover:text-primary hover:bg-white rounded-lg transition-all"><MoreHorizontal size={14}/></button>
-                                                    <button onClick={() => handleDeleteFee(row.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-white rounded-lg transition-all"><Trash2 size={14}/></button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </>
-            ) : (
-                <div className="space-y-6">
-                    <div className="flex justify-between items-center">
-                        <h3 className="text-xs font-black text-primary uppercase tracking-widest italic">Global Fee Structure</h3>
-                        <button 
-                            onClick={() => {
-                                setIsEdit(false)
-                                setStructFormData({ className: "Class 1", feeType: "Monthly Tuition", amount: "", description: "" })
-                                setIsModalOpen(true)
-                            }}
-                            className="px-6 py-3 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-navy-800 transition-all shadow-lg shadow-primary/20"
-                        >
-                            <Plus size={16} /> Add Rule
-                        </button>
-                    </div>
-
-                    <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-                        <table className="w-full text-left">
-                            <thead className="bg-slate-50">
-                                <tr>
-                                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Class</th>
-                                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Fee Type</th>
-                                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Amount</th>
-                                    <th className="px-8 py-4"></th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-50">
-                                {isLoading ? (
-                                    <tr className="animate-pulse"><td colSpan={4} className="px-8 py-10" /></tr>
-                                ) : (
-                                    structures.map((s: any) => (
-                                        <tr key={s.id} className="hover:bg-slate-50/50 group">
-                                            <td className="px-8 py-6 text-sm font-bold text-primary">{s.className}</td>
-                                            <td className="px-8 py-6 text-xs text-slate-500 font-medium">{s.feeType}</td>
-                                            <td className="px-8 py-6 text-sm font-heading font-black text-primary italic">₹{s.amount.toLocaleString()}</td>
-                                            <td className="px-8 py-6 text-right">
-                                                <div className="flex gap-2 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-                                                    <button onClick={() => handleEditStruct(s)} className="p-2 text-slate-400 hover:text-primary"><MoreHorizontal size={14}/></button>
-                                                    <button onClick={() => handleDeleteStruct(s.id)} className="p-2 text-slate-400 hover:text-red-500"><Trash2 size={14}/></button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-2xl font-bold text-[#183451] flex items-center gap-2">
+            <FileSpreadsheet className="h-6 w-6 text-[#c59b27]" aria-hidden="true" />
+            {t("Fee plans & bills", "फ़ीस योजना व बिल")}
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            {t(
+              "Choose a class and school year, add fee heads, preview how many students will be billed, and issue safely without duplicates.",
+              "कक्षा व शैक्षणिक वर्ष चुनें, फ़ीस शीर्षक जोड़ें, बिल पूर्वावलोकन देखें और बिना दोहराव के बिल जारी करें।"
             )}
-
-            {/* Combined Modal */}
-            {isModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-primary/20 backdrop-blur-sm">
-                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="bg-white rounded-2xl md:rounded-[2.5rem] shadow-2xl w-full max-w-md overflow-hidden max-h-[90vh] overflow-y-auto">
-                        <div className="p-8 border-b border-slate-50 flex items-center justify-between">
-                            <h3 className="text-lg font-heading font-black uppercase italic text-primary">{isEdit ? "Update" : "Create"} {view === "records" ? "Record" : "Rule"}</h3>
-                            <button onClick={() => setIsModalOpen(false)}><X size={20}/></button>
-                        </div>
-                        <form onSubmit={handleFormSubmit} className="p-8 space-y-4">
-                            {view === "records" ? (
-                                <>
-                                    {!isEdit && (
-                                        <div className="space-y-2">
-                                            <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Internal Student ID</label>
-                                            <input required type="number" className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={feeFormData.studentId} onChange={e => setFeeFormData({...feeFormData, studentId: e.target.value})} />
-                                        </div>
-                                    )}
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Amount (₹)</label>
-                                        <input required type="number" className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={feeFormData.amount} onChange={e => setFeeFormData({...feeFormData, amount: e.target.value})} />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Status</label>
-                                        <select className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={feeFormData.status} onChange={e => setFeeFormData({...feeFormData, status: e.target.value})}>
-                                            <option value="pending">Pending</option>
-                                            <option value="paid">Paid</option>
-                                        </select>
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Due Date</label>
-                                        <input required type="date" className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={feeFormData.dueDate} onChange={e => setFeeFormData({...feeFormData, dueDate: e.target.value})} />
-                                    </div>
-                                </>
-                            ) : (
-                                <>
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Target Class</label>
-                                        <input required className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={structFormData.className} onChange={e => setStructFormData({...structFormData, className: e.target.value})} placeholder="e.g. Class 10" />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Fee Component</label>
-                                        <input required className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={structFormData.feeType} onChange={e => setStructFormData({...structFormData, feeType: e.target.value})} placeholder="e.g. Tuition Fee" />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Default Amount (₹)</label>
-                                        <input required type="number" className="w-full px-4 py-3 bg-slate-50 rounded-xl text-xs font-bold" value={structFormData.amount} onChange={e => setStructFormData({...structFormData, amount: e.target.value})} />
-                                    </div>
-                                </>
-                            )}
-                            <button type="submit" className="w-full py-4 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-xl shadow-primary/20">Save {view === "records" ? "Record" : "Rule"}</button>
-                        </form>
-                    </motion.div>
-                </div>
-            )}
+          </p>
         </div>
-    )
+        <button type="button" onClick={load} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-[#183451]">
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          {t("Refresh", "ताज़ा करें")}
+        </button>
+      </div>
+
+      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
+      {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</div>}
+
+      {/* Create fee plan */}
+      <form onSubmit={handleCreatePlan} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <h2 className="text-lg font-bold text-[#183451]">{t("Choose class and session", "कक्षा व सत्र चुनें")}</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          <label className="text-sm font-medium">
+            {t("School year", "शैक्षणिक वर्ष")}
+            <select required value={academicYearId} onChange={(e) => setAcademicYearId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3">
+              <option value="">{t("Select year", "वर्ष चुनें")}</option>
+              {years.map((y) => <option key={y.id} value={y.id}>{y.code}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium">
+            {t("Class", "कक्षा")}
+            <select required value={classId} onChange={(e) => setClassId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3">
+              <option value="">{t("Select class", "कक्षा चुनें")}</option>
+              {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium">
+            {t("Plan title", "योजना का नाम")}
+            <input required value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Monthly Fee Plan" className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3" />
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-[#183451]">{t("Add fee heads", "फ़ीस शीर्षक जोड़ें")}</p>
+          {heads.map((h, i) => (
+            <div key={i} className="grid gap-2 sm:grid-cols-12 items-center">
+              <input value={h.feeHead} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, feeHead: e.target.value } : x)))} placeholder={t("Fee name", "फ़ीस का नाम")} className="sm:col-span-5 min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm" />
+              <select value={h.frequency} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, frequency: e.target.value as typeof h.frequency } : x)))} className="sm:col-span-3 min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                <option value="monthly">{t("Monthly", "मासिक")}</option>
+                <option value="quarterly">{t("Quarterly", "तिमाही")}</option>
+                <option value="annual">{t("Annual", "वार्षिक")}</option>
+                <option value="one_time">{t("One time", "एक बार")}</option>
+              </select>
+              <input type="number" step="0.01" min="0" value={h.amountRupees} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, amountRupees: e.target.value } : x)))} placeholder="₹" className="sm:col-span-3 min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm" />
+              <button type="button" onClick={() => setHeads((p) => p.filter((_, j) => j !== i))} aria-label={t("Remove fee", "हटाएँ")} className="sm:col-span-1 flex min-h-[44px] items-center justify-center rounded-lg text-red-700 hover:bg-red-50">
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setHeads((p) => [...p, { feeHead: "", frequency: "monthly", amountRupees: "" }])} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-[#183451]">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t("Add fee", "फ़ीस जोड़ें")}
+          </button>
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-sm min-h-[40px]">
+          <input type="checkbox" checked={allowCredit} onChange={(e) => setAllowCredit(e.target.checked)} />
+          {t("Allow verified excess payments to stay as unapplied credit on the student's account", "अतिरिक्त सत्यापित भुगतान को विद्यार्थी खाते में क्रेडिट के रूप में रखने की अनुमति दें")}
+        </label>
+
+        <div>
+          <button type="submit" className="min-h-[44px] rounded-xl bg-[#183451] px-6 text-sm font-semibold text-white">
+            {t("Save fee plan", "फ़ीस योजना सहेजें")}
+          </button>
+        </div>
+      </form>
+
+      {/* Preview & Issue billing batch */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <h2 className="text-lg font-bold text-[#183451]">{t("Preview & issue bills", "बिल पूर्वावलोकन व जारी करना")}</h2>
+        <div className="grid gap-4 md:grid-cols-3">
+          <label className="text-sm font-medium">
+            {t("Fee plan", "फ़ीस योजना")}
+            <select value={billPlanId} onChange={(e) => setBillPlanId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3">
+              <option value="">{t("Choose plan", "योजना चुनें")}</option>
+              {plans.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium">
+            {t("Billing period", "बिल अवधि")}
+            <input value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} placeholder="e.g. April 2026" className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3" />
+          </label>
+          <label className="text-sm font-medium">
+            {t("Due date", "देय तिथि")}
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3" />
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={handlePreview} disabled={!billPlanId || !periodLabel || !dueDate} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#183451] px-5 text-sm font-semibold text-[#183451] disabled:opacity-50">
+            <Eye className="h-4 w-4" aria-hidden="true" />
+            {t("Preview bills", "बिल पूर्वावलोकन")}
+          </button>
+          {preview && (
+            <button type="button" onClick={handleIssue} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#183451] px-5 text-sm font-semibold text-white">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              {t("Issue bills", "बिल जारी करें")}
+            </button>
+          )}
+        </div>
+        {preview && (
+          <div className="rounded-lg bg-[#f3f6fa] p-4 grid gap-3 sm:grid-cols-4 text-sm">
+            <div><span className="text-xs text-slate-500 block">{t("Students in class", "कक्षा में छात्र")}</span><strong>{preview.totalTargeted}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("New bills to issue", "जारी होने वाले बिल")}</span><strong>{preview.toBillCount}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("Already billed (skipped)", "पहले से जारी")}</span><strong>{preview.skippedExistingCount}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("Total amount", "कुल राशि")}</span><strong>{formatINR(preview.totalToIssuePaise)}</strong></div>
+          </div>
+        )}
+      </section>
+
+      {/* Existing plans & recent batches */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+        <h2 className="text-lg font-bold text-[#183451]">{t("Saved plans", "सहेजी गई योजनाएँ")}</h2>
+        {loading ? (
+          <p className="text-sm text-slate-500">{t("Loading…", "लोड हो रहा है…")}</p>
+        ) : plans.length === 0 ? (
+          <p className="text-sm text-slate-600">{t("No fee plans created yet.", "अभी कोई फ़ीस योजना नहीं बनी है।")}</p>
+        ) : (
+          <div className="space-y-2">
+            {plans.map((p) => (
+              <div key={p.id} className="rounded-lg border border-slate-100 bg-[#f3f6fa] p-4 flex flex-wrap justify-between gap-2 text-sm">
+                <div>
+                  <p className="font-bold text-[#183451]">{p.label}</p>
+                  <p className="text-xs text-slate-600">
+                    {p.fee_plan_items.map((it) => `${it.fee_head}: ${formatINR(it.amount_paise)}`).join(" · ")}
+                  </p>
+                </div>
+                <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold capitalize border border-slate-200">{p.status}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {batches.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+          <h2 className="text-lg font-bold text-[#183451]">{t("Recent billing runs", "हाल के बिल बैच")}</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500">
+                  <th className="py-2 pr-4">{t("Period", "अवधि")}</th>
+                  <th className="py-2 pr-4">{t("Issued", "जारी")}</th>
+                  <th className="py-2 pr-4">{t("Skipped", "छोड़े गए")}</th>
+                  <th className="py-2 pr-4">{t("Total", "कुल")}</th>
+                  <th className="py-2">{t("Status", "स्थिति")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {batches.map((b) => (
+                  <tr key={b.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-4 font-medium">{b.label}</td>
+                    <td className="py-2 pr-4">{b.billed_count}</td>
+                    <td className="py-2 pr-4">{b.skipped_existing_count}</td>
+                    <td className="py-2 pr-4 font-mono">{formatINR(b.total_paise)}</td>
+                    <td className="py-2 capitalize">{b.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }

@@ -89,6 +89,9 @@ export default function StudentDashboard() {
                     <p className="text-xs text-slate-400 mt-1">
                         {pendingFees.length > 0 ? `${pendingFees.length} pending item(s)` : "No pending items in current ledger"}
                     </p>
+                    <Link href="/student/fees" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">
+                        Open Fees & Receipts <ArrowRight size={13} />
+                    </Link>
                 </div>
             </div>
 
