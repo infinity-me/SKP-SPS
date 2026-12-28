@@ -488,6 +488,9 @@ CREATE INDEX IF NOT EXISTS idx_payments_posted_by ON public.payments (posted_by)
 CREATE INDEX IF NOT EXISTS idx_payment_alloc_payment ON public.payment_allocations (school_id, payment_id);
 CREATE INDEX IF NOT EXISTS idx_payment_alloc_invoice ON public.payment_allocations (school_id, invoice_id);
 
+ALTER TABLE public.receipts DROP CONSTRAINT IF EXISTS receipts_school_id_id_key;
+ALTER TABLE public.receipts ADD CONSTRAINT receipts_school_id_id_key UNIQUE (school_id, id);
+
 CREATE TABLE IF NOT EXISTS public.cheque_instruments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   school_id uuid NOT NULL,
