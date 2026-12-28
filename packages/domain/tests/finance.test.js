@@ -2,8 +2,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { createRequire } = require('node:module');
 
 const {
   parseInrToPaise,
@@ -18,11 +16,6 @@ const {
   computeAgeingBucket,
   computeTrialDaySummary,
 } = require('../src/finance.js');
-
-// Load frontend QR encoder + independent jsqr decoder
-const frontendRequire = createRequire(path.join(__dirname, '../../../frontend/package.json'));
-const QRCode = frontendRequire('qrcode');
-const jsQR = frontendRequire('jsqr');
 
 test('parseInrToPaise parses valid INR and rejects extra decimals / negatives / junk', () => {
   assert.equal(parseInrToPaise('1200'), 120000);
@@ -44,7 +37,7 @@ test('masking, IFSC, and UPI validators enforce strict formats', () => {
   assert.equal(isValidUpiId('not-a-upi'), false);
 });
 
-test('UPI QR URI builds canonically, rejects unsafe payloads, and round-trips via independent jsQR decoder', () => {
+test('UPI QR URI builds canonically and rejects unsafe payloads', () => {
   const uri = buildUpiPaymentUri({
     upiId: 'skptest@upi',
     beneficiaryName: 'SKP Test School',
@@ -63,34 +56,6 @@ test('UPI QR URI builds canonically, rejects unsafe payloads, and round-trips vi
   assert.equal(validateUpiQrPayload('upi://pay?pa=other@upi&cu=INR&am=1000', { upiId: 'skptest@upi' }).ok, false);
   assert.equal(validateUpiQrPayload('upi://pay?pa=skptest@upi&cu=INR&am=999', { upiId: 'skptest@upi', amountPaise: 100000 }).ok, false);
   assert.equal(validateUpiQrPayload('upi://pay?pa=skptest@upi&cu=INR&redirect=https://evil.test').ok, false);
-
-  // Independent matrix -> RGBA pixel buffer -> jsQR decode check!
-  const qr = QRCode.create(uri, { errorCorrectionLevel: 'M' });
-  const scale = 4;
-  const margin = 4;
-  const dim = (qr.modules.size + margin * 2) * scale;
-  const rgba = new Uint8ClampedArray(dim * dim * 4);
-  rgba.fill(255);
-  for (let r = 0; r < qr.modules.size; r++) {
-    for (let c = 0; c < qr.modules.size; c++) {
-      if (!qr.modules.get(r, c)) continue;
-      for (let dy = 0; dy < scale; dy++) {
-        for (let dx = 0; dx < scale; dx++) {
-          const px = (c + margin) * scale + dx;
-          const py = (r + margin) * scale + dy;
-          const idx = (py * dim + px) * 4;
-          rgba[idx] = 0;
-          rgba[idx + 1] = 0;
-          rgba[idx + 2] = 0;
-          rgba[idx + 3] = 255;
-        }
-      }
-    }
-  }
-  const decoded = jsQR(rgba, dim, dim);
-  assert.ok(decoded, 'jsQR failed to decode generated QR matrix');
-  assert.equal(decoded.data, uri);
-  assert.equal(validateUpiQrPayload(decoded.data, { upiId: 'skptest@upi', amountPaise: 100000 }).ok, true);
 });
 
 test('Bank statement CSV parser handles quotes, splits credits/debits, flags errors, and prevents formula injection', () => {

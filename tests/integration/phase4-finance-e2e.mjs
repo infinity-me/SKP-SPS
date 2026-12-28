@@ -11,8 +11,32 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
-import * as OTPAuth from "otpauth";
+import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+
+function base32Decode(str) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = str.toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+  let bits = "";
+  for (const ch of clean) {
+    const val = alphabet.indexOf(ch);
+    if (val === -1) throw new Error("Invalid base32 char");
+    bits += val.toString(2).padStart(5, "0");
+  }
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+
+function generateTotp(secretBase32) {
+  const key = base32Decode(secretBase32);
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  return ((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
+}
 
 const SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || "";
 const ANON_KEY = process.env.LOCAL_SUPABASE_ANON_KEY || "";
@@ -133,10 +157,9 @@ async function createUserWithRole({ schoolId, roleCodes, displayName, enrollMfa 
     const secret = enroll.json?.secret || enroll.json?.totp?.secret;
     const factorId = enroll.json?.factorId || enroll.json?.id;
     assert.ok(secret && factorId, "Missing TOTP secret/factorId");
-    const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret), digits: 6, period: 30 });
     const verify = await jar.req("/api/v1/auth/mfa/verify", {
       method: "POST",
-      json: { factorId, code: totp.generate() },
+      json: { factorId, code: generateTotp(secret) },
     });
     assert.equal(verify.status, 200, `MFA verify failed: ${verify.text}`);
   }

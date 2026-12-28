@@ -23,83 +23,6 @@ $$;
 REVOKE ALL ON FUNCTION app_private.has_finance_verify(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION app_private.has_finance_verify(uuid) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION app_private.is_period_closed(p_school_id uuid, p_business_date date)
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.close_periods cp
-    WHERE cp.school_id = p_school_id
-      AND cp.status = 'closed'
-      AND p_business_date BETWEEN cp.period_start AND cp.period_end
-  );
-$$;
-REVOKE ALL ON FUNCTION app_private.is_period_closed(uuid, date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION app_private.is_period_closed(uuid, date) TO authenticated, service_role;
-
--- Safe invoice net paid calculator using invoice-scoped reversal_allocations + applied credits
-CREATE OR REPLACE FUNCTION app_private.invoice_net_paid_paise(p_school_id uuid, p_invoice_id uuid)
-RETURNS bigint
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-  SELECT GREATEST(
-    0::bigint,
-    COALESCE((
-      SELECT SUM(pa.amount_paise)
-      FROM public.payment_allocations pa
-      WHERE pa.school_id = p_school_id AND pa.invoice_id = p_invoice_id
-    ), 0::bigint)
-    + COALESCE((
-      SELECT SUM(cu.amount_paise)
-      FROM public.debtor_credit_usages cu
-      WHERE cu.school_id = p_school_id
-        AND cu.invoice_id = p_invoice_id
-        AND cu.usage_type = 'applied_to_invoice'
-    ), 0::bigint)
-    - COALESCE((
-      SELECT SUM(ra.amount_paise)
-      FROM public.reversal_allocations ra
-      JOIN public.reversals r ON r.id = ra.reversal_id AND r.school_id = ra.school_id
-      WHERE ra.school_id = p_school_id
-        AND ra.invoice_id = p_invoice_id
-        AND r.posted_at IS NOT NULL
-    ), 0::bigint)
-  );
-$$;
-REVOKE ALL ON FUNCTION app_private.invoice_net_paid_paise(uuid, uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION app_private.invoice_net_paid_paise(uuid, uuid) TO authenticated, service_role;
-
--- Check debtor's available (unspent, unreversed, unrefunded) unapplied credit
-CREATE OR REPLACE FUNCTION app_private.debtor_available_credit_paise(p_school_id uuid, p_debtor_id uuid)
-RETURNS bigint
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-  SELECT GREATEST(
-    0::bigint,
-    COALESCE((
-      SELECT SUM(p.unapplied_credit_paise)
-      FROM public.payments p
-      WHERE p.school_id = p_school_id AND p.debtor_id = p_debtor_id
-    ), 0::bigint)
-    - COALESCE((
-      SELECT SUM(u.amount_paise)
-      FROM public.debtor_credit_usages u
-      WHERE u.school_id = p_school_id AND u.debtor_id = p_debtor_id
-    ), 0::bigint)
-  );
-$$;
-REVOKE ALL ON FUNCTION app_private.debtor_available_credit_paise(uuid, uuid) FROM PUBLIC, anon;
--- Created before debtor_credit_usages exists; grant applied below after table creation.
-
 -- Check idempotency key with canonical payload digest conflict detection
 CREATE OR REPLACE FUNCTION app_private.assert_or_get_idempotency(
   p_school_id uuid,
@@ -689,8 +612,6 @@ CREATE INDEX IF NOT EXISTS idx_credit_usages_invoice ON public.debtor_credit_usa
 CREATE INDEX IF NOT EXISTS idx_credit_usages_refund ON public.debtor_credit_usages (refund_id) WHERE refund_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_credit_usages_created_by ON public.debtor_credit_usages (created_by);
 
-GRANT EXECUTE ON FUNCTION app_private.debtor_available_credit_paise(uuid, uuid) TO authenticated, service_role;
-
 CREATE TABLE IF NOT EXISTS public.expense_vouchers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   school_id uuid NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
@@ -796,6 +717,82 @@ CREATE INDEX IF NOT EXISTS idx_debtor_accounts_school_student ON public.debtor_a
 CREATE INDEX IF NOT EXISTS idx_debtor_accounts_school_app ON public.debtor_accounts (school_id, application_id) WHERE application_id IS NOT NULL;
 
 -- ─── 6. P4-G: Authoritative Atomic Posting RPCs (v2, Real Auth Session!) ─────
+
+-- Define SQL helper functions AFTER all referenced columns/tables (`close_periods.status`, `debtor_credit_usages`) exist!
+CREATE OR REPLACE FUNCTION app_private.is_period_closed(p_school_id uuid, p_business_date date)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.close_periods cp
+    WHERE cp.school_id = p_school_id
+      AND cp.status = 'closed'
+      AND p_business_date BETWEEN cp.period_start AND cp.period_end
+  );
+$$;
+REVOKE ALL ON FUNCTION app_private.is_period_closed(uuid, date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION app_private.is_period_closed(uuid, date) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION app_private.invoice_net_paid_paise(p_school_id uuid, p_invoice_id uuid)
+RETURNS bigint
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT GREATEST(
+    0::bigint,
+    COALESCE((
+      SELECT SUM(pa.amount_paise)
+      FROM public.payment_allocations pa
+      WHERE pa.school_id = p_school_id AND pa.invoice_id = p_invoice_id
+    ), 0::bigint)
+    + COALESCE((
+      SELECT SUM(cu.amount_paise)
+      FROM public.debtor_credit_usages cu
+      WHERE cu.school_id = p_school_id
+        AND cu.invoice_id = p_invoice_id
+        AND cu.usage_type = 'applied_to_invoice'
+    ), 0::bigint)
+    - COALESCE((
+      SELECT SUM(ra.amount_paise)
+      FROM public.reversal_allocations ra
+      JOIN public.reversals r ON r.id = ra.reversal_id AND r.school_id = ra.school_id
+      WHERE ra.school_id = p_school_id
+        AND ra.invoice_id = p_invoice_id
+        AND r.posted_at IS NOT NULL
+    ), 0::bigint)
+  );
+$$;
+REVOKE ALL ON FUNCTION app_private.invoice_net_paid_paise(uuid, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION app_private.invoice_net_paid_paise(uuid, uuid) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION app_private.debtor_available_credit_paise(p_school_id uuid, p_debtor_id uuid)
+RETURNS bigint
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT GREATEST(
+    0::bigint,
+    COALESCE((
+      SELECT SUM(p.unapplied_credit_paise)
+      FROM public.payments p
+      WHERE p.school_id = p_school_id AND p.debtor_id = p_debtor_id
+    ), 0::bigint)
+    - COALESCE((
+      SELECT SUM(u.amount_paise)
+      FROM public.debtor_credit_usages u
+      WHERE u.school_id = p_school_id AND u.debtor_id = p_debtor_id
+    ), 0::bigint)
+  );
+$$;
+REVOKE ALL ON FUNCTION app_private.debtor_available_credit_paise(uuid, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION app_private.debtor_available_credit_paise(uuid, uuid) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION app_private.post_verified_payment_claim_v2(
   p_school_id uuid,

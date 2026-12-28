@@ -230,6 +230,7 @@ jobs:
             frontend/tests/p16-admin-and-bootstrap.test.mjs \
             frontend/tests/office-labels-and-ui.test.mjs \
             frontend/tests/phase3-assets-blocks-and-neon.test.mjs \
+            frontend/tests/qr-roundtrip.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify live preview endpoint script passes against local app (Phases 1-3)
