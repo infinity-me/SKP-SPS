@@ -388,15 +388,24 @@ export async function PATCH(request: NextRequest) {
     if (error) {
       const msg = error.message || "";
       const unpaid = msg.includes("PAYMENT_VERIFICATION_PENDING");
+      const outside = msg.includes("ENROLMENT_DATE_OUTSIDE_SESSION");
       const dup = error.code === "23505" || msg.includes("duplicate key") || msg.includes("ADMISSION_NO");
       return privateJson(
         errorEnvelope({
-          code: unpaid ? "PAYMENT_VERIFICATION_PENDING" : dup ? "DUPLICATE_ADMISSION_NO" : "CONVERSION_FAILED",
+          code: unpaid
+            ? "PAYMENT_VERIFICATION_PENDING"
+            : outside
+              ? "ENROLMENT_DATE_OUTSIDE_SESSION"
+              : dup
+                ? "DUPLICATE_ADMISSION_NO"
+                : "CONVERSION_FAILED",
           message: unpaid
             ? "Cannot enrol yet: required admission fee verification (Phase 4) is still pending."
-            : dup
-              ? "That admission number is already assigned to another student. Enter a unique number."
-              : "Could not convert this application to a student record.",
+            : outside
+              ? "Effective start date must fall within the selected school year dates."
+              : dup
+                ? "That admission number is already assigned to another student. Enter a unique number."
+                : "Could not convert this application to a student record.",
           requestId: guard.requestId,
         }),
         409,

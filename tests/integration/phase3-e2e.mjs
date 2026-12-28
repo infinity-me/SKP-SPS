@@ -484,16 +484,17 @@ async function main() {
     assert(accept.res.status === 200 && accept.json?.application?.status === 'accepted', `Accept failed: ${accept.res.status} ${accept.text}`);
 
     // Convert preserving leading zeroes + idempotent retry (admissions officer holds admission.enrol)
+    // Date matches synthetic academic year 2028-04-01..2029-03-31
     const enrol1 = await appReq('/api/v1/staff/admissions', {
       method: 'PATCH',
       jar: admissionsUser.jar,
-      body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2026-04-01' },
+      body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2028-04-01' },
     });
     assert(enrol1.res.status === 200, `Enrol failed: ${enrol1.res.status} ${enrol1.text}`);
     const enrol2 = await appReq('/api/v1/staff/admissions', {
       method: 'PATCH',
       jar: admissionsUser.jar,
-      body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2026-04-01' },
+      body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2028-04-01' },
     });
     assert(enrol2.res.status === 200 && enrol2.json?.result?.replayed === true, `Enrol retry not idempotent: ${enrol2.text}`);
     const { data: stu } = await adminSb.from('students').select('admission_no').eq('id', enrol1.json.result.studentId).single();
