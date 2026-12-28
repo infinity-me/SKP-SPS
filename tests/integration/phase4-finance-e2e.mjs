@@ -832,14 +832,16 @@ await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (â‚
 
   // C5: >50 journal lines export (28 entries x 2 lines = 56 lines -> 57 CSV rows including header!)
   for (let i = 0; i < 28; i++) {
-    const { data: je } = await admin.from("journal_entries").insert({
+    const { data: je, error: jeErr } = await admin.from("journal_entries").insert({
       school_id: c1SchoolId, entry_ref: `BULK-${String(i).padStart(3, "0")}`, source_type: "adjustment",
-      posted_date: "2026-07-15", memo: `Line ${i}`, posted_by: c1Acct.profileId,
+      source_id: crypto.randomUUID(), posted_date: "2026-07-15", memo: `Line ${i}`, posted_by: c1Acct.profileId,
     }).select("id").single();
-    await admin.from("journal_lines").insert([
+    assert.ifError(jeErr);
+    const { error: jlErr } = await admin.from("journal_lines").insert([
       { school_id: c1SchoolId, journal_entry_id: je.id, account_code: "BANK_CLEARING", debit_paise: 100, credit_paise: 0 },
       { school_id: c1SchoolId, journal_entry_id: je.id, account_code: "ACCOUNTS_RECEIVABLE", debit_paise: 0, credit_paise: 100 },
     ]);
+    assert.ifError(jlErr);
   }
   const bulkCsv = await c1Acct.jar.req("/api/v1/finance/operations?export=journal_csv&periodStart=2026-07-15&periodEnd=2026-07-15");
   assert.equal(bulkCsv.status, 200);
