@@ -80,7 +80,21 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const requestedId = request.nextUrl.searchParams.get("studentId");
+
   if (eligibleStudents.length === 0) {
+    if (requestedId) {
+      return privateJson(
+        errorEnvelope({
+          code: "FORBIDDEN",
+          message: "You do not have active fee-viewing access for the requested student.",
+          requestId,
+        }),
+        403,
+        requestId,
+        routeCtx
+      );
+    }
     return privateJson(
       {
         success: true,
@@ -99,7 +113,6 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const requestedId = request.nextUrl.searchParams.get("studentId");
   const selected = requestedId
     ? eligibleStudents.find((s) => s.studentId === requestedId)
     : eligibleStudents[0];
