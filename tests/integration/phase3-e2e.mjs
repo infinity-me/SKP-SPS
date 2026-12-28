@@ -157,19 +157,23 @@ async function main() {
   };
 
   const adminUser = await mkUser('admin', 'P3 Admin', 'admin');
+  const admissionsUser = await mkUser('admissions', 'P3 Admissions Officer', 'admissions');
+  const hrUser = await mkUser('hr', 'P3 HR Officer', 'hr');
   const teacherUser = await mkUser('teacher', 'P3 Teacher', 'teacher');
   const buyerUser = await mkUser('buyer', 'P3 Buyer', 'guardian');
 
-  // Sign in all 3 + enrol & verify MFA (AAL2) for admin
-  for (const u of [adminUser, teacherUser, buyerUser]) {
+  // Sign in all 5 + enrol & verify MFA (AAL2) for admin, admissions, and hr officers
+  for (const u of [adminUser, admissionsUser, hrUser, teacherUser, buyerUser]) {
     const login = await appReq('/api/v1/auth/login', { method: 'POST', jar: u.jar, body: { email: u.email, password: u.pw } });
     assert(login.res.status === 200, `Login failed for ${u.email}: ${login.res.status}`);
   }
-  const enroll = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar: adminUser.jar });
-  assert(enroll.res.status === 200 && enroll.json?.factorId && enroll.json?.secret, `MFA enroll failed: ${enroll.res.status} ${enroll.text}`);
-  const code = generateTotp(enroll.json.secret);
-  const verify = await appReq('/api/v1/auth/mfa/verify', { method: 'POST', jar: adminUser.jar, body: { factorId: enroll.json.factorId, code } });
-  assert(verify.res.status === 200 && verify.json?.mfa?.currentLevel === 'aal2', `MFA verify failed: ${verify.res.status} ${verify.text}`);
+  for (const u of [adminUser, admissionsUser, hrUser]) {
+    const enroll = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar: u.jar });
+    assert(enroll.res.status === 200 && enroll.json?.factorId && enroll.json?.secret, `MFA enroll failed for ${u.email}: ${enroll.res.status} ${enroll.text}`);
+    const code = generateTotp(enroll.json.secret);
+    const verify = await appReq('/api/v1/auth/mfa/verify', { method: 'POST', jar: u.jar, body: { factorId: enroll.json.factorId, code } });
+    assert(verify.res.status === 200 && verify.json?.mfa?.currentLevel === 'aal2', `MFA verify failed for ${u.email}: ${verify.res.status} ${verify.text}`);
+  }
 
   // Synthetic year, class, section (unique per run, is_active: false to avoid colliding with prior tests)
   const { data: yr, error: yErr } = await adminSb.from('academic_years').insert({ school_id: school.id, code: `P3E2E-${stamp}`, starts_on: '2028-04-01', ends_on: '2029-03-31', is_active: false }).select('id').single();
@@ -458,9 +462,17 @@ async function main() {
     });
     assert(rej.res.status === 200, `Doc reject failed: ${rej.res.status}`);
 
-    const offer = await appReq('/api/v1/staff/admissions', {
+    // Separation of duties: general admin lacks admission.decide and must receive 403
+    const adminOfferDenied = await appReq('/api/v1/staff/admissions', {
       method: 'PATCH',
       jar: adminUser.jar,
+      body: { applicationId: appRow.id, action: 'offer' },
+    });
+    assert(adminOfferDenied.res.status === 403, `Expected admin 403 on admission.decide, got ${adminOfferDenied.res.status}`);
+
+    const offer = await appReq('/api/v1/staff/admissions', {
+      method: 'PATCH',
+      jar: admissionsUser.jar,
       body: { applicationId: appRow.id, action: 'offer' },
     });
     assert(offer.res.status === 200, `Offer failed: ${offer.res.status} ${offer.text}`);
@@ -471,16 +483,16 @@ async function main() {
     });
     assert(accept.res.status === 200 && accept.json?.application?.status === 'accepted', `Accept failed: ${accept.res.status} ${accept.text}`);
 
-    // Convert preserving leading zeroes + idempotent retry
+    // Convert preserving leading zeroes + idempotent retry (admissions officer holds admission.enrol)
     const enrol1 = await appReq('/api/v1/staff/admissions', {
       method: 'PATCH',
-      jar: adminUser.jar,
+      jar: admissionsUser.jar,
       body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2026-04-01' },
     });
     assert(enrol1.res.status === 200, `Enrol failed: ${enrol1.res.status} ${enrol1.text}`);
     const enrol2 = await appReq('/api/v1/staff/admissions', {
       method: 'PATCH',
-      jar: adminUser.jar,
+      jar: admissionsUser.jar,
       body: { applicationId: appRow.id, action: 'convert', sectionId: sec.id, admissionNo: '0042', effectiveFrom: '2026-04-01' },
     });
     assert(enrol2.res.status === 200 && enrol2.json?.result?.replayed === true, `Enrol retry not idempotent: ${enrol2.text}`);
@@ -532,8 +544,8 @@ async function main() {
     const idA = listR.json.applications.find((x) => x.reference_code === ra.json.referenceCode).id;
     const idB = listR.json.applications.find((x) => x.reference_code === rb.json.referenceCode).id;
     const seatRace = await Promise.all([
-      appReq('/api/v1/staff/admissions', { method: 'PATCH', jar: adminUser.jar, body: { applicationId: idA, action: 'offer' } }),
-      appReq('/api/v1/staff/admissions', { method: 'PATCH', jar: adminUser.jar, body: { applicationId: idB, action: 'offer' } }),
+      appReq('/api/v1/staff/admissions', { method: 'PATCH', jar: admissionsUser.jar, body: { applicationId: idA, action: 'offer' } }),
+      appReq('/api/v1/staff/admissions', { method: 'PATCH', jar: admissionsUser.jar, body: { applicationId: idB, action: 'offer' } }),
     ]);
     const seatCodes = seatRace.map((r) => r.res.status).sort();
     assert(seatCodes[0] === 200 && seatCodes[1] === 409, `Seat race failed: got [${seatCodes.join(',')}]`);
@@ -583,9 +595,13 @@ async function main() {
     const cAfter = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'order', id: oid, action: 'cancel' } });
     assert(f1.res.status === 200 && f2.res.status === 200 && f2.json?.order?.replayed === true && cAfter.res.status === 409, 'Store fulfil/cancel invariant failed');
 
+    // Separation of duties: general admin lacks hr.manage and must receive 403
+    const adminVacDenied = await appReq('/api/v1/staff/operations', { method: 'POST', jar: adminUser.jar, body: { kind: 'vacancy', title: 'Denied Test', department: 'Academics', description: 'Should be forbidden.', status: 'open' } });
+    assert(adminVacDenied.res.status === 403, `Expected admin 403 on hr.manage, got ${adminVacDenied.res.status}`);
+
     // HR vacancy + PDF résumé upload + signed 60s view + lifecycle + close
-    const vac = await appReq('/api/v1/staff/operations', { method: 'POST', jar: adminUser.jar, body: { kind: 'vacancy', title: 'Maths Teacher P3', department: 'Academics', description: 'Teach classes 6 to 10.', status: 'open' } });
-    assert(vac.res.status === 201, `Vacancy failed: ${vac.res.status}`);
+    const vac = await appReq('/api/v1/staff/operations', { method: 'POST', jar: hrUser.jar, body: { kind: 'vacancy', title: 'Maths Teacher P3', department: 'Academics', description: 'Teach classes 6 to 10.', status: 'open' } });
+    assert(vac.res.status === 201, `Vacancy failed: ${vac.res.status} ${vac.text}`);
     const jfd = new FormData();
     jfd.append('vacancyId', vac.json.item.id);
     jfd.append('applicantName', 'Candidate P3');
@@ -595,16 +611,16 @@ async function main() {
     const jApp = await appReq('/api/v1/public/job-resume', { method: 'POST', form: jfd });
     assert(jApp.res.status === 201 && jApp.json?.hasResume === true, `Job apply w/ resume failed: ${jApp.res.status} ${jApp.text}`);
 
-    const hrList = await appReq('/api/v1/staff/operations?queue=hr', { jar: adminUser.jar });
+    const hrList = await appReq('/api/v1/staff/operations?queue=hr', { jar: hrUser.jar });
     const appRec = hrList.json.applications.find((a) => a.reference_code === jApp.json.referenceCode);
-    const signedRes = await appReq(`/api/v1/public/job-resume?id=${appRec.id}`, { jar: adminUser.jar });
+    const signedRes = await appReq(`/api/v1/public/job-resume?id=${appRec.id}`, { jar: hrUser.jar });
     assert(signedRes.res.status === 200 && signedRes.json?.signedUrl, 'HR signed résumé link failed');
 
     for (const st of ['under_review', 'interview', 'offered', 'declined']) {
-      const tr = await appReq('/api/v1/staff/operations', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'job_application', id: appRec.id, status: st } });
+      const tr = await appReq('/api/v1/staff/operations', { method: 'PATCH', jar: hrUser.jar, body: { kind: 'job_application', id: appRec.id, status: st } });
       assert(tr.res.status === 200 && tr.json?.item?.status === st, `HR transition to ${st} failed`);
     }
-    const closeV = await appReq('/api/v1/staff/operations', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'vacancy', id: vac.json.item.id, status: 'closed' } });
+    const closeV = await appReq('/api/v1/staff/operations', { method: 'PATCH', jar: hrUser.jar, body: { kind: 'vacancy', id: vac.json.item.id, status: 'closed' } });
     assert(closeV.res.status === 200 && closeV.json?.item?.status === 'closed', 'Vacancy close failed');
 
     // Enquiry close
