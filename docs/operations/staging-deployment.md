@@ -1,5 +1,15 @@
 # Cloudflare Workers Staging Deployment Runbook
 
+## Latest Deployed Version (2026-12-28 — Phase 3 Completion `aac20bf`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** `7ea50d2b-dbd6-4461-9ec6-264e674bd403` (commit `aac20bf`, `78 ms` startup, `204` assets, `3707.98 KiB` / `933.06 KiB` gzip)
+- **Rollback Version ID:** `9bd439ba-e30d-499b-a273-d5c3d4988814` (`hero-66cb13a`); prior rollbacks: `0c2ed33e-2c17-4ba7-874a-2d920ce53a78` (`phase3-f038d37`), `8789aca9-0dbf-448d-9347-6a62972ce2c9` (`office-ui-8c93517`)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`17/17`** migrations (`phase3_completion` applied after CI green; `85/85` public RLS ON, `0` unindexed FKs)
+- **Remote `--phase3` Verifier:** **`113/113 PASS`** (Cold `/api/v1/health`: `1,592 ms`; Warm: `379–392 ms`; `/api/v1/admissions/intakes`: `240 ms` without service key; SSR Hindi cookie `lang="hi"` verified)
+- **Worker Secrets (`npx cf workers secrets list`):** **`[]` (MISSING)** — Owner action required privately: `cd frontend && npx cf workers secrets put SUPABASE_SECRET_KEY --worker skp-school-os-staging` (do **not** set both `SUPABASE_SECRET_KEY` and `SUPABASE_SERVICE_ROLE_KEY`; do **not** share keys in chat).
+- **CI Evidence:** [`52313518505`](https://github.com/infinity-me/SKP-SPS/actions/runs/52313518505) & [`52313518449`](https://github.com/infinity-me/SKP-SPS/actions/runs/52313518449) (100% GREEN).
+
 ## Target Staging Worker
 
 - **Worker Name:** `skp-school-os-staging`

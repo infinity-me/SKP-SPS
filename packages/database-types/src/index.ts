@@ -569,6 +569,7 @@ export type Database = {
           applicant_dob: string | null
           applicant_name: string
           assigned_reviewer_id: string | null
+          client_request_id: string | null
           contact_email: string | null
           contact_phone: string
           created_at: string
@@ -595,6 +596,7 @@ export type Database = {
           applicant_dob?: string | null
           applicant_name: string
           assigned_reviewer_id?: string | null
+          client_request_id?: string | null
           contact_email?: string | null
           contact_phone: string
           created_at?: string
@@ -620,6 +622,7 @@ export type Database = {
           applicant_dob?: string | null
           applicant_name?: string
           assigned_reviewer_id?: string | null
+          client_request_id?: string | null
           contact_email?: string | null
           contact_phone?: string
           created_at?: string
@@ -1246,6 +1249,8 @@ export type Database = {
         Row: {
           alt_en: string
           alt_hi: string | null
+          approved_at: string | null
+          approved_by: string | null
           bucket_id: string
           byte_size: number
           caption_en: string | null
@@ -1258,6 +1263,8 @@ export type Database = {
           id: string
           mime_type: string
           object_key: string
+          original_bucket_id: string | null
+          original_object_key: string | null
           school_id: string
           sha256: string | null
           status: string
@@ -1273,6 +1280,8 @@ export type Database = {
         Insert: {
           alt_en?: string
           alt_hi?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
           bucket_id: string
           byte_size: number
           caption_en?: string | null
@@ -1285,6 +1294,8 @@ export type Database = {
           id?: string
           mime_type: string
           object_key: string
+          original_bucket_id?: string | null
+          original_object_key?: string | null
           school_id: string
           sha256?: string | null
           status?: string
@@ -1299,6 +1310,8 @@ export type Database = {
         Update: {
           alt_en?: string
           alt_hi?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
           bucket_id?: string
           byte_size?: number
           caption_en?: string | null
@@ -1311,6 +1324,8 @@ export type Database = {
           id?: string
           mime_type?: string
           object_key?: string
+          original_bucket_id?: string | null
+          original_object_key?: string | null
           school_id?: string
           sha256?: string | null
           status?: string
@@ -1323,6 +1338,13 @@ export type Database = {
           year_label?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "cms_media_assets_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "cms_media_assets_school_id_fkey"
             columns: ["school_id"]
@@ -2386,7 +2408,10 @@ export type Database = {
           id: string
           internal_note: string | null
           reference_code: string
+          resume_bytes: number | null
+          resume_mime: string | null
           resume_object_key: string | null
+          resume_sha256: string | null
           reviewed_by: string | null
           school_id: string
           status: string
@@ -2404,7 +2429,10 @@ export type Database = {
           id?: string
           internal_note?: string | null
           reference_code: string
+          resume_bytes?: number | null
+          resume_mime?: string | null
           resume_object_key?: string | null
+          resume_sha256?: string | null
           reviewed_by?: string | null
           school_id: string
           status?: string
@@ -2421,7 +2449,10 @@ export type Database = {
           id?: string
           internal_note?: string | null
           reference_code?: string
+          resume_bytes?: number | null
+          resume_mime?: string | null
           resume_object_key?: string | null
+          resume_sha256?: string | null
           reviewed_by?: string | null
           school_id?: string
           status?: string
@@ -4752,7 +4783,10 @@ export type Database = {
       }
       store_orders: {
         Row: {
+          cancelled_at: string | null
           created_at: string
+          fulfilled_at: string | null
+          fulfilled_by: string | null
           id: string
           idempotency_key: string
           note: string | null
@@ -4766,7 +4800,10 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          cancelled_at?: string | null
           created_at?: string
+          fulfilled_at?: string | null
+          fulfilled_by?: string | null
           id?: string
           idempotency_key: string
           note?: string | null
@@ -4779,7 +4816,10 @@ export type Database = {
           version?: number
         }
         Update: {
+          cancelled_at?: string | null
           created_at?: string
+          fulfilled_at?: string | null
+          fulfilled_by?: string | null
           id?: string
           idempotency_key?: string
           note?: string | null
@@ -4792,6 +4832,13 @@ export type Database = {
           version?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "store_orders_fulfilled_by_fkey"
+            columns: ["fulfilled_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "store_orders_profile_id_fkey"
             columns: ["profile_id"]
@@ -5452,6 +5499,14 @@ export type Database = {
         }
         Returns: Json
       }
+      cancel_visit_booking: {
+        Args: {
+          p_cancel_token_hash: string
+          p_reference_code: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       convert_application_to_student: {
         Args: {
           p_actor_profile_id: string
@@ -5460,6 +5515,14 @@ export type Database = {
           p_effective_from: string
           p_school_id: string
           p_section_id: string
+        }
+        Returns: Json
+      }
+      fulfil_store_order: {
+        Args: {
+          p_actor_profile_id: string
+          p_order_id: string
+          p_school_id: string
         }
         Returns: Json
       }
@@ -5480,12 +5543,56 @@ export type Database = {
           school_id: string
         }[]
       }
+      get_open_admission_intakes: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          academic_year_code: string
+          academic_year_id: string
+          application_fee_paise: number
+          capacity_state: string
+          class_id: string
+          class_name: string
+          closes_at: string
+          eligibility: string
+          fee_summary: string
+          id: string
+          opens_at: string
+          payable_on_apply: boolean
+          required_docs: Json
+          school_id: string
+          seats_available: number
+          waitlist_enabled: boolean
+        }[]
+      }
+      mutate_application_family_action: {
+        Args: {
+          p_action: string
+          p_note: string
+          p_reference_code: string
+          p_school_id: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
       offer_application_seat: {
         Args: {
           p_actor_profile_id: string
           p_application_id: string
           p_expires_at: string
           p_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      publish_page_revision: {
+        Args: {
+          p_actor_profile_id: string
+          p_expected_page_version: number
+          p_expire_at: string
+          p_page_id: string
+          p_publish_at: string
+          p_review_note: string
+          p_revision_id: string
           p_school_id: string
         }
         Returns: Json
@@ -5526,6 +5633,16 @@ export type Database = {
         }
         Returns: Json
       }
+      replace_application_access_token: {
+        Args: {
+          p_actor_profile_id: string
+          p_application_id: string
+          p_expires_at: string
+          p_new_token_hash: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       reserve_store_order: {
         Args: {
           p_idempotency_key: string
@@ -5540,6 +5657,42 @@ export type Database = {
       revoke_my_other_sessions: {
         Args: Record<PropertyKey, never>
         Returns: undefined
+      }
+      submit_admission_application: {
+        Args: {
+          p_applicant_dob: string
+          p_applicant_name: string
+          p_client_request_id: string
+          p_contact_email: string
+          p_contact_phone: string
+          p_guardian_name: string
+          p_intake_id: string
+          p_payload: Json
+          p_reference_code: string
+          p_school_id: string
+          p_token_expires_at: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
+      upsert_admission_intake_and_quota: {
+        Args: {
+          p_academic_year_id: string
+          p_actor_profile_id: string
+          p_application_fee_paise: number
+          p_class_id: string
+          p_closes_at: string
+          p_eligibility: string
+          p_fee_summary: string
+          p_opens_at: string
+          p_payable_on_apply: boolean
+          p_required_docs: Json
+          p_school_id: string
+          p_status: string
+          p_total_seats: number
+          p_waitlist_enabled: boolean
+        }
+        Returns: Json
       }
     }
     Enums: {
