@@ -15,7 +15,7 @@ import { getSchoolTodayIso } from "@/lib/school";
 export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
-const { computeTrialDaySummary, sanitizeCsvCell } = financeDomain;
+const { computeAgeingBucket, formatJournalLineCsvRow } = financeDomain;
 
 const OpsSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("open_cash_session"), openingPaise: z.number().int().nonnegative() }),
@@ -40,6 +40,30 @@ const OpsSchema = z.discriminatedUnion("action", [
     cashSessionId: z.string().uuid(),
     amountPaise: z.number().int().nonnegative(),
     note: z.string().trim().max(300).optional(),
+  }),
+  z.object({
+    action: z.literal("record_cash_deposit"),
+    cashSessionId: z.string().uuid().optional().nullable(),
+    depositDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    amountPaise: z.number().int().positive(),
+    bankSlipRef: z.string().trim().min(3).max(64),
+    note: z.string().trim().max(240).optional(),
+  }),
+  z.object({
+    action: z.literal("verify_cash_deposit"),
+    depositId: z.string().uuid(),
+    decision: z.enum(["verify", "reject"]),
+  }),
+  z.object({
+    action: z.literal("propose_opening_balance"),
+    effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    openingCashPaise: z.number().int().nonnegative(),
+    openingBankPaise: z.number().int().nonnegative(),
+    reason: z.string().trim().min(5).max(300),
+  }),
+  z.object({
+    action: z.literal("approve_opening_balance"),
+    openingBalanceId: z.string().uuid(),
   }),
   z.object({
     action: z.literal("record_cheque"),
@@ -126,9 +150,12 @@ const OpsSchema = z.discriminatedUnion("action", [
     periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     periodType: z.enum(["day", "month"]).default("day"),
-    openingPaise: z.number().int().nonnegative().default(0),
-    countedClosingPaise: z.number().int().nonnegative().optional(),
-    note: z.string().trim().max(300).optional(),
+    cashCountApplicable: z.boolean().default(true),
+    cashCountNaReason: z.string().trim().max(300).optional(),
+    // Strict: NO silent default! Missing count stays undefined/null so DB rejects active cash days.
+    countedClosingPaise: z.number().int().nonnegative().nullable().optional(),
+    bankReconciliationRef: z.string().trim().max(120).optional(),
+    note: z.string().trim().max(400).optional(),
   }),
   z.object({
     action: z.literal("reopen_period"),
@@ -146,95 +173,312 @@ export async function GET(request: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const db = asFinanceClient(guard.routeCtx.supabase);
-  const exportFormat = request.nextUrl.searchParams.get("export");
   const todayIso = getSchoolTodayIso();
+  const exportFormat = request.nextUrl.searchParams.get("export");
+  const periodStart = request.nextUrl.searchParams.get("periodStart") || todayIso;
+  const periodEnd = request.nextUrl.searchParams.get("periodEnd") || periodStart;
+  const academicYearId = request.nextUrl.searchParams.get("academicYearId") || null;
 
-  const [payR, revR, refR, sessR, chqR, vchR, budR, perR, jLinesR, jEntriesR] = await Promise.all([
-    db.from("payments").select("id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at").eq("school_id", guard.schoolId),
-    db.from("reversals").select("id, payment_id, amount_paise, reason, status, posted_at, created_by, approved_by").eq("school_id", guard.schoolId).order("requested_at", { ascending: false }).limit(50),
-    db.from("refunds").select("id, payment_id, amount_paise, reason, status, requested_by, approved_by, debit_confirmed_by, bank_debit_ref, bank_debited_at").eq("school_id", guard.schoolId).order("requested_at", { ascending: false }).limit(50),
-    db.from("cash_sessions").select("id, session_date, cashier_profile_id, opening_paise, expected_closing_paise, counted_closing_paise, variance_paise, status, handover_received_by").eq("school_id", guard.schoolId).order("opened_at", { ascending: false }).limit(20),
-    db.from("cheque_instruments").select("id, cheque_number_masked, bank_name, cheque_date, amount_paise, status, payment_id, receipt_id").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(30),
-    db.from("expense_vouchers").select("id, voucher_no, budget_head, payee_name, amount_paise, expense_date, status, created_by, approved_by").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(40),
-    db.from("budgets").select("id, budget_head, label, allocated_paise").eq("school_id", guard.schoolId),
-    db.from("close_periods").select("id, period_start, period_end, period_type, opening_paise, closing_paise, unexplained_variance_paise, status, closed_at, reopen_reason").eq("school_id", guard.schoolId).order("period_start", { ascending: false }).limit(30),
-    db.from("journal_lines").select("account_code, debit_paise, credit_paise").eq("school_id", guard.schoolId),
-    db.from("journal_entries").select("id, entry_ref, source_type, posted_date, settled_date, memo").eq("school_id", guard.schoolId).order("posted_at", { ascending: false }).limit(50),
-  ]);
-
-  const byMode = { cash: 0, bank_transfer: 0, upi: 0, cheque: 0 };
-  for (const p of (payR.data ?? []) as Array<{ mode: keyof typeof byMode; amount_paise: number }>) {
-    if (p.mode in byMode) byMode[p.mode] += Number(p.amount_paise ?? 0);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart) || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd) || periodEnd < periodStart) {
+    return privateJson(
+      errorEnvelope({ code: "INVALID_PERIOD", message: "Choose a valid start and end date.", requestId: guard.requestId }),
+      422,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
-  const postedReversals = ((revR.data ?? []) as Array<{ status: string; amount_paise: number }>)
-    .filter((r) => r.status === "posted")
-    .reduce((s, r) => s + Number(r.amount_paise ?? 0), 0);
-  const refundedDebits = ((refR.data ?? []) as Array<{ status: string; amount_paise: number }>)
-    .filter((r) => r.status === "refunded")
-    .reduce((s, r) => s + Number(r.amount_paise ?? 0), 0);
-  const paidExpenses = ((vchR.data ?? []) as Array<{ status: string; amount_paise: number }>)
-    .filter((v) => v.status === "posted")
-    .reduce((s, v) => s + Number(v.amount_paise ?? 0), 0);
 
-  const totalDebit = ((jLinesR.data ?? []) as Array<{ debit_paise: number }>).reduce((s, l) => s + Number(l.debit_paise ?? 0), 0);
-  const totalCredit = ((jLinesR.data ?? []) as Array<{ credit_paise: number }>).reduce((s, l) => s + Number(l.credit_paise ?? 0), 0);
-
-  const trialDay = computeTrialDaySummary({
-    openingPaise: 0,
-    cashCollectionsPaise: byMode.cash,
-    bankCollectionsPaise: byMode.bank_transfer,
-    upiCollectionsPaise: byMode.upi,
-    chequeCollectionsPaise: byMode.cheque,
-    reversalsPaise: postedReversals,
-    refundsDebitedPaise: refundedDebits,
-    expensesPaidPaise: paidExpenses,
-  });
-
+  // C5: Complete paginated journal-line CSV export (zero 50-row truncation, UTF-8 BOM, formula-safe!)
   if (exportFormat === "journal_csv") {
-    const rows = [
-      ["entry_ref", "source_type", "posted_date", "settled_date", "memo"],
-      ...((jEntriesR.data ?? []) as Array<Record<string, unknown>>).map((e) => [
-        sanitizeCsvCell(e.entry_ref),
-        sanitizeCsvCell(e.source_type),
-        sanitizeCsvCell(e.posted_date),
-        sanitizeCsvCell(e.settled_date ?? ""),
-        sanitizeCsvCell(e.memo ?? ""),
-      ]),
-    ]
-      .map((r) => r.join(","))
-      .join("\r\n");
+    const csvLines: string[] = [
+      "account_code,entry_ref,source_type,posted_date,settled_date,debit_inr,credit_inr,debit_paise,credit_paise,currency,memo",
+    ];
+    const pageSize = 500;
+    let offset = 0;
+    for (;;) {
+      const { data: batch, error: jErr } = await db
+        .from("journal_lines")
+        .select(
+          "id, account_code, debit_paise, credit_paise, journal_entries!inner(entry_ref, source_type, posted_date, settled_date, memo)"
+        )
+        .eq("school_id", guard.schoolId)
+        .gte("journal_entries.posted_date", periodStart)
+        .lte("journal_entries.posted_date", periodEnd)
+        .order("id", { ascending: true })
+        .range(offset, offset + pageSize - 1);
 
-    return new Response(rows, {
+      if (jErr) {
+        return privateJson(
+          errorEnvelope({ code: "EXPORT_FAILED", message: "Unable to complete journal export. Please try again.", requestId: guard.requestId }),
+          503,
+          guard.requestId,
+          guard.routeCtx
+        );
+      }
+
+      const rows = (batch ?? []) as Array<{
+        id: string;
+        account_code: string;
+        debit_paise: number;
+        credit_paise: number;
+        journal_entries: {
+          entry_ref: string;
+          source_type: string;
+          posted_date: string;
+          settled_date: string | null;
+          memo: string | null;
+        } | Array<{
+          entry_ref: string;
+          source_type: string;
+          posted_date: string;
+          settled_date: string | null;
+          memo: string | null;
+        }>;
+      }>;
+
+      for (const r of rows) {
+        const je = Array.isArray(r.journal_entries) ? r.journal_entries[0] : r.journal_entries;
+        if (!je) continue;
+        csvLines.push(
+          formatJournalLineCsvRow({
+            accountCode: r.account_code,
+            entryRef: je.entry_ref,
+            sourceType: je.source_type,
+            postedDate: je.posted_date,
+            settledDate: je.settled_date,
+            debitPaise: Number(r.debit_paise ?? 0),
+            creditPaise: Number(r.credit_paise ?? 0),
+            memo: je.memo ?? "",
+          })
+        );
+      }
+
+      if (rows.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return new Response(`\uFEFF${csvLines.join("\r\n")}`, {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="skp-journal-${todayIso}.csv"`,
+        "Content-Disposition": `attachment; filename="skp-journal-lines-${periodStart}-to-${periodEnd}.csv"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
   }
 
+  // C1: Single authoritative PostgreSQL aggregation (zero JS capping, real error propagation!)
+  const [
+    sumR,
+    revR,
+    refR,
+    sessR,
+    chqR,
+    vchR,
+    budR,
+    perR,
+    revHistR,
+    depR,
+    obR,
+    ayR,
+    debtorSelR,
+    openInvR,
+    recentPayR,
+    vpR,
+    allCreditsR,
+  ] = await Promise.all([
+    db.rpc("finance_period_summary", {
+      p_school_id: guard.schoolId,
+      p_period_start: periodStart,
+      p_period_end: periodEnd,
+      p_branch_id: null,
+      p_academic_year_id: academicYearId,
+    }),
+    db
+      .from("reversals")
+      .select("id, payment_id, amount_paise, reason, status, posted_at, created_by, approved_by, reversal_allocations(invoice_id, amount_paise)")
+      .eq("school_id", guard.schoolId)
+      .order("requested_at", { ascending: false })
+      .limit(50),
+    db
+      .from("refunds")
+      .select("id, payment_id, amount_paise, reason, status, requested_by, approved_by, debit_confirmed_by, bank_debit_ref, bank_debited_at, unapplied_credit_only")
+      .eq("school_id", guard.schoolId)
+      .order("requested_at", { ascending: false })
+      .limit(50),
+    db
+      .from("cash_sessions")
+      .select("id, session_date, cashier_profile_id, opening_paise, expected_closing_paise, counted_closing_paise, variance_paise, variance_note, status, handover_received_by")
+      .eq("school_id", guard.schoolId)
+      .order("opened_at", { ascending: false })
+      .limit(30),
+    db
+      .from("cheque_instruments")
+      .select("id, debtor_id, cheque_number_masked, bank_name, cheque_date, amount_paise, status, payment_id, receipt_id, bounce_reason")
+      .eq("school_id", guard.schoolId)
+      .order("created_at", { ascending: false })
+      .limit(40),
+    db
+      .from("expense_vouchers")
+      .select("id, voucher_no, budget_head, payee_name, description, amount_paise, expense_date, status, created_by, approved_by")
+      .eq("school_id", guard.schoolId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    db.from("budgets").select("id, academic_year_id, budget_head, label, allocated_paise").eq("school_id", guard.schoolId),
+    db
+      .from("close_periods")
+      .select("id, period_start, period_end, period_type, status, revision_no, opening_cash_paise, opening_bank_paise, expected_cash_paise, counted_cash_paise, closing_cash_paise, closing_bank_paise, opening_paise, closing_paise, unexplained_variance_paise, cash_count_applicable, cash_count_na_reason, bank_reconciliation_ref, closed_at, reopen_reason")
+      .eq("school_id", guard.schoolId)
+      .order("period_start", { ascending: false })
+      .limit(40),
+    db
+      .from("close_period_revisions")
+      .select("id, period_start, period_end, period_type, revision_no, action, expected_cash_paise, counted_cash_paise, cash_variance_paise, closing_cash_paise, closing_bank_paise, explanation, recorded_at")
+      .eq("school_id", guard.schoolId)
+      .order("recorded_at", { ascending: false })
+      .limit(50),
+    db
+      .from("cash_bank_deposits")
+      .select("id, cash_session_id, deposit_date, amount_paise, bank_slip_ref_masked, status, deposited_by, verified_by, note")
+      .eq("school_id", guard.schoolId)
+      .order("created_at", { ascending: false })
+      .limit(30),
+    db
+      .from("opening_balances")
+      .select("id, effective_date, opening_cash_paise, opening_bank_paise, reason, status, created_by, approved_by")
+      .eq("school_id", guard.schoolId)
+      .order("effective_date", { ascending: false })
+      .limit(20),
+    db.from("academic_years").select("id, code, is_active").eq("school_id", guard.schoolId).order("starts_on", { ascending: false }),
+    // Human-readable selectors for C3 operations screens (zero UUID typing!)
+    db
+      .from("debtor_accounts")
+      .select("id, student_id, students(full_name, admission_no)")
+      .eq("school_id", guard.schoolId)
+      .not("student_id", "is", null)
+      .limit(200),
+    db
+      .from("invoices")
+      .select("id, debtor_id, period_label, description, due_date, total_paise, concession_paise, state, billing_key")
+      .eq("school_id", guard.schoolId)
+      .neq("state", "void")
+      .order("due_date", { ascending: true })
+      .limit(300),
+    db
+      .from("payments")
+      .select("id, debtor_id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked, payment_allocations(invoice_id, amount_paise), receipts(id, series, serial, snapshot)")
+      .eq("school_id", guard.schoolId)
+      .order("posted_at", { ascending: false })
+      .limit(100),
+    db.from("vendor_payments").select("voucher_id, amount_paise, expense_vouchers(budget_head)").eq("school_id", guard.schoolId),
+    db.from("bank_credits").select("id, original_ref, amount_paise, settled_at, exception_state").eq("school_id", guard.schoolId).eq("exception_state", "unmatched").limit(100),
+  ]);
+
+  if (sumR.error) {
+    const mapped = mapFinanceRpcError(sumR.error);
+    return privateJson(
+      errorEnvelope({ code: mapped.code, message: mapped.message, requestId: guard.requestId }),
+      mapped.status,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const summary = (sumR.data ?? {}) as Record<string, unknown>;
+  const byMode = (summary.grossByMethodPaise ?? { cash: 0, bank_transfer: 0, upi: 0, cheque: 0 }) as {
+    cash: number;
+    bank_transfer: number;
+    upi: number;
+    cheque: number;
+  };
+
+  // Ageing buckets across currently open/partial invoices (real DB rows — never fake ₹0!)
+  const openInvs = (openInvR.data ?? []) as Array<{
+    id: string;
+    debtor_id: string;
+    period_label: string | null;
+    description: string | null;
+    due_date: string;
+    total_paise: number;
+    concession_paise: number;
+    state: string;
+  }>;
+  const ageingBucketsPaise: Record<string, number> = { current: 0, "1-30d": 0, "31-60d": 0, "61-90d": 0, "90+d": 0 };
+  let totalOutstandingPaise = 0;
+  for (const inv of openInvs) {
+    if (inv.state === "paid") continue;
+    const estDue = Math.max(0, Number(inv.total_paise) - Number(inv.concession_paise ?? 0));
+    const bucket = computeAgeingBucket(inv.due_date, todayIso);
+    ageingBucketsPaise[bucket] = (ageingBucketsPaise[bucket] ?? 0) + estDue;
+    totalOutstandingPaise += estDue;
+  }
+
+  // Budget variance (allocated vs actually paid by head)
+  const spentByHead = new Map<string, number>();
+  for (const vp of (vpR.data ?? []) as unknown as Array<{ amount_paise: number; expense_vouchers?: { budget_head: string } | Array<{ budget_head: string }> }>) {
+    const ev = Array.isArray(vp.expense_vouchers) ? vp.expense_vouchers[0] : vp.expense_vouchers;
+    if (!ev?.budget_head) continue;
+    spentByHead.set(ev.budget_head, (spentByHead.get(ev.budget_head) ?? 0) + Number(vp.amount_paise ?? 0));
+  }
+  const budgetVariance = ((budR.data ?? []) as Array<{ id: string; budget_head: string; label: string; allocated_paise: number }>).map((b) => {
+    const paid = spentByHead.get(b.budget_head) ?? 0;
+    return { ...b, paid_paise: paid, remaining_paise: Number(b.allocated_paise) - paid };
+  });
+
+  // Backwards-compatible trialDay object populated strictly from authoritative Postgres summary!
+  const trialDay = {
+    openingPaise: Number(summary.openingTotalPaise ?? 0),
+    openingCashPaise: Number(summary.openingCashPaise ?? 0),
+    openingBankPaise: Number(summary.openingBankPaise ?? 0),
+    grossCollectionsPaise: Number(summary.grossCollectionsPaise ?? 0),
+    netCollectionsPaise: Number(summary.netCollectionsPaise ?? 0),
+    reversalsPaise: Number(summary.reversalsPaise ?? 0),
+    refundsDebitedPaise: Number(summary.refundsDebitedPaise ?? 0),
+    expensesPaidPaise: Number(summary.expensesPaidPaise ?? 0),
+    expectedCashPaise: Number(summary.expectedCashPaise ?? 0),
+    expectedBankPaise: Number(summary.expectedBankPaise ?? 0),
+    expectedClosingPaise: Number(summary.expectedTotalFundsPaise ?? 0),
+    variancePaise: Number((summary.existingClose as { unexplained_variance_paise?: number } | null)?.unexplained_variance_paise ?? 0),
+  };
+
   return privateJson(
     {
       success: true,
       requestId: guard.requestId,
       asOfDateIst: todayIso,
+      periodStart,
+      periodEnd,
+      refreshedAt: new Date().toISOString(),
       report: {
         byModePaise: byMode,
+        summary,
         trialDay,
-        journalTotalDebitPaise: totalDebit,
-        journalTotalCreditPaise: totalCredit,
-        journalImbalancePaise: totalDebit - totalCredit,
+        journalTotalDebitPaise: Number(summary.journalTotalDebitPaise ?? 0),
+        journalTotalCreditPaise: Number(summary.journalTotalCreditPaise ?? 0),
+        journalImbalancePaise: Number(summary.journalImbalancePaise ?? 0),
+        ageingBucketsPaise,
+        totalOutstandingPaise,
+        unmatchedCreditsCount: (allCreditsR.data ?? []).length,
+        budgetVariance,
       },
       cashSessions: sessR.data ?? [],
+      cashBankDeposits: depR.data ?? [],
+      openingBalances: obR.data ?? [],
       cheques: chqR.data ?? [],
       reversals: revR.data ?? [],
       refunds: refR.data ?? [],
       vouchers: vchR.data ?? [],
       budgets: budR.data ?? [],
       closePeriods: perR.data ?? [],
-      recentJournalEntries: jEntriesR.data ?? [],
+      closePeriodRevisions: revHistR.data ?? [],
+      unmatchedCredits: allCreditsR.data ?? [],
+      selectors: {
+        academicYears: ayR.data ?? [],
+        debtors: debtorSelR.data ?? [],
+        invoices: openInvs,
+        payments: recentPayR.data ?? [],
+      },
     },
     200,
     guard.requestId,
@@ -252,7 +496,12 @@ export async function POST(request: NextRequest) {
 
   const parsed = OpsSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return privateJson(errorEnvelope({ code: "VALIDATION_FAILED", message: "Check operation details.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
+    return privateJson(
+      errorEnvelope({ code: "VALIDATION_FAILED", message: "Check operation details.", requestId: guard.requestId }),
+      422,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
 
   const db = asFinanceClient(guard.routeCtx.supabase);
@@ -276,6 +525,31 @@ export async function POST(request: NextRequest) {
       p_note: d.note || null,
       p_idempotency_key: d.idempotencyKey,
       p_payload_digest: digest,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "verify_cash_deposit") {
+    const { data, error } = await db.rpc("finance_verify_cash_deposit", {
+      p_school_id: guard.schoolId,
+      p_deposit_id: d.depositId,
+      p_action: d.decision,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "approve_opening_balance") {
+    const { data, error } = await db.rpc("finance_approve_opening_balance", {
+      p_school_id: guard.schoolId,
+      p_opening_balance_id: d.openingBalanceId,
     });
     if (error) {
       const m = mapFinanceRpcError(error);
@@ -346,25 +620,63 @@ export async function POST(request: NextRequest) {
     return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
   }
 
-  if (d.action === "close_period" || d.action === "reopen_period") {
-    const { data: paySum } = await admin.from("payments").select("amount_paise").eq("school_id", guard.schoolId);
-    const gross = ((paySum ?? []) as Array<{ amount_paise: number }>).reduce((s, r) => s + Number(r.amount_paise ?? 0), 0);
-    const opening = d.action === "close_period" ? d.openingPaise : 0;
-    const expected = opening + gross;
-    const counted = d.action === "close_period" ? d.countedClosingPaise ?? expected : expected;
-
-    const { data, error } = await db.rpc("finance_close_or_reopen_period", {
+  if (d.action === "record_vendor_payment") {
+    const { data, error } = await db.rpc("finance_record_vendor_payment", {
       p_school_id: guard.schoolId,
-      p_action: d.action === "close_period" ? "close" : "reopen",
-      p_period_start: d.action === "close_period" ? d.periodStart : todayIso,
-      p_period_end: d.action === "close_period" ? d.periodEnd : todayIso,
-      p_period_type: d.action === "close_period" ? d.periodType : "day",
-      p_opening_paise: opening,
-      p_closing_paise: counted,
-      p_unexplained_variance_paise: counted - expected,
-      p_snapshot: { openingPaise: opening, grossCollectionsPaise: gross, expectedClosingPaise: expected, countedClosingPaise: counted },
-      p_reopen_id: d.action === "reopen_period" ? d.periodId : null,
-      p_reason: d.action === "reopen_period" ? d.reason : d.note || null,
+      p_voucher_id: d.voucherId,
+      p_mode: d.mode,
+      p_external_ref_masked: `••••${d.externalRef.slice(-4)}`,
+      p_paid_date: d.paidDate,
+      p_amount_paise: d.amountPaise,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  // C1: DB-authoritative close & reopen (ignores any client-supplied totals or variances!)
+  if (d.action === "close_period") {
+    const { data, error } = await db.rpc("finance_close_period_v2", {
+      p_school_id: guard.schoolId,
+      p_period_start: d.periodStart,
+      p_period_end: d.periodEnd,
+      p_period_type: d.periodType,
+      p_branch_id: null,
+      p_cash_count_applicable: d.cashCountApplicable,
+      p_cash_count_na_reason: d.cashCountNaReason || null,
+      p_counted_cash_paise: d.countedClosingPaise ?? null,
+      p_bank_reconciliation_ref: d.bankReconciliationRef || null,
+      p_explanation: d.note || null,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    const payload = (data ?? {}) as { closed?: boolean; code?: string; variancePaise?: number; expectedCashPaise?: number; countedCashPaise?: number };
+    if (payload.closed === false) {
+      return privateJson(
+        {
+          success: false,
+          code: payload.code || "CASH_VARIANCE_UNEXPLAINED",
+          message: `Cash count difference of ₹${(Math.abs(payload.variancePaise ?? 0) / 100).toFixed(2)} recorded. Resolve or recount before final close.`,
+          requestId: guard.requestId,
+          result: data,
+        },
+        422,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "reopen_period") {
+    const { data, error } = await db.rpc("finance_reopen_period_v2", {
+      p_school_id: guard.schoolId,
+      p_period_id: d.periodId,
+      p_reason: d.reason,
     });
     if (error) {
       const m = mapFinanceRpcError(error);
@@ -374,6 +686,52 @@ export async function POST(request: NextRequest) {
   }
 
   // Non-posting draft / request actions
+  if (d.action === "propose_opening_balance") {
+    const { data: created, error } = await admin
+      .from("opening_balances")
+      .insert({
+        school_id: guard.schoolId,
+        effective_date: d.effectiveDate,
+        opening_cash_paise: d.openingCashPaise,
+        opening_bank_paise: d.openingBankPaise,
+        reason: d.reason,
+        status: "draft",
+        created_by: actor,
+      })
+      .select("id, effective_date, opening_cash_paise, opening_bank_paise, status")
+      .single();
+    if (error) return privateJson(errorEnvelope({ code: "CREATE_FAILED", message: "Could not save opening balance proposal.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, openingBalance: created }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "record_cash_deposit") {
+    const refHash = await sha256Hex(`${guard.schoolId}:deposit:${d.depositDate}:${d.bankSlipRef.toUpperCase()}`);
+    const { data: created, error } = await admin
+      .from("cash_bank_deposits")
+      .insert({
+        school_id: guard.schoolId,
+        cash_session_id: d.cashSessionId || null,
+        deposit_date: d.depositDate,
+        amount_paise: d.amountPaise,
+        bank_slip_ref_masked: `••••${d.bankSlipRef.slice(-4)}`,
+        bank_slip_ref_hash: refHash,
+        note: d.note || null,
+        status: "pending",
+        deposited_by: actor,
+      })
+      .select("id, deposit_date, amount_paise, bank_slip_ref_masked, status")
+      .single();
+    if (error) {
+      return privateJson(
+        errorEnvelope({ code: error.code === "23505" ? "DUPLICATE_SLIP" : "CREATE_FAILED", message: "Could not record cash deposit slip.", requestId: guard.requestId }),
+        error.code === "23505" ? 409 : 500,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    return privateJson({ success: true, requestId: guard.requestId, deposit: created }, 201, guard.requestId, guard.routeCtx);
+  }
+
   if (d.action === "open_cash_session") {
     const { data: created, error } = await admin
       .from("cash_sessions")
@@ -402,6 +760,14 @@ export async function POST(request: NextRequest) {
       return privateJson(errorEnvelope({ code: "INVALID_SESSION", message: "Open cash session not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
     }
     const variance = d.countedClosingPaise - Number(sess.expected_closing_paise);
+    if (variance !== 0 && !d.varianceNote?.trim()) {
+      return privateJson(
+        errorEnvelope({ code: "VARIANCE_NOTE_REQUIRED", message: "Explain the cash shortage or excess before closing this counter session.", requestId: guard.requestId }),
+        422,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
     await admin
       .from("cash_sessions")
       .update({
@@ -473,9 +839,10 @@ export async function POST(request: NextRequest) {
       .select("id, status, amount_paise")
       .single();
     if (error || !rev) return privateJson(errorEnvelope({ code: "CREATE_FAILED", message: "Could not request reversal.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-    await admin.from("reversal_allocations").insert(
+    const { error: raErr } = await admin.from("reversal_allocations").insert(
       d.allocations.map((a) => ({ school_id: guard.schoolId, reversal_id: rev.id, invoice_id: a.invoiceId, amount_paise: a.amountPaise }))
     );
+    if (raErr) return privateJson(errorEnvelope({ code: "CREATE_FAILED", message: "Could not save reversal allocation lines.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
     return privateJson({ success: true, requestId: guard.requestId, reversal: rev }, 201, guard.requestId, guard.routeCtx);
   }
 
@@ -527,32 +894,6 @@ export async function POST(request: NextRequest) {
     if (v.created_by === actor) return privateJson(errorEnvelope({ code: "SELF_APPROVAL_PROHIBITED", message: "Another person must approve this voucher.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
     await admin.from("expense_vouchers").update({ status: d.decision === "approve" ? "approved" : "rejected", approved_by: actor, approved_at: new Date().toISOString() }).eq("id", v.id);
     return privateJson({ success: true, requestId: guard.requestId, status: d.decision === "approve" ? "approved" : "rejected" }, 200, guard.requestId, guard.routeCtx);
-  }
-
-  if (d.action === "record_vendor_payment") {
-    const { data: v } = await admin.from("expense_vouchers").select("id, payee_name, status, amount_paise").eq("school_id", guard.schoolId).eq("id", d.voucherId).maybeSingle();
-    if (!v || v.status !== "approved") return privateJson(errorEnvelope({ code: "VOUCHER_NOT_APPROVED", message: "Voucher must be approved first.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    const { data: vp } = await admin.from("vendor_payments").insert({
-      school_id: guard.schoolId,
-      voucher_id: v.id,
-      vendor_name: v.payee_name,
-      mode: d.mode,
-      external_ref_masked: `••••${d.externalRef.slice(-4)}`,
-      paid_date: d.paidDate,
-      amount_paise: d.amountPaise,
-      recorded_by: actor,
-    }).select("id").single();
-    await admin.from("expense_vouchers").update({ status: "posted", posted_at: new Date().toISOString() }).eq("id", v.id);
-    const { data: jEntry } = await admin.from("journal_entries").insert({
-      school_id: guard.schoolId, entry_ref: `EXP-${v.id}`, source_type: "vendor_payment", source_id: vp?.id ?? v.id, posted_date: todayIso, settled_date: d.paidDate, memo: `Vendor payment ${v.payee_name}`, posted_by: actor,
-    }).select("id").single();
-    if (jEntry?.id) {
-      await admin.from("journal_lines").insert([
-        { school_id: guard.schoolId, journal_entry_id: jEntry.id, account_code: "OPERATING_EXPENSE", debit_paise: d.amountPaise, credit_paise: 0 },
-        { school_id: guard.schoolId, journal_entry_id: jEntry.id, account_code: d.mode === "cash" ? "CASH_ON_HAND" : "BANK_CLEARING", debit_paise: 0, credit_paise: d.amountPaise },
-      ]);
-    }
-    return privateJson({ success: true, requestId: guard.requestId, vendorPaymentId: vp?.id ?? null }, 201, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "upsert_budget") {

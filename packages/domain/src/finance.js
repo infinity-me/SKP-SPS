@@ -346,32 +346,215 @@ function computeAgeingBucket(dueDateIso, todayIso) {
   return '90+d';
 }
 
+/**
+ * C1: Convert an Asia/Kolkata calendar date range [periodStart, periodEnd] into half-open UTC ISO bounds
+ * `[startUtc, endExclusiveUtc)` so transactions near IST midnight always land on the right school day.
+ */
+function computeIstDayBoundsUtc(periodStartIso, periodEndIso = periodStartIso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(periodStartIso || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(periodEndIso || ''))) {
+    throw new RangeError('Period dates must use YYYY-MM-DD format.');
+  }
+  if (periodEndIso < periodStartIso) {
+    throw new RangeError('Period end date cannot precede start date.');
+  }
+  const startUtc = new Date(`${periodStartIso}T00:00:00+05:30`);
+  const endDate = new Date(`${periodEndIso}T00:00:00+05:30`);
+  const endExclusiveUtc = new Date(endDate.getTime() + 86400000);
+  return {
+    startUtcIso: startUtc.toISOString(),
+    endExclusiveUtcIso: endExclusiveUtc.toISOString(),
+  };
+}
+
+/**
+ * C1: Authoritative separated cash-vs-bank ledger summary.
+ * Never mixes UPI/bank inflows into physical counter cash, and NEVER treats null count as 0 variance!
+ */
 function computeTrialDaySummary({
   openingPaise = 0,
+  openingCashPaise = null,
+  openingBankPaise = 0,
   cashCollectionsPaise = 0,
   bankCollectionsPaise = 0,
   upiCollectionsPaise = 0,
   chequeCollectionsPaise = 0,
   reversalsPaise = 0,
+  reversalsCashPaise = null,
+  reversalsBankPaise = null,
   refundsDebitedPaise = 0,
   expensesPaidPaise = 0,
+  expensesCashPaise = null,
+  expensesBankPaise = null,
+  bankDepositCustodyPaise = 0,
   countedClosingPaise = null,
+  cashCountApplicable = true,
+  cashCountNaReason = null,
 }) {
+  const openCash = openingCashPaise === null ? openingPaise : openingCashPaise;
+  const openBank = openingBankPaise;
+  const revCash = reversalsCashPaise === null ? 0 : reversalsCashPaise;
+  const revBank = reversalsBankPaise === null ? reversalsPaise - revCash : reversalsBankPaise;
+  const expCash = expensesCashPaise === null ? expensesPaidPaise : expensesCashPaise;
+  const expBank = expensesBankPaise === null ? 0 : expensesBankPaise;
+
   const grossCollectionsPaise = cashCollectionsPaise + bankCollectionsPaise + upiCollectionsPaise + chequeCollectionsPaise;
-  const netCollectionsPaise = grossCollectionsPaise - reversalsPaise - refundsDebitedPaise;
-  const expectedClosingPaise = openingPaise + netCollectionsPaise - expensesPaidPaise;
-  const variancePaise = countedClosingPaise === null ? 0 : countedClosingPaise - expectedClosingPaise;
+  const netCollectionsPaise = grossCollectionsPaise - (revCash + revBank) - refundsDebitedPaise;
+  const expectedPhysicalCashPaise = openCash + cashCollectionsPaise - revCash - expCash - bankDepositCustodyPaise;
+  const expectedBankPaise = openBank + bankCollectionsPaise + upiCollectionsPaise + chequeCollectionsPaise - revBank - refundsDebitedPaise - expBank + bankDepositCustodyPaise;
+  const expectedClosingPaise = expectedPhysicalCashPaise + expectedBankPaise;
+
+  const countMissing = cashCountApplicable && (countedClosingPaise === null || countedClosingPaise === undefined);
+  const variancePaise = !cashCountApplicable
+    ? 0
+    : countMissing
+      ? null
+      : countedClosingPaise - expectedPhysicalCashPaise;
+
   return {
-    openingPaise,
+    openingPaise: openCash + openBank,
+    openingCashPaise: openCash,
+    openingBankPaise: openBank,
     grossCollectionsPaise,
+    cashCollectionsPaise,
+    bankCollectionsPaise,
+    upiCollectionsPaise,
+    chequeCollectionsPaise,
     netCollectionsPaise,
-    reversalsPaise,
+    reversalsPaise: revCash + revBank,
+    reversalsCashPaise: revCash,
+    reversalsBankPaise: revBank,
     refundsDebitedPaise,
-    expensesPaidPaise,
+    expensesPaidPaise: expCash + expBank,
+    expensesCashPaise: expCash,
+    expensesBankPaise: expBank,
+    bankDepositCustodyPaise,
+    expectedPhysicalCashPaise,
+    expectedBankPaise,
     expectedClosingPaise,
-    countedClosingPaise,
+    countedClosingPaise: countedClosingPaise === undefined ? null : countedClosingPaise,
+    cashCountApplicable,
+    cashCountNaReason: cashCountApplicable ? null : cashCountNaReason,
+    countMissing,
     variancePaise,
   };
+}
+
+/**
+ * C1: Strict cash-close gate before final period lock.
+ */
+function checkCashCloseEligibility({
+  expectedCashPaise,
+  countedCashPaise,
+  hasCashActivity,
+  cashCountNaReason,
+  explanation,
+}) {
+  if (!hasCashActivity && countedCashPaise === null) {
+    if (!String(cashCountNaReason || '').trim()) {
+      return { ok: false, code: 'CASH_COUNT_NA_REASON_REQUIRED', variancePaise: null };
+    }
+    return { ok: true, cashCountApplicable: false, variancePaise: 0 };
+  }
+  if (countedCashPaise === null || countedCashPaise === undefined) {
+    return { ok: false, code: 'CASH_COUNT_REQUIRED', variancePaise: null };
+  }
+  assertPaise(countedCashPaise, 'countedCashPaise');
+  const variancePaise = countedCashPaise - expectedCashPaise;
+  if (variancePaise !== 0 && !String(explanation || '').trim()) {
+    return { ok: false, code: 'CASH_VARIANCE_UNEXPLAINED', variancePaise };
+  }
+  if (variancePaise !== 0) {
+    return { ok: false, code: 'CASH_VARIANCE_BLOCKED', variancePaise };
+  }
+  return { ok: true, cashCountApplicable: true, variancePaise: 0 };
+}
+
+/**
+ * C2: Stable occurrence code normalization (independent of human display labels!).
+ */
+function normalizeOccurrenceCode(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+}
+
+/**
+ * C2: Determine whether a fee plan item is eligible for a given YYYY-MM billing period
+ * considering frequency, explicit billingMonths, and effective_from/effective_until dates.
+ */
+function isFeeHeadEligibleForPeriod(item, yearMonth, { alreadyBilledOccurrences = new Set(), isFirstEligibleMonth = false } = {}) {
+  const m = String(yearMonth || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) throw new RangeError('yearMonth must be YYYY-MM.');
+  const monthNum = Number(m[2]);
+  const periodStart = `${yearMonth}-01`;
+  const lastDay = new Date(Date.UTC(Number(m[1]), monthNum, 0)).getUTCDate();
+  const periodEnd = `${yearMonth}-${String(lastDay).padStart(2, '0')}`;
+
+  if (item.effectiveFrom && periodEnd < item.effectiveFrom) return { eligible: false, reason: 'before_effective_date' };
+  if (item.effectiveUntil && periodStart > item.effectiveUntil) return { eligible: false, reason: 'after_effective_date' };
+
+  const occCode = normalizeOccurrenceCode(item.occurrenceCode || item.feeHead);
+  if (item.frequency === 'one_time') {
+    const oneTimeKey = `ONETIME:${occCode}`;
+    if (alreadyBilledOccurrences.has(oneTimeKey)) return { eligible: false, reason: 'already_billed_one_time', occurrenceKey: oneTimeKey };
+    if (Array.isArray(item.billingMonths) && item.billingMonths.length > 0 && !item.billingMonths.includes(monthNum)) {
+      return { eligible: false, reason: 'outside_billing_month', occurrenceKey: oneTimeKey };
+    }
+    if (!item.billingMonths?.length && !isFirstEligibleMonth) {
+      return { eligible: false, reason: 'one_time_already_past_first_month', occurrenceKey: oneTimeKey };
+    }
+    return { eligible: true, reason: null, occurrenceKey: oneTimeKey };
+  }
+
+  if (item.frequency === 'annual') {
+    const annualMonths = Array.isArray(item.billingMonths) && item.billingMonths.length > 0 ? item.billingMonths : [4];
+    const annualKey = `ANNUAL:${occCode}`;
+    if (alreadyBilledOccurrences.has(annualKey)) return { eligible: false, reason: 'already_billed_annual', occurrenceKey: annualKey };
+    if (!annualMonths.includes(monthNum)) return { eligible: false, reason: 'outside_annual_month', occurrenceKey: annualKey };
+    return { eligible: true, reason: null, occurrenceKey: annualKey };
+  }
+
+  if (item.frequency === 'quarterly') {
+    const qMonths = Array.isArray(item.billingMonths) && item.billingMonths.length > 0 ? item.billingMonths : [4, 7, 10, 1];
+    if (!qMonths.includes(monthNum)) return { eligible: false, reason: 'outside_quarter_month' };
+    const qKey = `QUARTER:${occCode}:${yearMonth}`;
+    if (alreadyBilledOccurrences.has(qKey)) return { eligible: false, reason: 'already_billed_quarter', occurrenceKey: qKey };
+    return { eligible: true, reason: null, occurrenceKey: qKey };
+  }
+
+  // Monthly
+  const mKey = `MONTH:${occCode}:${yearMonth}`;
+  if (Array.isArray(item.billingMonths) && item.billingMonths.length > 0 && !item.billingMonths.includes(monthNum)) {
+    return { eligible: false, reason: 'outside_monthly_schedule', occurrenceKey: mKey };
+  }
+  if (alreadyBilledOccurrences.has(mKey)) return { eligible: false, reason: 'already_billed_month', occurrenceKey: mKey };
+  return { eligible: true, reason: null, occurrenceKey: mKey };
+}
+
+function formatPaiseDecimal(paise) {
+  const n = BigInt(Math.trunc(Number(paise || 0)));
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  return `${neg ? '-' : ''}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, '0')}`;
+}
+
+function formatJournalLineCsvRow(line) {
+  return [
+    sanitizeCsvCell(line.accountCode),
+    sanitizeCsvCell(line.entryRef),
+    sanitizeCsvCell(line.sourceType),
+    sanitizeCsvCell(line.postedDate),
+    sanitizeCsvCell(line.settledDate || ''),
+    formatPaiseDecimal(line.debitPaise || 0),
+    formatPaiseDecimal(line.creditPaise || 0),
+    String(Math.trunc(Number(line.debitPaise || 0))),
+    String(Math.trunc(Number(line.creditPaise || 0))),
+    'INR',
+    sanitizeCsvCell(line.memo || ''),
+  ].join(',');
 }
 
 module.exports = {
@@ -388,5 +571,11 @@ module.exports = {
   parseBankDate,
   parseBankStatementCsv,
   computeAgeingBucket,
+  computeIstDayBoundsUtc,
   computeTrialDaySummary,
+  checkCashCloseEligibility,
+  normalizeOccurrenceCode,
+  isFeeHeadEligibleForPeriod,
+  formatPaiseDecimal,
+  formatJournalLineCsvRow,
 };

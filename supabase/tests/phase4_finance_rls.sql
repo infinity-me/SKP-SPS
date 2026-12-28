@@ -27,7 +27,8 @@ BEGIN
       'statement_rows', 'bank_credits', 'payment_claims', 'payments', 'payment_allocations',
       'receipts', 'receipt_sequences', 'reversals', 'reversal_allocations', 'refunds',
       'debtor_credit_usages', 'cash_sessions', 'cash_handovers', 'cheque_instruments',
-      'expense_vouchers', 'vendor_payments', 'budgets', 'close_periods', 'journal_entries', 'journal_lines'
+      'expense_vouchers', 'vendor_payments', 'budgets', 'close_periods', 'journal_entries', 'journal_lines',
+      'opening_balances', 'cash_bank_deposits', 'close_period_revisions', 'billing_batch_items'
     )
     AND (
       has_table_privilege('anon', 'public.' || quote_ident(t.tablename), 'SELECT')
@@ -46,7 +47,8 @@ BEGIN
     AND t.tablename IN (
       'invoices', 'payments', 'payment_allocations', 'receipts', 'receipt_sequences',
       'payment_claims', 'bank_credits', 'reversals', 'reversal_allocations', 'refunds',
-      'debtor_credit_usages', 'journal_entries', 'journal_lines', 'close_periods'
+      'debtor_credit_usages', 'journal_entries', 'journal_lines', 'close_periods',
+      'opening_balances', 'cash_bank_deposits', 'close_period_revisions', 'billing_batch_items'
     )
     AND (
       has_table_privilege('authenticated', 'public.' || quote_ident(t.tablename), 'INSERT')
@@ -67,6 +69,26 @@ BEGIN
   END IF;
   IF NOT has_function_privilege('authenticated', 'public.finance_post_verified_claim(uuid,uuid,uuid,integer,text,text,boolean,text,text,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_post_verified_claim!';
+  END IF;
+
+  -- Legacy caller-totals close RPC MUST be revoked from everyone!
+  IF has_function_privilege('authenticated', 'public.finance_close_or_reopen_period(uuid,text,date,date,text,bigint,bigint,bigint,jsonb,uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: legacy finance_close_or_reopen_period must stay revoked from authenticated!';
+  END IF;
+  IF has_function_privilege('anon', 'public.finance_close_period_v2(uuid,date,date,text,uuid,boolean,text,bigint,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: anon can execute finance_close_period_v2!';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.finance_close_period_v2(uuid,date,date,text,uuid,boolean,text,bigint,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_close_period_v2!';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.finance_period_summary(uuid,date,date,uuid,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_period_summary!';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.finance_issue_single_invoice(uuid,uuid,uuid,uuid,uuid,text,date,jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_issue_single_invoice!';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.finance_apply_invoice_adjustment(uuid,uuid,text,bigint,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_apply_invoice_adjustment!';
   END IF;
 
   -- 5. Verify key integrity constraints & unique indexes
@@ -105,5 +127,5 @@ BEGIN
     RAISE NOTICE 'P4_INFO: FKs without exact prefix index (review): %', v_bad;
   END IF;
 
-  RAISE NOTICE 'P4_PASS [1]: Phase 4 finance RLS, least-privilege grants, constraints, and RPC boundaries passed.';
+  RAISE NOTICE 'P4_PASS [1]: Phase 4 finance (000018+000019) RLS, least-privilege grants, constraints, and RPC boundaries passed.';
 END $$;

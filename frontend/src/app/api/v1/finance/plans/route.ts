@@ -1,14 +1,16 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
+import financeDomain from "../../../../../../../packages/domain/src/finance.js";
 import { createPhase3AdminClient } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { requireFinanceApi } from "@/server/finance/guard";
-import { asFinanceClient } from "@/server/finance/db";
+import { asFinanceClient, mapFinanceRpcError } from "@/server/finance/db";
 
 export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
+const { isFeeHeadEligibleForPeriod, normalizeOccurrenceCode } = financeDomain;
 
 const PlanActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -18,11 +20,15 @@ const PlanActionSchema = z.discriminatedUnion("action", [
     label: z.string().trim().min(2).max(120),
     applicableGroup: z.string().trim().max(40).default("all"),
     allowUnappliedCredit: z.boolean().default(false),
+    effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    effectiveUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     items: z
       .array(
         z.object({
           feeHead: z.string().trim().min(2).max(80),
+          occurrenceCode: z.string().trim().min(2).max(48).optional(),
           frequency: z.enum(["one_time", "monthly", "quarterly", "annual"]),
+          billingMonths: z.array(z.number().int().min(1).max(12)).optional(),
           amountPaise: z.number().int().nonnegative(),
           dueNote: z.string().trim().max(120).optional(),
         })
@@ -31,17 +37,27 @@ const PlanActionSchema = z.discriminatedUnion("action", [
       .max(25),
   }),
   z.object({
+    action: z.literal("decide_plan"),
+    feePlanId: z.string().uuid(),
+    decision: z.enum(["submit", "approve", "return", "archive"]),
+    reason: z.string().trim().max(300).optional(),
+  }),
+  z.object({
     action: z.literal("preview_billing"),
     feePlanId: z.string().uuid(),
+    billingMonth: z.string().regex(/^\d{4}-\d{2}$/),
     periodLabel: z.string().trim().min(2).max(40),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    isFirstEligibleMonth: z.boolean().default(false),
   }),
   z.object({
     action: z.literal("issue_billing"),
     feePlanId: z.string().uuid(),
+    billingMonth: z.string().regex(/^\d{4}-\d{2}$/),
     periodLabel: z.string().trim().min(2).max(40),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     batchKey: z.string().trim().min(4).max(100),
+    isFirstEligibleMonth: z.boolean().default(false),
   }),
   z.object({
     action: z.literal("apply_adjustment"),
@@ -61,20 +77,29 @@ export async function GET(request: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const db = asFinanceClient(guard.routeCtx.supabase);
-  const [plansR, batchesR, yearsR, classesR] = await Promise.all([
+  const [plansR, batchesR, yearsR, classesR, invoicesR] = await Promise.all([
     db
       .from("fee_plans")
-      .select("id, academic_year_id, class_id, label, applicable_group, allow_unapplied_credit, revision_no, status, effective_from, effective_until, fee_plan_items(id, fee_head, frequency, amount_paise, due_note, sort_order)")
+      .select(
+        "id, academic_year_id, class_id, label, applicable_group, allow_unapplied_credit, revision_no, status, effective_from, effective_until, review_reason, fee_plan_items(id, fee_head, occurrence_code, frequency, billing_months, amount_paise, due_note, sort_order)"
+      )
       .eq("school_id", guard.schoolId)
       .order("created_at", { ascending: false }),
     db
       .from("billing_batches")
-      .select("id, batch_key, label, period_label, due_date, status, total_targeted, billed_count, skipped_existing_count, total_paise, issued_at")
+      .select("id, batch_key, label, period_label, due_date, status, total_targeted, billed_count, excluded_count, skipped_existing_count, total_paise, summary, issued_at")
       .eq("school_id", guard.schoolId)
       .order("created_at", { ascending: false })
       .limit(30),
     db.from("academic_years").select("id, code, is_active").eq("school_id", guard.schoolId).order("starts_on", { ascending: false }),
     db.from("classes").select("id, name").eq("school_id", guard.schoolId).order("sort_order", { ascending: true }),
+    db
+      .from("invoices")
+      .select("id, billing_key, period_label, description, total_paise, concession_paise, state, due_date")
+      .eq("school_id", guard.schoolId)
+      .neq("state", "void")
+      .order("due_date", { ascending: false })
+      .limit(100),
   ]);
 
   return privateJson(
@@ -85,6 +110,7 @@ export async function GET(request: NextRequest) {
       batches: batchesR.data ?? [],
       academicYears: yearsR.data ?? [],
       classes: classesR.data ?? [],
+      invoices: invoicesR.data ?? [],
     },
     200,
     guard.requestId,
@@ -92,10 +118,21 @@ export async function GET(request: NextRequest) {
   );
 }
 
+interface PlanItemRow {
+  fee_head: string;
+  occurrence_code: string | null;
+  frequency: "one_time" | "monthly" | "quarterly" | "annual";
+  billing_months: number[] | null;
+  amount_paise: number;
+  due_note: string | null;
+  effective_from: string | null;
+  effective_until: string | null;
+}
+
 export async function POST(request: NextRequest) {
   const guard = await requireFinanceApi(
     request,
-    ["fees.generate", "finance.plan.manage"],
+    ["fees.generate", "finance.plan.manage", "finance.destination.approve", "fees.close_period", "fees.refund"],
     { requireAal2: true, requireLiveFinance: true }
   );
   if (!guard.ok) return guard.response;
@@ -110,130 +147,285 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const db = asFinanceClient(guard.routeCtx.supabase);
   const admin = createPhase3AdminClient();
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: guard.requestId }), 503, guard.requestId, guard.routeCtx);
-
   const actor = guard.identity.profile!.id;
+  const d = parsed.data;
 
-  if (parsed.data.action === "create_plan") {
+  // C2: Create strictly as DRAFT (requires independent review -> approval before billing!)
+  if (d.action === "create_plan") {
     const { data: plan, error: pErr } = await admin
       .from("fee_plans")
       .insert({
         school_id: guard.schoolId,
-        academic_year_id: parsed.data.academicYearId,
-        class_id: parsed.data.classId,
-        label: parsed.data.label,
-        applicable_group: parsed.data.applicableGroup,
-        allow_unapplied_credit: parsed.data.allowUnappliedCredit,
-        status: "approved",
+        academic_year_id: d.academicYearId,
+        class_id: d.classId,
+        label: d.label,
+        applicable_group: d.applicableGroup,
+        allow_unapplied_credit: d.allowUnappliedCredit,
+        effective_from: d.effectiveFrom || null,
+        effective_until: d.effectiveUntil || null,
+        status: "draft",
         created_by: actor,
       })
-      .select("id, label, status")
+      .select("id, label, status, version")
       .single();
     if (pErr || !plan) {
       return privateJson(errorEnvelope({ code: "CREATE_FAILED", message: "Could not create fee plan.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
     }
-    await admin.from("fee_plan_items").insert(
-      parsed.data.items.map((it, idx) => ({
+
+    const { error: iErr } = await admin.from("fee_plan_items").insert(
+      d.items.map((it, idx) => ({
         school_id: guard.schoolId,
         fee_plan_id: plan.id,
         fee_head: it.feeHead,
+        occurrence_code: normalizeOccurrenceCode(it.occurrenceCode || it.feeHead),
         frequency: it.frequency,
+        billing_months: it.billingMonths?.length ? it.billingMonths : null,
         amount_paise: it.amountPaise,
         due_note: it.dueNote ?? null,
         sort_order: idx,
       }))
     );
+    if (iErr) {
+      await admin.from("fee_plans").delete().eq("id", plan.id);
+      return privateJson(errorEnvelope({ code: "CREATE_ITEMS_FAILED", message: "Could not save fee plan heads. Draft rolled back.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
+    }
     return privateJson({ success: true, requestId: guard.requestId, plan }, 201, guard.requestId, guard.routeCtx);
   }
 
-  if (parsed.data.action === "apply_adjustment") {
-    const { data: inv } = await admin
-      .from("invoices")
-      .select("id, total_paise, concession_paise, state")
-      .eq("school_id", guard.schoolId)
-      .eq("id", parsed.data.invoiceId)
-      .maybeSingle();
-    if (!inv || inv.state === "void") {
-      return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Eligible invoice not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+  // C2: Maker-checker draft -> in_review -> approved / returned / archived
+  if (d.action === "decide_plan") {
+    const { data, error } = await db.rpc("finance_decide_fee_plan", {
+      p_school_id: guard.schoolId,
+      p_fee_plan_id: d.feePlanId,
+      p_action: d.decision,
+      p_reason: d.reason || null,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
     }
-    const sign = parsed.data.kind === "fine" ? "debit" : "credit";
-    const { data: adj, error: aErr } = await admin
-      .from("invoice_adjustments")
-      .insert({
-        school_id: guard.schoolId,
-        invoice_id: inv.id,
-        kind: parsed.data.kind,
-        sign,
-        amount_paise: parsed.data.amountPaise,
-        reason: parsed.data.reason,
-        status: "applied",
-        created_by: actor,
-        applied_at: new Date().toISOString(),
-      })
-      .select("id, kind, sign, amount_paise, status")
-      .single();
-    if (aErr || !adj) return privateJson(errorEnvelope({ code: "ADJUSTMENT_FAILED", message: "Could not apply adjustment.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-
-    if (sign === "credit") {
-      const nextConc = Math.min(Number(inv.total_paise), Number(inv.concession_paise ?? 0) + parsed.data.amountPaise);
-      await admin.from("invoices").update({ concession_paise: nextConc }).eq("id", inv.id).eq("school_id", guard.schoolId);
-    } else {
-      await admin.from("invoices").update({ total_paise: Number(inv.total_paise) + parsed.data.amountPaise }).eq("id", inv.id).eq("school_id", guard.schoolId);
-    }
-    return privateJson({ success: true, requestId: guard.requestId, adjustment: adj }, 201, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
   }
 
-  // Preview or Issue billing batch (idempotent by billing_key per student + period!)
-  const { data: plan } = await admin
+  // C2: Transactional adjustment RPC (never silently clamps over-adjustments!)
+  if (d.action === "apply_adjustment") {
+    const { data, error } = await db.rpc("finance_apply_invoice_adjustment", {
+      p_school_id: guard.schoolId,
+      p_invoice_id: d.invoiceId,
+      p_kind: d.kind,
+      p_amount_paise: d.amountPaise,
+      p_reason: d.reason,
+    });
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    return privateJson({ success: true, requestId: guard.requestId, adjustment: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  // C2: Shared Policy Calculation for BOTH Preview AND Issue!
+  const { data: plan, error: fpErr } = await admin
     .from("fee_plans")
-    .select("id, academic_year_id, class_id, label, fee_plan_items(fee_head, amount_paise, due_note)")
+    .select(
+      "id, academic_year_id, class_id, label, status, effective_from, effective_until, fee_plan_items(fee_head, occurrence_code, frequency, billing_months, amount_paise, due_note, effective_from, effective_until)"
+    )
     .eq("school_id", guard.schoolId)
-    .eq("id", parsed.data.feePlanId)
+    .eq("id", d.feePlanId)
     .maybeSingle();
 
-  if (!plan) {
+  if (fpErr || !plan) {
     return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Fee plan not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
   }
+  if (d.action === "issue_billing" && !["approved", "published"].includes(plan.status)) {
+    return privateJson(
+      errorEnvelope({ code: "PLAN_NOT_APPROVED", message: "Approve this fee plan (by a second authorised person) before issuing bills.", requestId: guard.requestId }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
 
-  const items = (plan.fee_plan_items ?? []) as Array<{ fee_head: string; amount_paise: number; due_note: string | null }>;
-  const unitTotal = items.reduce((s, x) => s + Number(x.amount_paise ?? 0), 0);
+  const planItems = (plan.fee_plan_items ?? []) as PlanItemRow[];
+  const [yr, mo] = d.billingMonth.split("-").map(Number);
+  const monthStart = `${d.billingMonth}-01`;
+  const monthEnd = `${d.billingMonth}-${String(new Date(Date.UTC(yr, mo, 0)).getUTCDate()).padStart(2, "0")}`;
 
+  // Fetch enrolments active during the billing month (mid-session leavers excluded cleanly!)
   const { data: enrolments } = await admin
     .from("enrolments")
-    .select("student_id")
+    .select("student_id, effective_from, effective_to, status, students(full_name, admission_no, status)")
     .eq("school_id", guard.schoolId)
     .eq("academic_year_id", plan.academic_year_id)
     .eq("class_id", plan.class_id)
-    .eq("status", "active");
+    .lte("effective_from", monthEnd);
 
-  const studentIds = Array.from(new Set((enrolments ?? []).map((e: { student_id: string }) => e.student_id)));
-  const periodSlug = parsed.data.periodLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "-");
+  const activeByStudent = new Map<string, { fullName: string; admissionNo: string; eligible: boolean; excludeReason: string | null }>();
+  for (const e of (enrolments ?? []) as unknown as Array<{
+    student_id: string;
+    effective_from: string;
+    effective_to: string | null;
+    status: string;
+    students?: { full_name: string; admission_no: string; status: string } | Array<{ full_name: string; admission_no: string; status: string }>;
+  }>) {
+    const st = Array.isArray(e.students) ? e.students[0] : e.students;
+    if (e.effective_to && e.effective_to < monthStart) {
+      activeByStudent.set(e.student_id, {
+        fullName: st?.full_name || "Student",
+        admissionNo: st?.admission_no || "",
+        eligible: false,
+        excludeReason: "left_before_period",
+      });
+      continue;
+    }
+    if (e.status !== "active" && e.status !== "promoted") {
+      activeByStudent.set(e.student_id, {
+        fullName: st?.full_name || "Student",
+        admissionNo: st?.admission_no || "",
+        eligible: false,
+        excludeReason: `enrolment_${e.status}`,
+      });
+      continue;
+    }
+    activeByStudent.set(e.student_id, {
+      fullName: st?.full_name || "Student",
+      admissionNo: st?.admission_no || "",
+      eligible: true,
+      excludeReason: null,
+    });
+  }
 
-  const candidateKeys = studentIds.map((sid) => `PLAN-${plan.academic_year_id.slice(0, 8)}-${plan.class_id.slice(0, 8)}-${periodSlug}-${sid}`);
-  const { data: existingInvs } = candidateKeys.length
-    ? await admin.from("invoices").select("billing_key").eq("school_id", guard.schoolId).in("billing_key", candidateKeys)
-    : { data: [] as Array<{ billing_key: string }> };
-  const existingSet = new Set((existingInvs ?? []).map((i) => i.billing_key));
+  const studentIds = Array.from(activeByStudent.keys());
 
-  const toBillIds = studentIds.filter((_, idx) => !existingSet.has(candidateKeys[idx]));
+  // Load existing non-void invoice_lines.occurrence_key for these students (stable identity, immune to label edits!)
+  const { data: exLines } = studentIds.length
+    ? await admin
+        .from("invoice_lines")
+        .select("occurrence_key, invoices!inner(state, academic_year_id, debtor_accounts!inner(student_id))")
+        .eq("school_id", guard.schoolId)
+        .eq("invoices.academic_year_id", plan.academic_year_id)
+        .neq("invoices.state", "void")
+        .not("occurrence_key", "is", null)
+    : { data: [] };
+
+  const billedOccByStudent = new Map<string, Set<string>>();
+  for (const row of (exLines ?? []) as unknown as Array<{
+    occurrence_key: string;
+    invoices?: { debtor_accounts?: { student_id: string } | Array<{ student_id: string }> } | Array<{ debtor_accounts?: { student_id: string } | Array<{ student_id: string }> }>;
+  }>) {
+    const inv = Array.isArray(row.invoices) ? row.invoices[0] : row.invoices;
+    const da = inv && (Array.isArray(inv.debtor_accounts) ? inv.debtor_accounts[0] : inv.debtor_accounts);
+    const sid = da?.student_id;
+    if (!sid || !row.occurrence_key) continue;
+    if (!billedOccByStudent.has(sid)) billedOccByStudent.set(sid, new Set());
+    // Stored occurrence_key format: `<ay8>:<studentId>:<occKey>`, strip prefix to compare canonical head occKey
+    const parts = row.occurrence_key.split(":");
+    billedOccByStudent.get(sid)!.add(parts.slice(2).join(":"));
+  }
+
+  const perStudentPlan: Array<{
+    studentId: string;
+    fullName: string;
+    admissionNo: string;
+    status: "to_bill" | "skipped_existing" | "excluded";
+    reason: string | null;
+    lines: Array<{ feeHead: string; occurrenceKey: string; description: string; amountPaise: number }>;
+    totalPaise: number;
+  }> = [];
+
+  for (const sid of studentIds) {
+    const info = activeByStudent.get(sid)!;
+    if (!info.eligible) {
+      perStudentPlan.push({
+        studentId: sid,
+        fullName: info.fullName,
+        admissionNo: info.admissionNo,
+        status: "excluded",
+        reason: info.excludeReason,
+        lines: [],
+        totalPaise: 0,
+      });
+      continue;
+    }
+
+    const already = billedOccByStudent.get(sid) ?? new Set<string>();
+    const billableLines: Array<{ feeHead: string; occurrenceKey: string; description: string; amountPaise: number }> = [];
+    for (const item of planItems) {
+      const check = isFeeHeadEligibleForPeriod(
+        {
+          feeHead: item.fee_head,
+          occurrenceCode: item.occurrence_code,
+          frequency: item.frequency,
+          billingMonths: item.billing_months,
+          effectiveFrom: item.effective_from || plan.effective_from,
+          effectiveUntil: item.effective_until || plan.effective_until,
+        },
+        d.billingMonth,
+        {
+          alreadyBilledOccurrences: already,
+          isFirstEligibleMonth: d.isFirstEligibleMonth || already.size === 0,
+        }
+      );
+      if (check.eligible && check.occurrenceKey) {
+        const scopedOccKey = `${plan.academic_year_id.slice(0, 8)}:${sid}:${check.occurrenceKey}`;
+        billableLines.push({
+          feeHead: item.fee_head,
+          occurrenceKey: scopedOccKey,
+          description: item.due_note || `${item.fee_head} (${d.periodLabel})`,
+          amountPaise: Number(item.amount_paise ?? 0),
+        });
+      }
+    }
+
+    if (billableLines.length === 0) {
+      perStudentPlan.push({
+        studentId: sid,
+        fullName: info.fullName,
+        admissionNo: info.admissionNo,
+        status: "skipped_existing",
+        reason: "already_billed_or_ineligible_for_month",
+        lines: [],
+        totalPaise: 0,
+      });
+    } else {
+      perStudentPlan.push({
+        studentId: sid,
+        fullName: info.fullName,
+        admissionNo: info.admissionNo,
+        status: "to_bill",
+        reason: null,
+        lines: billableLines,
+        totalPaise: billableLines.reduce((s, l) => s + l.amountPaise, 0),
+      });
+    }
+  }
+
+  const toBill = perStudentPlan.filter((p) => p.status === "to_bill");
+  const skippedExistingCount = perStudentPlan.filter((p) => p.status === "skipped_existing").length;
+  const excludedCount = perStudentPlan.filter((p) => p.status === "excluded").length;
+  const totalToIssuePaise = toBill.reduce((s, p) => s + p.totalPaise, 0);
+
   const preview = {
     feePlanId: plan.id,
-    periodLabel: parsed.data.periodLabel,
-    totalTargeted: studentIds.length,
-    toBillCount: toBillIds.length,
-    skippedExistingCount: studentIds.length - toBillIds.length,
-    unitTotalPaise: unitTotal,
-    totalToIssuePaise: toBillIds.length * unitTotal,
-    heads: items.map((x) => ({ feeHead: x.fee_head, amountPaise: Number(x.amount_paise) })),
+    billingMonth: d.billingMonth,
+    periodLabel: d.periodLabel,
+    totalTargeted: perStudentPlan.length,
+    toBillCount: toBill.length,
+    skippedExistingCount,
+    excludedCount,
+    unitTotalPaise: toBill[0]?.totalPaise ?? 0,
+    totalToIssuePaise,
+    students: perStudentPlan,
   };
 
-  if (parsed.data.action === "preview_billing") {
+  if (d.action === "preview_billing") {
     return privateJson({ success: true, requestId: guard.requestId, preview }, 200, guard.requestId, guard.routeCtx);
   }
 
-  // Issue idempotently (safe re-run skips already billed students via UNIQUE(school_id, billing_key)!)
-  const { data: batch } = await admin
+  // C2: Issue atomically per invoice via user-JWT RPC `finance_issue_single_invoice`!
+  const { data: batch, error: bErr } = await admin
     .from("billing_batches")
     .upsert(
       {
@@ -241,12 +433,13 @@ export async function POST(request: NextRequest) {
         academic_year_id: plan.academic_year_id,
         class_id: plan.class_id,
         fee_plan_id: plan.id,
-        batch_key: parsed.data.batchKey,
-        label: `${plan.label} — ${parsed.data.periodLabel}`,
-        period_label: parsed.data.periodLabel,
-        due_date: parsed.data.dueDate,
+        batch_key: d.batchKey,
+        label: `${plan.label} — ${d.periodLabel}`,
+        period_label: d.periodLabel,
+        due_date: d.dueDate,
         status: "running",
-        total_targeted: studentIds.length,
+        total_targeted: perStudentPlan.length,
+        excluded_count: excludedCount,
         created_by: actor,
       },
       { onConflict: "school_id,batch_key" }
@@ -254,86 +447,110 @@ export async function POST(request: NextRequest) {
     .select("id")
     .single();
 
+  if (bErr || !batch) {
+    return privateJson(errorEnvelope({ code: "BATCH_CREATE_FAILED", message: "Could not start billing batch.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
+  }
+
   let billedCount = 0;
+  let runtimeSkipped = 0;
+  let failedCount = 0;
   let totalIssuedPaise = 0;
-  for (const sid of toBillIds) {
-    let debtorId: string | null = null;
-    const { data: exD } = await admin
-      .from("debtor_accounts")
-      .select("id")
-      .eq("school_id", guard.schoolId)
-      .eq("student_id", sid)
-      .maybeSingle();
-    if (exD) debtorId = exD.id;
-    else {
-      const { data: newD } = await admin
-        .from("debtor_accounts")
-        .insert({ school_id: guard.schoolId, student_id: sid })
-        .select("id")
-        .single();
-      debtorId = newD?.id ?? null;
+
+  for (const s of toBill) {
+    const batchOccKey = s.lines.map((l) => l.occurrenceKey).join("|").slice(0, 120);
+    const { data: rpcRes, error: rpcErr } = await db.rpc("finance_issue_single_invoice", {
+      p_school_id: guard.schoolId,
+      p_batch_id: batch.id,
+      p_student_id: s.studentId,
+      p_academic_year_id: plan.academic_year_id,
+      p_fee_plan_id: plan.id,
+      p_period_label: d.periodLabel,
+      p_due_date: d.dueDate,
+      p_lines: s.lines,
+    });
+
+    if (rpcErr) {
+      failedCount++;
+      await admin.from("billing_batch_items").upsert(
+        {
+          school_id: guard.schoolId,
+          batch_id: batch.id,
+          student_id: s.studentId,
+          occurrence_key: batchOccKey,
+          status: "failed",
+          amount_paise: s.totalPaise,
+          error_code: rpcErr.code || "RPC_ERROR",
+          error_message: rpcErr.message.slice(0, 240),
+          attempt_count: 1,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "school_id,batch_id,student_id,occurrence_key" }
+      );
+      continue;
     }
-    if (!debtorId) continue;
 
-    const bKey = `PLAN-${plan.academic_year_id.slice(0, 8)}-${plan.class_id.slice(0, 8)}-${periodSlug}-${sid}`;
-    const { data: inv, error: invErr } = await admin
-      .from("invoices")
-      .insert({
-        school_id: guard.schoolId,
-        debtor_id: debtorId,
-        academic_year_id: plan.academic_year_id,
-        billing_batch_id: batch?.id ?? null,
-        fee_plan_id: plan.id,
-        source_type: "plan",
-        billing_key: bKey,
-        period_label: parsed.data.periodLabel,
-        description: `${plan.label} (${parsed.data.periodLabel})`,
-        due_date: parsed.data.dueDate,
-        total_paise: unitTotal,
-        concession_paise: 0,
-        state: "open",
-      })
-      .select("id")
-      .single();
+    const r = (rpcRes ?? {}) as { status?: string; invoiceId?: string; totalPaise?: number };
+    if (r.status === "skipped_existing") {
+      runtimeSkipped++;
+      await admin.from("billing_batch_items").upsert(
+        {
+          school_id: guard.schoolId,
+          batch_id: batch.id,
+          student_id: s.studentId,
+          occurrence_key: batchOccKey,
+          status: "skipped_existing",
+          amount_paise: 0,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "school_id,batch_id,student_id,occurrence_key" }
+      );
+      continue;
+    }
 
-    if (invErr || !inv) continue;
-    await admin.from("invoice_lines").insert(
-      items.map((it) => ({
-        school_id: guard.schoolId,
-        invoice_id: inv.id,
-        fee_head: it.fee_head,
-        description: it.due_note ?? null,
-        amount_paise: Number(it.amount_paise),
-      }))
-    );
     billedCount++;
-    totalIssuedPaise += unitTotal;
+    totalIssuedPaise += Number(r.totalPaise ?? s.totalPaise);
+    await admin.from("billing_batch_items").upsert(
+      {
+        school_id: guard.schoolId,
+        batch_id: batch.id,
+        student_id: s.studentId,
+        occurrence_key: batchOccKey,
+        status: "issued",
+        invoice_id: r.invoiceId ?? null,
+        amount_paise: Number(r.totalPaise ?? s.totalPaise),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "school_id,batch_id,student_id,occurrence_key" }
+    );
   }
 
-  if (batch?.id) {
-    await admin
-      .from("billing_batches")
-      .update({
-        status: "completed",
-        billed_count: billedCount,
-        skipped_existing_count: studentIds.length - toBillIds.length,
-        total_paise: totalIssuedPaise,
-        issued_at: new Date().toISOString(),
-        summary: preview,
-      })
-      .eq("id", batch.id);
-  }
+  const finalStatus = failedCount > 0 ? "partial_failed" : "completed";
+  await admin
+    .from("billing_batches")
+    .update({
+      status: finalStatus,
+      billed_count: billedCount,
+      excluded_count: excludedCount,
+      skipped_existing_count: skippedExistingCount + runtimeSkipped,
+      total_paise: totalIssuedPaise,
+      issued_at: new Date().toISOString(),
+      summary: { ...preview, failedCount, billedCount, runtimeSkipped },
+    })
+    .eq("id", batch.id);
 
   return privateJson(
     {
-      success: true,
+      success: failedCount === 0,
       requestId: guard.requestId,
-      batchId: batch?.id ?? null,
+      batchId: batch.id,
+      status: finalStatus,
       billedCount,
-      skippedExistingCount: studentIds.length - toBillIds.length,
+      excludedCount,
+      failedCount,
+      skippedExistingCount: skippedExistingCount + runtimeSkipped,
       totalIssuedPaise,
     },
-    200,
+    failedCount > 0 ? 207 : 200,
     guard.requestId,
     guard.routeCtx
   );

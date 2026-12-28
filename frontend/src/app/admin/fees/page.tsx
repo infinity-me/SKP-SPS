@@ -1,13 +1,14 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { FileSpreadsheet, Plus, Trash2, Eye, CheckCircle2, RefreshCw } from "lucide-react";
+import { FileSpreadsheet, Plus, Trash2, Eye, CheckCircle2, RefreshCw, Send, RotateCcw } from "lucide-react";
 import { useOfficeLocale } from "@/components/office/LocaleContext";
 import { formatINR } from "@/lib/finance/format";
 
 interface FeePlanItem {
   id: string;
   fee_head: string;
+  occurrence_code?: string | null;
   frequency: string;
   amount_paise: number;
 }
@@ -19,6 +20,7 @@ interface FeePlan {
   label: string;
   status: string;
   allow_unapplied_credit: boolean;
+  review_reason?: string | null;
   fee_plan_items: FeePlanItem[];
 }
 
@@ -30,12 +32,14 @@ interface BillingBatch {
   due_date: string;
   status: string;
   billed_count: number;
+  excluded_count?: number;
   skipped_existing_count: number;
   total_paise: number;
 }
 
 interface YearOpt { id: string; code: string; is_active: boolean }
 interface ClassOpt { id: string; name: string }
+interface InvOpt { id: string; description: string | null; period_label: string | null; due_date: string; total_paise: number; concession_paise: number; state: string }
 
 export default function AdminFeesPage() {
   const { t } = useOfficeLocale();
@@ -43,30 +47,39 @@ export default function AdminFeesPage() {
   const [batches, setBatches] = useState<BillingBatch[]>([]);
   const [years, setYears] = useState<YearOpt[]>([]);
   const [classes, setClasses] = useState<ClassOpt[]>([]);
+  const [invoices, setInvoices] = useState<InvOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Plan builder
+  // Plan builder (creates DRAFT — requires independent review -> approval!)
   const [academicYearId, setAcademicYearId] = useState("");
   const [classId, setClassId] = useState("");
   const [label, setLabel] = useState("");
   const [allowCredit, setAllowCredit] = useState(false);
-  const [heads, setHeads] = useState<Array<{ feeHead: string; frequency: "monthly" | "quarterly" | "annual" | "one_time"; amountRupees: string }>>([
-    { feeHead: "Tuition Fee", frequency: "monthly", amountRupees: "" },
+  const [heads, setHeads] = useState<Array<{ feeHead: string; occurrenceCode: string; frequency: "monthly" | "quarterly" | "annual" | "one_time"; amountRupees: string }>>([
+    { feeHead: "Tuition Fee", occurrenceCode: "TUITION", frequency: "monthly", amountRupees: "" },
   ]);
 
   // Billing preview / issue
   const [billPlanId, setBillPlanId] = useState("");
+  const [billingMonth, setBillingMonth] = useState("2026-04");
   const [periodLabel, setPeriodLabel] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [preview, setPreview] = useState<{
     totalTargeted: number;
     toBillCount: number;
     skippedExistingCount: number;
-    unitTotalPaise: number;
+    excludedCount: number;
     totalToIssuePaise: number;
+    students?: Array<{ studentId: string; fullName: string; admissionNo: string; status: string; reason: string | null; totalPaise: number }>;
   } | null>(null);
+
+  // Adjustment form
+  const [adjInvId, setAdjInvId] = useState("");
+  const [adjKind, setAdjKind] = useState<"concession" | "waiver" | "scholarship" | "fine" | "credit_note">("concession");
+  const [adjAmt, setAdjAmt] = useState("");
+  const [adjReason, setAdjReason] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,6 +95,7 @@ export default function AdminFeesPage() {
         setBatches(data?.batches ?? []);
         setYears(data?.academicYears ?? []);
         setClasses(data?.classes ?? []);
+        setInvoices(data?.invoices ?? []);
       }
     } catch {
       setError(t("Unable to load fee plans right now.", "फ़ीस योजना लोड नहीं हो सकी।"));
@@ -100,6 +114,7 @@ export default function AdminFeesPage() {
     setNotice(null);
     const items = heads.map((h) => ({
       feeHead: h.feeHead.trim(),
+      occurrenceCode: h.occurrenceCode.trim() || undefined,
       frequency: h.frequency,
       amountPaise: Math.round(Number(h.amountRupees) * 100),
     }));
@@ -115,11 +130,28 @@ export default function AdminFeesPage() {
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      setError(data?.message || t("Could not save fee plan.", "फ़ीस योजना सहेजी नहीं जा सकी।"));
-    } else {
-      setNotice(t("Fee plan saved.", "फ़ीस योजना सहेजी गई।"));
+    if (!res.ok) setError(data?.message || t("Could not save fee plan draft.", "फ़ीस योजना ड्राफ़्ट सहेजा नहीं जा सका।"));
+    else {
+      setNotice(t("Draft fee plan saved. Submit for independent approval before billing.", "ड्राफ़्ट फ़ीस योजना सहेजी गई। बिल जारी करने से पहले स्वतंत्र मंज़ूरी लें।"));
       setLabel("");
+      await load();
+    }
+  };
+
+  const handlePlanDecision = async (planId: string, decision: "submit" | "approve" | "return") => {
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/v1/finance/plans", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "decide_plan", feePlanId: planId, decision }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) setError(data?.message || t("Could not update plan status.", "योजना स्थिति अपडेट नहीं हो सकी।"));
+    else {
+      setNotice(t(`Plan status updated to ${data?.result?.status}.`, `योजना स्थिति अपडेट हुई।`));
       await load();
     }
   };
@@ -131,34 +163,57 @@ export default function AdminFeesPage() {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "preview_billing", feePlanId: billPlanId, periodLabel, dueDate }),
+      body: JSON.stringify({ action: "preview_billing", feePlanId: billPlanId, billingMonth, periodLabel, dueDate }),
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      setError(data?.message || t("Could not preview bills.", "बिल पूर्वावलोकन उपलब्ध नहीं है।"));
-    } else {
-      setPreview(data.preview);
-    }
+    if (!res.ok) setError(data?.message || t("Could not preview bills.", "बिल पूर्वावलोकन उपलब्ध नहीं है।"));
+    else setPreview(data.preview);
   };
 
   const handleIssue = async () => {
     setError(null);
     setNotice(null);
-    const batchKey = `BAT-${billPlanId.slice(0, 8)}-${periodLabel.toUpperCase().replace(/[^A-Z0-9]+/g, "-")}-${dueDate}`;
+    const batchKey = `BAT-${billPlanId.slice(0, 8)}-${billingMonth}-${dueDate}`;
     const res = await fetch("/api/v1/finance/plans", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "issue_billing", feePlanId: billPlanId, periodLabel, dueDate, batchKey }),
+      body: JSON.stringify({ action: "issue_billing", feePlanId: billPlanId, billingMonth, periodLabel, dueDate, batchKey }),
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      setError(data?.message || t("Could not issue bills.", "बिल जारी नहीं हो सके।"));
-    } else {
-      setNotice(t(`Issued ${data.billedCount} bills (${data.skippedExistingCount} already billed earlier).`, `${data.billedCount} बिल जारी हुए (${data.skippedExistingCount} पहले से जारी)।`));
+    if (!res.ok && res.status !== 207) setError(data?.message || t("Could not issue bills.", "बिल जारी नहीं हो सके।"));
+    else {
+      setNotice(t(`Issued ${data.billedCount} bills (${data.skippedExistingCount} already billed, ${data.excludedCount ?? 0} excluded, ${data.failedCount ?? 0} failed).`, `${data.billedCount} बिल जारी हुए।`));
       setPreview(null);
+      await load();
+    }
+  };
+
+  const handleAdjustment = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/v1/finance/plans", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "apply_adjustment",
+        invoiceId: adjInvId,
+        kind: adjKind,
+        amountPaise: Math.round(Number(adjAmt) * 100),
+        reason: adjReason,
+      }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) setError(data?.message || t("Could not apply adjustment.", "समायोजन लागू नहीं हो सका।"));
+    else {
+      setNotice(t("Adjustment applied with balanced journal entry.", "समायोजन संतुलित जर्नल सहित लागू हुआ।"));
+      setAdjAmt("");
+      setAdjReason("");
       await load();
     }
   };
@@ -173,8 +228,8 @@ export default function AdminFeesPage() {
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             {t(
-              "Choose a class and school year, add fee heads, preview how many students will be billed, and issue safely without duplicates.",
-              "कक्षा व शैक्षणिक वर्ष चुनें, फ़ीस शीर्षक जोड़ें, बिल पूर्वावलोकन देखें और बिना दोहराव के बिल जारी करें।"
+              "Draft a fee plan, get independent approval, preview eligibility by frequency and month, and issue safely with stable occurrence keys.",
+              "फ़ीस योजना बनाएँ, स्वतंत्र मंज़ूरी लें, आवृत्ति के अनुसार पूर्वावलोकन देखें और बिना दोहराव के बिल जारी करें।"
             )}
           </p>
         </div>
@@ -187,9 +242,8 @@ export default function AdminFeesPage() {
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</div>}
 
-      {/* Create fee plan */}
       <form onSubmit={handleCreatePlan} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <h2 className="text-lg font-bold text-[#183451]">{t("Choose class and session", "कक्षा व सत्र चुनें")}</h2>
+        <h2 className="text-lg font-bold text-[#183451]">{t("Create draft fee plan", "ड्राफ़्ट फ़ीस योजना बनाएँ")}</h2>
         <div className="grid gap-4 md:grid-cols-3">
           <label className="text-sm font-medium">
             {t("School year", "शैक्षणिक वर्ष")}
@@ -212,11 +266,12 @@ export default function AdminFeesPage() {
         </div>
 
         <div className="space-y-2">
-          <p className="text-sm font-semibold text-[#183451]">{t("Add fee heads", "फ़ीस शीर्षक जोड़ें")}</p>
+          <p className="text-sm font-semibold text-[#183451]">{t("Fee heads & stable code", "फ़ीस शीर्षक व स्थिर कोड")}</p>
           {heads.map((h, i) => (
             <div key={i} className="grid gap-2 sm:grid-cols-12 items-center">
-              <input value={h.feeHead} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, feeHead: e.target.value } : x)))} placeholder={t("Fee name", "फ़ीस का नाम")} className="sm:col-span-5 min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm" />
-              <select value={h.frequency} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, frequency: e.target.value as typeof h.frequency } : x)))} className="sm:col-span-3 min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm">
+              <input value={h.feeHead} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, feeHead: e.target.value } : x)))} placeholder={t("Display name", "नाम")} className="sm:col-span-3 min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm" />
+              <input value={h.occurrenceCode} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, occurrenceCode: e.target.value.toUpperCase() } : x)))} placeholder="Code e.g. TUITION" className="sm:col-span-3 min-h-[44px] rounded-lg border border-slate-300 px-3 text-xs font-mono" />
+              <select value={h.frequency} onChange={(e) => setHeads((p) => p.map((x, j) => (j === i ? { ...x, frequency: e.target.value as typeof h.frequency } : x)))} className="sm:col-span-2 min-h-[44px] rounded-lg border border-slate-300 bg-white px-2 text-sm">
                 <option value="monthly">{t("Monthly", "मासिक")}</option>
                 <option value="quarterly">{t("Quarterly", "तिमाही")}</option>
                 <option value="annual">{t("Annual", "वार्षिक")}</option>
@@ -228,7 +283,7 @@ export default function AdminFeesPage() {
               </button>
             </div>
           ))}
-          <button type="button" onClick={() => setHeads((p) => [...p, { feeHead: "", frequency: "monthly", amountRupees: "" }])} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-[#183451]">
+          <button type="button" onClick={() => setHeads((p) => [...p, { feeHead: "", occurrenceCode: "", frequency: "monthly", amountRupees: "" }])} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-[#183451]">
             <Plus className="h-4 w-4" aria-hidden="true" />
             {t("Add fee", "फ़ीस जोड़ें")}
           </button>
@@ -236,29 +291,31 @@ export default function AdminFeesPage() {
 
         <label className="inline-flex items-center gap-2 text-sm min-h-[40px]">
           <input type="checkbox" checked={allowCredit} onChange={(e) => setAllowCredit(e.target.checked)} />
-          {t("Allow verified excess payments to stay as unapplied credit on the student's account", "अतिरिक्त सत्यापित भुगतान को विद्यार्थी खाते में क्रेडिट के रूप में रखने की अनुमति दें")}
+          {t("Policy: allow verified excess payments to stay as unapplied credit", "नीति: अतिरिक्त सत्यापित भुगतान को क्रेडिट के रूप में रखें")}
         </label>
-
         <div>
           <button type="submit" className="min-h-[44px] rounded-xl bg-[#183451] px-6 text-sm font-semibold text-white">
-            {t("Save fee plan", "फ़ीस योजना सहेजें")}
+            {t("Save draft plan", "ड्राफ़्ट योजना सहेजें")}
           </button>
         </div>
       </form>
 
-      {/* Preview & Issue billing batch */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <h2 className="text-lg font-bold text-[#183451]">{t("Preview & issue bills", "बिल पूर्वावलोकन व जारी करना")}</h2>
-        <div className="grid gap-4 md:grid-cols-3">
+        <h2 className="text-lg font-bold text-[#183451]">{t("Preview & issue bills (approved plans only)", "बिल पूर्वावलोकन व जारी करना")}</h2>
+        <div className="grid gap-4 md:grid-cols-4">
           <label className="text-sm font-medium">
             {t("Fee plan", "फ़ीस योजना")}
             <select value={billPlanId} onChange={(e) => setBillPlanId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3">
               <option value="">{t("Choose plan", "योजना चुनें")}</option>
-              {plans.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              {plans.map((p) => <option key={p.id} value={p.id}>{p.label} ({p.status})</option>)}
             </select>
           </label>
           <label className="text-sm font-medium">
-            {t("Billing period", "बिल अवधि")}
+            {t("Billing month", "बिल माह")}
+            <input type="month" value={billingMonth} onChange={(e) => setBillingMonth(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3" />
+          </label>
+          <label className="text-sm font-medium">
+            {t("Display period label", "अवधि नाम")}
             <input value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} placeholder="e.g. April 2026" className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3" />
           </label>
           <label className="text-sm font-medium">
@@ -267,9 +324,9 @@ export default function AdminFeesPage() {
           </label>
         </div>
         <div className="flex flex-wrap gap-3">
-          <button type="button" onClick={handlePreview} disabled={!billPlanId || !periodLabel || !dueDate} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#183451] px-5 text-sm font-semibold text-[#183451] disabled:opacity-50">
+          <button type="button" onClick={handlePreview} disabled={!billPlanId || !billingMonth || !periodLabel || !dueDate} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#183451] px-5 text-sm font-semibold text-[#183451] disabled:opacity-50">
             <Eye className="h-4 w-4" aria-hidden="true" />
-            {t("Preview bills", "बिल पूर्वावलोकन")}
+            {t("Preview eligibility", "पूर्वावलोकन")}
           </button>
           {preview && (
             <button type="button" onClick={handleIssue} className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#183451] px-5 text-sm font-semibold text-white">
@@ -279,16 +336,36 @@ export default function AdminFeesPage() {
           )}
         </div>
         {preview && (
-          <div className="rounded-lg bg-[#f3f6fa] p-4 grid gap-3 sm:grid-cols-4 text-sm">
-            <div><span className="text-xs text-slate-500 block">{t("Students in class", "कक्षा में छात्र")}</span><strong>{preview.totalTargeted}</strong></div>
-            <div><span className="text-xs text-slate-500 block">{t("New bills to issue", "जारी होने वाले बिल")}</span><strong>{preview.toBillCount}</strong></div>
-            <div><span className="text-xs text-slate-500 block">{t("Already billed (skipped)", "पहले से जारी")}</span><strong>{preview.skippedExistingCount}</strong></div>
-            <div><span className="text-xs text-slate-500 block">{t("Total amount", "कुल राशि")}</span><strong>{formatINR(preview.totalToIssuePaise)}</strong></div>
+          <div className="rounded-lg bg-[#f3f6fa] p-4 grid gap-3 sm:grid-cols-5 text-sm">
+            <div><span className="text-xs text-slate-500 block">{t("Targeted", "कुल")}</span><strong>{preview.totalTargeted}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("To bill", "नए बिल")}</span><strong>{preview.toBillCount}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("Already billed", "पहले से जारी")}</span><strong>{preview.skippedExistingCount}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("Excluded", "बाहर")}</span><strong>{preview.excludedCount}</strong></div>
+            <div><span className="text-xs text-slate-500 block">{t("Total", "कुल राशि")}</span><strong>{formatINR(preview.totalToIssuePaise)}</strong></div>
           </div>
         )}
       </section>
 
-      {/* Existing plans & recent batches */}
+      <form onSubmit={handleAdjustment} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <h2 className="text-lg font-bold text-[#183451]">{t("Invoice adjustment (concession / fine / credit note)", "बिल समायोजन")}</h2>
+        <div className="grid gap-3 md:grid-cols-4">
+          <select required value={adjInvId} onChange={(e) => setAdjInvId(e.target.value)} className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm md:col-span-2">
+            <option value="">{t("Choose bill", "बिल चुनें")}</option>
+            {invoices.map((i) => <option key={i.id} value={i.id}>{i.description || i.period_label} · {i.due_date} · {formatINR(i.total_paise - i.concession_paise)} ({i.state})</option>)}
+          </select>
+          <select value={adjKind} onChange={(e) => setAdjKind(e.target.value as typeof adjKind)} className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm">
+            <option value="concession">{t("Concession", "छूट")}</option>
+            <option value="scholarship">{t("Scholarship", "छात्रवृत्ति")}</option>
+            <option value="waiver">{t("Waiver", "माफ़ी")}</option>
+            <option value="fine">{t("Fine (+)", "जुर्माना (+)")}</option>
+            <option value="credit_note">{t("Credit note", "क्रेडिट नोट")}</option>
+          </select>
+          <input required type="number" step="0.01" min="0.01" value={adjAmt} onChange={(e) => setAdjAmt(e.target.value)} placeholder="₹ Amount" className="min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm" />
+        </div>
+        <input required value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={t("Written approval / reason", "स्वीकृत कारण")} className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm" />
+        <button type="submit" className="min-h-[44px] rounded-xl bg-[#183451] px-5 text-sm font-semibold text-white">{t("Apply balanced adjustment", "समायोजन लागू करें")}</button>
+      </form>
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
         <h2 className="text-lg font-bold text-[#183451]">{t("Saved plans", "सहेजी गई योजनाएँ")}</h2>
         {loading ? (
@@ -298,14 +375,31 @@ export default function AdminFeesPage() {
         ) : (
           <div className="space-y-2">
             {plans.map((p) => (
-              <div key={p.id} className="rounded-lg border border-slate-100 bg-[#f3f6fa] p-4 flex flex-wrap justify-between gap-2 text-sm">
+              <div key={p.id} className="rounded-lg border border-slate-100 bg-[#f3f6fa] p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <div>
                   <p className="font-bold text-[#183451]">{p.label}</p>
                   <p className="text-xs text-slate-600">
-                    {p.fee_plan_items.map((it) => `${it.fee_head}: ${formatINR(it.amount_paise)}`).join(" · ")}
+                    {p.fee_plan_items.map((it) => `${it.fee_head} (${it.frequency}): ${formatINR(it.amount_paise)}`).join(" · ")}
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold capitalize border border-slate-200">{p.status}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold capitalize border border-slate-200">{p.status.replace("_", " ")}</span>
+                  {(p.status === "draft" || p.status === "returned") && (
+                    <button type="button" onClick={() => handlePlanDecision(p.id, "submit")} className="inline-flex min-h-[34px] items-center gap-1 rounded bg-[#183451] px-3 text-xs font-semibold text-white">
+                      <Send className="h-3 w-3" aria-hidden="true" /> {t("Submit for review", "समीक्षा हेतु भेजें")}
+                    </button>
+                  )}
+                  {p.status === "in_review" && (
+                    <>
+                      <button type="button" onClick={() => handlePlanDecision(p.id, "approve")} className="inline-flex min-h-[34px] items-center gap-1 rounded bg-emerald-700 px-3 text-xs font-semibold text-white">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> {t("Approve (2nd person)", "मंज़ूर करें")}
+                      </button>
+                      <button type="button" onClick={() => handlePlanDecision(p.id, "return")} className="inline-flex min-h-[34px] items-center gap-1 rounded border border-amber-400 px-3 text-xs font-semibold text-amber-900">
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" /> {t("Return", "लौटाएँ")}
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -322,6 +416,7 @@ export default function AdminFeesPage() {
                   <th className="py-2 pr-4">{t("Period", "अवधि")}</th>
                   <th className="py-2 pr-4">{t("Issued", "जारी")}</th>
                   <th className="py-2 pr-4">{t("Skipped", "छोड़े गए")}</th>
+                  <th className="py-2 pr-4">{t("Excluded", "बाहर")}</th>
                   <th className="py-2 pr-4">{t("Total", "कुल")}</th>
                   <th className="py-2">{t("Status", "स्थिति")}</th>
                 </tr>
@@ -332,8 +427,9 @@ export default function AdminFeesPage() {
                     <td className="py-2 pr-4 font-medium">{b.label}</td>
                     <td className="py-2 pr-4">{b.billed_count}</td>
                     <td className="py-2 pr-4">{b.skipped_existing_count}</td>
+                    <td className="py-2 pr-4">{b.excluded_count ?? 0}</td>
                     <td className="py-2 pr-4 font-mono">{formatINR(b.total_paise)}</td>
-                    <td className="py-2 capitalize">{b.status}</td>
+                    <td className="py-2 capitalize">{b.status.replace("_", " ")}</td>
                   </tr>
                 ))}
               </tbody>

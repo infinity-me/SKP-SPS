@@ -11,9 +11,12 @@ import {
   AlertCircle,
   MessageSquareMore,
   XCircle,
+  FileText,
 } from "lucide-react";
 import { useOfficeLocale } from "@/components/office/LocaleContext";
 import { formatINR } from "@/lib/finance/format";
+import { FinanceOpsPanels, type OpsFullPayload } from "@/components/finance/FinanceOpsPanels";
+import { ReceiptPrintView, type PrintableReceiptData } from "@/components/finance/ReceiptPrintView";
 
 interface SuggestedCredit {
   id: string;
@@ -40,43 +43,22 @@ interface ClaimRow {
   suggestedCredits: SuggestedCredit[];
 }
 
-interface OpsData {
-  asOfDateIst: string;
-  report: {
-    byModePaise: { cash: number; bank_transfer: number; upi: number; cheque: number };
-    trialDay: {
-      openingPaise: number;
-      grossCollectionsPaise: number;
-      netCollectionsPaise: number;
-      reversalsPaise: number;
-      refundsDebitedPaise: number;
-      expensesPaidPaise: number;
-      expectedClosingPaise: number;
-      variancePaise: number;
-    };
-    journalTotalDebitPaise: number;
-    journalTotalCreditPaise: number;
-    journalImbalancePaise: number;
-  };
-  cashSessions: Array<{ id: string; session_date: string; opening_paise: number; expected_closing_paise: number; counted_closing_paise: number | null; variance_paise: number | null; status: string }>;
-  cheques: Array<{ id: string; cheque_number_masked: string; bank_name: string; cheque_date: string; amount_paise: number; status: string }>;
-  reversals: Array<{ id: string; payment_id: string; amount_paise: number; reason: string; status: string }>;
-  refunds: Array<{ id: string; payment_id: string; amount_paise: number; reason: string; status: string; bank_debit_ref: string | null }>;
-  closePeriods: Array<{ id: string; period_start: string; period_end: string; period_type: string; status: string; opening_paise: number; closing_paise: number; unexplained_variance_paise: number }>;
-  vouchers: Array<{ id: string; voucher_no: string; budget_head: string; payee_name: string; amount_paise: number; status: string }>;
-}
-
 interface DestOpt { id: string; beneficiary_name: string; account_number_masked: string; status: string }
 
 export default function StaffFinancePage() {
-  const { t } = useOfficeLocale();
+  const { t, locale } = useOfficeLocale();
   const [tab, setTab] = useState<"verify" | "statements" | "ops" | "reports">("verify");
+  const [claimFilter, setClaimFilter] = useState<string>("all");
   const [claims, setClaims] = useState<ClaimRow[]>([]);
-  const [ops, setOps] = useState<OpsData | null>(null);
+  const [ops, setOps] = useState<OpsFullPayload | null>(null);
   const [dests, setDests] = useState<DestOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [printReceipt, setPrintReceipt] = useState<PrintableReceiptData | null>(null);
+
+  const [reportStart, setReportStart] = useState("");
+  const [reportEnd, setReportEnd] = useState("");
 
   const [selectedCreditByClaim, setSelectedCreditByClaim] = useState<Record<string, string>>({});
   const [reasonByClaim, setReasonByClaim] = useState<Record<string, string>>({});
@@ -91,9 +73,11 @@ export default function StaffFinancePage() {
     setLoading(true);
     setError(null);
     try {
+      const qs = reportStart && reportEnd ? `?periodStart=${encodeURIComponent(reportStart)}&periodEnd=${encodeURIComponent(reportEnd)}` : "";
+      const cQs = claimFilter !== "all" ? `?status=${encodeURIComponent(claimFilter)}` : "";
       const [cR, oR, dR] = await Promise.all([
-        fetch("/api/v1/finance/claims", { credentials: "same-origin", cache: "no-store" }),
-        fetch("/api/v1/finance/operations", { credentials: "same-origin", cache: "no-store" }),
+        fetch(`/api/v1/finance/claims${cQs}`, { credentials: "same-origin", cache: "no-store" }),
+        fetch(`/api/v1/finance/operations${qs}`, { credentials: "same-origin", cache: "no-store" }),
         fetch("/api/v1/finance/destinations", { credentials: "same-origin", cache: "no-store" }),
       ]);
       if (cR.ok) {
@@ -105,6 +89,10 @@ export default function StaffFinancePage() {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const j: any = await oR.json();
         setOps(j);
+        if (!reportStart) setReportStart(j.periodStart);
+        if (!reportEnd) setReportEnd(j.periodEnd);
+      } else {
+        setOps(null);
       }
       if (dR.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,19 +101,61 @@ export default function StaffFinancePage() {
       }
       if (!cR.ok && !oR.ok) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errJson: any = await cR.json().catch(() => null);
+        const errJson: any = await oR.json().catch(() => null);
         setError(errJson?.message || t("You do not have permission to open the finance verification desk.", "आपको भुगतान सत्यापन पटल खोलने की अनुमति नहीं है।"));
       }
     } catch {
-      setError(t("Unable to load finance data right now.", "लेखा जानकारी लोड नहीं हो सकी।"));
+      setError(t("Unable to load finance data right now. Do not assume balances are zero.", "लेखा जानकारी लोड नहीं हो सकी।"));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, claimFilter, reportStart, reportEnd]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const handleOpsAction = async (body: Record<string, unknown>, okMessage: string): Promise<boolean> => {
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/v1/finance/operations", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      setError(data?.message || t("Operation could not be completed.", "कार्य पूरा नहीं हो सका।"));
+      await load();
+      return false;
+    }
+    setNotice(okMessage);
+    if (data?.result?.receiptId) {
+      await openReceipt(data.result.receiptId);
+    }
+    await load();
+    return true;
+  };
+
+  const openReceipt = async (receiptId: string) => {
+    setError(null);
+    const res = await fetch(`/api/v1/receipts/${receiptId}`, { credentials: "same-origin", cache: "no-store" });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) setError(data?.message || t("Receipt unavailable.", "रसीद उपलब्ध नहीं है।"));
+    else setPrintReceipt(data.receipt);
+  };
+
+  const openProof = async (claimId: string) => {
+    setError(null);
+    const res = await fetch(`/api/v1/payment-claims/proof?claimId=${encodeURIComponent(claimId)}`, { credentials: "same-origin", cache: "no-store" });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok || !data?.signedUrl) setError(data?.message || t("Proof file unavailable.", "भुगतान प्रमाण उपलब्ध नहीं है।"));
+    else window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+  };
 
   const handleDecision = async (claim: ClaimRow, action: "verify" | "clarification" | "reject") => {
     const reason = (reasonByClaim[claim.id] || "").trim();
@@ -167,6 +197,7 @@ export default function StaffFinancePage() {
           ? t(`Confirmed and posted. Receipt ${data?.result?.receiptNumber || "issued"}.`, `पुष्टि पूर्ण। रसीद ${data?.result?.receiptNumber || "जारी"} हुई।`)
           : t("Claim status updated.", "दावे की स्थिति अपडेट हुई।")
       );
+      if (data?.result?.receiptId) await openReceipt(data.result.receiptId);
       await load();
     }
   };
@@ -183,11 +214,8 @@ export default function StaffFinancePage() {
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      setError(data?.message || t("Could not read CSV statement.", "CSV विवरण पढ़ा नहीं जा सका।"));
-    } else {
-      setCsvPreview({ batchId: data.batchId, summary: data.summary });
-    }
+    if (!res.ok) setError(data?.message || t("Could not read CSV statement.", "CSV विवरण पढ़ा नहीं जा सका।"));
+    else setCsvPreview({ batchId: data.batchId, summary: data.summary });
   };
 
   const handleCsvCommit = async () => {
@@ -201,15 +229,16 @@ export default function StaffFinancePage() {
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      setError(data?.message || t("Could not save bank credits.", "बैंक क्रेडिट सहेजे नहीं जा सके।"));
-    } else {
+    if (!res.ok) setError(data?.message || t("Could not save bank credits.", "बैंक क्रेडिट सहेजे नहीं जा सके।"));
+    else {
       setNotice(t(`Added ${data.insertedCredits} bank credits (${data.skippedDuplicates} duplicates skipped).`, `${data.insertedCredits} बैंक क्रेडिट जोड़े गए (${data.skippedDuplicates} दोहराव छोड़े गए)।`));
       setCsvPreview(null);
       setCsvText("");
       await load();
     }
   };
+
+  const exportUrl = `/api/v1/finance/operations?export=journal_csv&periodStart=${encodeURIComponent(reportStart || ops?.periodStart || "")}&periodEnd=${encodeURIComponent(reportEnd || ops?.periodEnd || "")}`;
 
   return (
     <div className="space-y-6">
@@ -254,13 +283,30 @@ export default function StaffFinancePage() {
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 print:hidden">{error}</div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 print:hidden">{notice}</div>}
 
+      {printReceipt && (
+        <ReceiptPrintView receipt={printReceipt} hi={locale === "hi"} onClose={() => setPrintReceipt(null)} />
+      )}
+
       {tab === "verify" && (
-        <section className="space-y-4">
+        <section className="space-y-4 print:hidden">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs font-medium text-slate-600">
+              {t("Filter status:", "स्थिति:")}
+              <select value={claimFilter} onChange={(e) => setClaimFilter(e.target.value)} className="ml-2 min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs">
+                <option value="all">{t("All claims", "सभी दावे")}</option>
+                <option value="submitted">{t("Submitted", "जमा")}</option>
+                <option value="reviewing">{t("Reviewing", "समीक्षाधीन")}</option>
+                <option value="clarification">{t("Clarification", "स्पष्टीकरण")}</option>
+                <option value="verified">{t("Verified", "सत्यापित")}</option>
+                <option value="rejected">{t("Rejected", "अस्वीकृत")}</option>
+              </select>
+            </label>
+          </div>
           {loading ? (
             <p className="text-sm text-slate-500">{t("Loading queue…", "सूची लोड हो रही है…")}</p>
           ) : claims.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-              {t("No payment claims are waiting right now.", "इस समय कोई भुगतान दावा प्रतीक्षित नहीं है।")}
+              {t("No payment claims match this filter right now.", "इस फ़िल्टर के लिए कोई भुगतान दावा नहीं है।")}
             </div>
           ) : (
             claims.map((cl) => (
@@ -271,7 +317,13 @@ export default function StaffFinancePage() {
                     <p className="text-lg font-bold text-[#183451]">{formatINR(cl.amount_paise)} · <span className="font-mono text-sm">{cl.original_ref}</span></p>
                     <p className="text-xs text-slate-600">{t("Reported date:", "ट्रांसफ़र तिथि:")} {cl.transfer_date}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {cl.hasProof && (
+                      <button type="button" onClick={() => openProof(cl.id)} className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-[#183451]">
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t("View private proof (60s)", "प्रमाण देखें")}
+                      </button>
+                    )}
                     {cl.duplicateRefCount > 1 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
                         <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
@@ -282,7 +334,6 @@ export default function StaffFinancePage() {
                   </div>
                 </div>
 
-                {/* Side-by-side suggested bank entries */}
                 <div className="rounded-lg bg-[#f3f6fa] p-3 space-y-2 text-sm">
                   <p className="text-xs font-semibold text-[#183451]">{t("Matching bank credits", "मिलते-जुलते बैंक क्रेडिट")}</p>
                   {cl.suggestedCredits.length === 0 ? (
@@ -343,7 +394,7 @@ export default function StaffFinancePage() {
       )}
 
       {tab === "statements" && (
-        <form onSubmit={handleCsvPreview} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+        <form onSubmit={handleCsvPreview} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 print:hidden">
           <h2 className="text-lg font-bold text-[#183451] flex items-center gap-2">
             <FileUp className="h-5 w-5 text-[#c59b27]" aria-hidden="true" />
             {t("Import bank statement CSV (staged preview)", "बैंक स्टेटमेंट CSV आयात")}
@@ -382,43 +433,8 @@ export default function StaffFinancePage() {
       )}
 
       {tab === "ops" && ops && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-            <h2 className="font-bold text-[#183451]">{t("Cash counter sessions", "नकद काउंटर सत्र")}</h2>
-            {ops.cashSessions.length === 0 ? <p className="text-sm text-slate-600">{t("No cash sessions recorded yet.", "कोई नकद सत्र दर्ज नहीं है।")}</p> : ops.cashSessions.map((s) => (
-              <div key={s.id} className="rounded bg-[#f3f6fa] p-3 text-xs flex justify-between">
-                <span>{s.session_date} · {t("Expected", "अपेक्षित")}: {formatINR(s.expected_closing_paise)}</span>
-                <span className="font-semibold capitalize">{s.status.replace("_", " ")}</span>
-              </div>
-            ))}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-            <h2 className="font-bold text-[#183451]">{t("Pending cheques", "लंबित चेक")}</h2>
-            {ops.cheques.length === 0 ? <p className="text-sm text-slate-600">{t("No cheques recorded yet.", "कोई चेक दर्ज नहीं है।")}</p> : ops.cheques.map((c) => (
-              <div key={c.id} className="rounded bg-[#f3f6fa] p-3 text-xs flex justify-between">
-                <span>{c.cheque_number_masked} · {c.bank_name} · {formatINR(c.amount_paise)}</span>
-                <span className="font-semibold capitalize">{c.status}</span>
-              </div>
-            ))}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-            <h2 className="font-bold text-[#183451]">{t("Reversals", "उलटाव (Reversals)")}</h2>
-            {ops.reversals.length === 0 ? <p className="text-sm text-slate-600">{t("No reversals recorded.", "कोई उलटाव दर्ज नहीं है।")}</p> : ops.reversals.map((r) => (
-              <div key={r.id} className="rounded bg-[#f3f6fa] p-3 text-xs flex justify-between">
-                <span>{formatINR(r.amount_paise)} · {r.reason}</span>
-                <span className="font-semibold capitalize">{r.status}</span>
-              </div>
-            ))}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-            <h2 className="font-bold text-[#183451]">{t("Refunds (3-person control)", "रिफ़ंड (3-व्यक्ति नियंत्रण)")}</h2>
-            {ops.refunds.length === 0 ? <p className="text-sm text-slate-600">{t("No refunds recorded.", "कोई रिफ़ंड दर्ज नहीं है।")}</p> : ops.refunds.map((r) => (
-              <div key={r.id} className="rounded bg-[#f3f6fa] p-3 text-xs flex justify-between">
-                <span>{formatINR(r.amount_paise)} · {r.reason}</span>
-                <span className="font-semibold capitalize">{r.status}</span>
-              </div>
-            ))}
-          </div>
+        <div className="print:hidden">
+          <FinanceOpsPanels ops={ops} onAction={handleOpsAction} onPrintReceiptId={openReceipt} />
         </div>
       )}
 
@@ -427,18 +443,22 @@ export default function StaffFinancePage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-heading text-xl font-bold text-[#183451]">
-                {t("Trial-day reconciliation worksheet", "ट्रायल-डे मिलान पत्रक")}
+                {t("Trial-day reconciliation & management report", "ट्रायल-डे मिलान व प्रबंधन रिपोर्ट")}
               </h2>
-              <p className="text-xs text-slate-600">SKP Sainik Public School · Vill. Manihari, Deoria Road, Salempur, Deoria, UP 274509 · IST cut-off: {ops.asOfDateIst}</p>
+              <p className="text-xs text-slate-600">
+                SKP Sainik Public School · Vill. Manihari, Deoria Road, Salempur, Deoria, UP 274509 · {ops.periodStart} → {ops.periodEnd} (IST) · Refreshed {ops.refreshedAt.slice(0, 19).replace("T", " ")} UTC
+              </p>
             </div>
-            <div className="flex gap-2 print:hidden">
+            <div className="flex flex-wrap gap-2 print:hidden items-center">
+              <input type="date" value={reportStart} onChange={(e) => setReportStart(e.target.value)} aria-label={t("Start date", "प्रारंभ तिथि")} className="min-h-[38px] rounded border border-slate-300 px-2 text-xs" />
+              <input type="date" value={reportEnd} onChange={(e) => setReportEnd(e.target.value)} aria-label={t("End date", "अंतिम तिथि")} className="min-h-[38px] rounded border border-slate-300 px-2 text-xs" />
               <button type="button" onClick={() => window.print()} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-[#183451]">
                 <Printer className="h-4 w-4" aria-hidden="true" />
                 {t("Print A4", "A4 प्रिंट")}
               </button>
-              <a href="/api/v1/finance/operations?export=journal_csv" download className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#183451] px-3 text-xs font-semibold text-white">
+              <a href={exportUrl} download className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#183451] px-3 text-xs font-semibold text-white">
                 <Download className="h-4 w-4" aria-hidden="true" />
-                {t("Export journal CSV", "जर्नल CSV")}
+                {t("Export full journal lines CSV", "पूर्ण जर्नल लाइन CSV")}
               </a>
             </div>
           </div>
@@ -452,14 +472,40 @@ export default function StaffFinancePage() {
 
           <table className="w-full text-sm border border-slate-200">
             <tbody className="divide-y divide-slate-200">
+              <tr><td className="p-3">{t("Opening cash / bank", "प्रारंभिक नकद / बैंक")}</td><td className="p-3 text-right font-mono">{formatINR(ops.report.trialDay.openingCashPaise)} / {formatINR(ops.report.trialDay.openingBankPaise)}</td></tr>
               <tr><td className="p-3">{t("Gross collections", "कुल संग्रह")}</td><td className="p-3 text-right font-mono">{formatINR(ops.report.trialDay.grossCollectionsPaise)}</td></tr>
               <tr><td className="p-3">{t("Posted reversals", "उलटाव")}</td><td className="p-3 text-right font-mono">−{formatINR(ops.report.trialDay.reversalsPaise)}</td></tr>
               <tr><td className="p-3">{t("Confirmed refunded bank debits", "पुष्ट रिफ़ंड डेबिट")}</td><td className="p-3 text-right font-mono">−{formatINR(ops.report.trialDay.refundsDebitedPaise)}</td></tr>
               <tr className="bg-[#f3f6fa] font-bold"><td className="p-3">{t("Net collections", "शुद्ध संग्रह")}</td><td className="p-3 text-right font-mono">{formatINR(ops.report.trialDay.netCollectionsPaise)}</td></tr>
+              <tr><td className="p-3">{t("Paid vendor expenses", "भुगतान किए गए व्यय")}</td><td className="p-3 text-right font-mono">−{formatINR(ops.report.trialDay.expensesPaidPaise)}</td></tr>
+              <tr><td className="p-3">{t("Expected physical cash / bank", "अपेक्षित भौतिक नकद / बैंक")}</td><td className="p-3 text-right font-mono">{formatINR(ops.report.trialDay.expectedCashPaise)} / {formatINR(ops.report.trialDay.expectedBankPaise)}</td></tr>
+              <tr className="font-bold"><td className="p-3">{t("Expected total funds", "कुल अपेक्षित निधि")}</td><td className="p-3 text-right font-mono">{formatINR(ops.report.trialDay.expectedClosingPaise)}</td></tr>
               <tr><td className="p-3">{t("Journal imbalance (must be ₹0)", "जर्नल अंतर (₹0 होना चाहिए)")}</td><td className="p-3 text-right font-mono">{formatINR(Math.abs(ops.report.journalImbalancePaise))}</td></tr>
-              <tr><td className="p-3">{t("Unexplained day-close variance", "दिन-बंद अंतर")}</td><td className="p-3 text-right font-mono">{formatINR(Math.abs(ops.report.trialDay.variancePaise))}</td></tr>
+              <tr><td className="p-3">{t("Unmatched bank credits", "असंबद्ध बैंक क्रेडिट")}</td><td className="p-3 text-right font-mono">{ops.report.unmatchedCreditsCount}</td></tr>
             </tbody>
           </table>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-lg border border-slate-200 p-4 text-xs space-y-2">
+              <h3 className="font-bold text-[#183451]">{t("Fee ageing & outstanding dues", "बकाया शुल्क अवधि विभाजन")} ({formatINR(ops.report.totalOutstandingPaise)})</h3>
+              <dl className="grid grid-cols-2 gap-1.5">
+                {Object.entries(ops.report.ageingBucketsPaise).map(([k, v]) => (
+                  <div key={k} className="flex justify-between rounded bg-[#f3f6fa] px-2.5 py-1.5">
+                    <dt>{k}</dt><dd className="font-mono font-semibold">{formatINR(v)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 text-xs space-y-2">
+              <h3 className="font-bold text-[#183451]">{t("Budget vs paid expenses", "बजट बनाम भुगतान व्यय")}</h3>
+              {ops.report.budgetVariance.length === 0 ? <p className="text-slate-600">{t("No budgets configured yet.", "अभी कोई बजट तय नहीं है।")}</p> : ops.report.budgetVariance.map((b) => (
+                <div key={b.id} className="flex justify-between rounded bg-[#f3f6fa] px-2.5 py-1.5">
+                  <span>{b.label}</span>
+                  <span className="font-mono">{formatINR(b.paid_paise)} / {formatINR(b.allocated_paise)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
           <div className="hidden print:grid grid-cols-3 gap-6 pt-12 text-xs text-slate-700">
             <div className="border-t border-slate-400 pt-2">Cashier Signature</div>

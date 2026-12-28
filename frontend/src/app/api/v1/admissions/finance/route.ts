@@ -4,7 +4,7 @@ import domain from "../../../../../../../packages/domain/src/index.js";
 import financeDomain from "../../../../../../../packages/domain/src/finance.js";
 import { safeJsonResponse, verifySameOriginCsrf } from "@/lib/phase3/server-db";
 import { verifyApplicantFinanceScope } from "@/server/finance/applicant-scope";
-import { generateTrackingCode, isLiveFinanceEnabled } from "@/server/finance/db";
+import { generateTrackingCode, isLiveFinanceEnabled, isVaultRefDecryptable } from "@/server/finance/db";
 import { renderQrSvgFromPayload } from "@/server/finance/qr";
 import { getSchoolTodayIso } from "@/lib/school";
 
@@ -154,7 +154,7 @@ export async function POST(request: NextRequest) {
     const todayIso = getSchoolTodayIso();
     const { data: dest } = await admin
       .from("payment_destinations")
-      .select("id, version_no, beneficiary_name, bank_name, account_number_masked, ifsc_code, upi_id, allowed_modes, reference_instructions, help_contact")
+      .select("id, version_no, beneficiary_name, bank_name, account_number_masked, account_number_ref, ifsc_code, upi_id, allowed_modes, reference_instructions, help_contact")
       .eq("school_id", schoolId)
       .eq("status", "approved")
       .lte("effective_from", todayIso)
@@ -166,6 +166,10 @@ export async function POST(request: NextRequest) {
     if (!dest) {
       return safeJsonResponse({ success: false, message: "No approved receiving account is active yet. Please visit the school office." }, 503);
     }
+
+    const rawModes = Array.isArray(dest.allowed_modes) ? (dest.allowed_modes as string[]) : [];
+    const bankTransferAvailable = rawModes.includes("bank_transfer") && isVaultRefDecryptable(dest.account_number_ref);
+    const upiAvailable = Boolean(dest.upi_id && rawModes.includes("upi"));
 
     const instructionRef = generateTrackingCode("AIN");
     const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
@@ -221,6 +225,8 @@ export async function POST(request: NextRequest) {
         ifscCode: dest.ifsc_code,
         upiId: dest.upi_id,
         allowedModes: dest.allowed_modes,
+        bankTransferAvailable,
+        upiAvailable,
         referenceInstructions: dest.reference_instructions,
         helpContact: dest.help_contact,
       },
@@ -285,6 +291,39 @@ export async function POST(request: NextRequest) {
       messageEn: "Submitted for verification. Your balance will update after the school confirms receipt.",
       messageHi: "सत्यापन के लिए जमा किया गया। स्कूल द्वारा प्राप्ति की पुष्टि के बाद आपका शेष अपडेट होगा।",
     }, 201);
+  }
+
+  if (parsed.data.action === "withdraw_claim" || parsed.data.action === "clarify_claim") {
+    if (!parsed.data.claimId || !parsed.data.note || parsed.data.note.trim().length < 2) {
+      return safeJsonResponse({ success: false, message: "Select a claim and enter a short note." }, 422);
+    }
+    const { data: cl } = await admin
+      .from("payment_claims")
+      .select("id, status, version, submitted_by_application_id")
+      .eq("school_id", schoolId)
+      .eq("id", parsed.data.claimId)
+      .maybeSingle();
+    if (!cl || cl.submitted_by_application_id !== application.id) {
+      return safeJsonResponse({ success: false, message: "Payment claim not found for this application." }, 404);
+    }
+    if (parsed.data.action === "withdraw_claim") {
+      if (!["submitted", "clarification"].includes(cl.status)) {
+        return safeJsonResponse({ success: false, message: "Only pending claims can be withdrawn." }, 409);
+      }
+      await admin
+        .from("payment_claims")
+        .update({ status: "withdrawn", withdrawn_at: new Date().toISOString(), withdrawn_reason: parsed.data.note.trim(), version: cl.version + 1 })
+        .eq("id", cl.id);
+      return safeJsonResponse({ success: true, status: "withdrawn" });
+    }
+    if (cl.status !== "clarification") {
+      return safeJsonResponse({ success: false, message: "No clarification is currently requested for this claim." }, 409);
+    }
+    await admin
+      .from("payment_claims")
+      .update({ status: "reviewing", clarification_response: parsed.data.note.trim(), version: cl.version + 1 })
+      .eq("id", cl.id);
+    return safeJsonResponse({ success: true, status: "reviewing" });
   }
 
   return safeJsonResponse({ success: false, message: "Unsupported action." }, 422);

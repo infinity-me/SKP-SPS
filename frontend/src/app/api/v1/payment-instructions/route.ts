@@ -6,7 +6,7 @@ import { createSupabaseRouteClient } from "@/lib/supabase/server";
 import { createPhase3AdminClient, verifySameOriginCsrf } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { resolveAuthorizedChildren, resolveServerIdentity } from "@/lib/auth/identity";
-import { generateTrackingCode, isLiveFinanceEnabled } from "@/server/finance/db";
+import { generateTrackingCode, isLiveFinanceEnabled, isVaultRefDecryptable } from "@/server/finance/db";
 import { renderQrSvgFromPayload } from "@/server/finance/qr";
 import { getSchoolTodayIso } from "@/lib/school";
 
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
   const todayIso = getSchoolTodayIso();
   const { data: dest } = await admin
     .from("payment_destinations")
-    .select("id, version_no, beneficiary_name, bank_name, account_number_masked, ifsc_code, upi_id, allowed_modes, reference_instructions, help_contact, effective_from, effective_to")
+    .select("id, version_no, beneficiary_name, bank_name, account_number_masked, account_number_ref, ifsc_code, upi_id, allowed_modes, reference_instructions, help_contact, effective_from, effective_to")
     .eq("school_id", schoolId)
     .eq("status", "approved")
     .lte("effective_from", todayIso)
@@ -181,6 +181,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const rawModes = Array.isArray(dest.allowed_modes) ? (dest.allowed_modes as string[]) : [];
+  const bankTransferAvailable = rawModes.includes("bank_transfer") && isVaultRefDecryptable(dest.account_number_ref);
+  const upiAvailable = Boolean(dest.upi_id && rawModes.includes("upi"));
+  const effectiveAllowedModes = [
+    ...(upiAvailable ? ["upi"] : []),
+    ...(rawModes.includes("bank_transfer") ? ["bank_transfer"] : []),
+  ];
+
   const instructionRef = generateTrackingCode("INS");
   const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
@@ -194,7 +202,7 @@ export async function POST(request: NextRequest) {
       instruction_ref: instructionRef,
       amount_paise: totalPaise,
       proposed_allocations: parsed.data.allocations,
-      allowed_modes: dest.allowed_modes,
+      allowed_modes: effectiveAllowedModes.length ? effectiveAllowedModes : dest.allowed_modes,
       expires_at: expiresAt,
       created_by: identity.profile.id,
       status: "active",
@@ -208,7 +216,7 @@ export async function POST(request: NextRequest) {
 
   let upiUri: string | null = null;
   let qrSvg: string | null = null;
-  if (dest.upi_id && Array.isArray(dest.allowed_modes) && dest.allowed_modes.includes("upi")) {
+  if (upiAvailable && dest.upi_id) {
     const uri = buildUpiPaymentUri({
       upiId: dest.upi_id,
       beneficiaryName: dest.beneficiary_name,
@@ -240,7 +248,13 @@ export async function POST(request: NextRequest) {
         accountNumberMasked: dest.account_number_masked,
         ifscCode: dest.ifsc_code,
         upiId: dest.upi_id,
-        allowedModes: dest.allowed_modes,
+        allowedModes: effectiveAllowedModes,
+        bankTransferAvailable,
+        bankTransferUnavailableReason:
+          rawModes.includes("bank_transfer") && !bankTransferAvailable
+            ? "Full bank account reveal is unavailable until the school sets its secure account vault key and re-approves this account. Use UPI or visit the school office."
+            : null,
+        upiAvailable,
         referenceInstructions: dest.reference_instructions,
         helpContact: dest.help_contact,
       },

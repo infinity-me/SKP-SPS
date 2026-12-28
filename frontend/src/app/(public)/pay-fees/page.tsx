@@ -8,8 +8,8 @@ export default async function PayFeesPage() {
   const liveCollectionsEnabled = process.env.ENABLE_LIVE_FINANCE === "true";
 
   return (
-    <div className="bg-[#f3f6fa] px-6 py-14 text-[#172b40]">
-      <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-8 space-y-5">
+    <div className="bg-[#f3f6fa] px-4 sm:px-6 pt-10 sm:pt-14 pb-32 text-[#172b40]">
+      <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 sm:p-8 pr-6 sm:pr-8 space-y-5">
         <div className="flex items-center gap-3">
           <ShieldCheck className="h-7 w-7 text-[#c59b27]" aria-hidden="true" />
           <h1 className="font-heading text-2xl font-bold text-[#183451]">

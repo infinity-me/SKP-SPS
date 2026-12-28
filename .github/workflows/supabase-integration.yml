@@ -57,13 +57,14 @@ jobs:
           echo "NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000" >> "$GITHUB_ENV"
           echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
           echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
+          echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000018 (clean empty Postgres 17)
+      - name: Replay migrations 000001..000019 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000018 succeeded."
+          echo "PASS: Clean replay of 000001..000019 succeeded."
 
-      - name: Verify upgrade path from Phase 3 Completion (000017) to Phase 4 Finance (000018)
+      - name: Verify upgrade path from Phase 3 (000017) -> Phase 4 (000018) -> Corrections (000019)
         run: |
           export PGPASSWORD=postgres
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
@@ -76,9 +77,10 @@ jobs:
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261229000018_phase4_finance_complete.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261230000019_phase4_corrections_and_hardening.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 134 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 3 (000017 + published profile) -> 000018 upgrade succeeded with zero drift."
+          echo "PASS: Phase 3 (000017 + published profile) -> 000018 -> 000019 upgrade succeeded with zero drift."
 
       - name: Verify idempotent institution bootstrap (apply twice, 223 rows, zero drift)
         run: |
@@ -231,10 +233,19 @@ jobs:
             frontend/tests/office-labels-and-ui.test.mjs \
             frontend/tests/phase3-assets-blocks-and-neon.test.mjs \
             frontend/tests/qr-roundtrip.test.mjs \
+            frontend/tests/p4-corrections-receipt.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
-      - name: Verify live preview endpoint script passes against local app (Phases 1-3)
-        run: node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase3 --expect-draft-school
+      - name: Verify Phase 4 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)
+        run: |
+          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase4 --expect-draft-school
+          (cd frontend && ENABLE_LIVE_FINANCE=false NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3005 npx next start -H 127.0.0.1 -p 3005 > /tmp/next-off.log 2>&1 &)
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3005/api/v1/health > /dev/null; then break; fi
+            sleep 1
+          done
+          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3005 --phase4 --expect-live-finance-off --expect-draft-school
+          pkill -f "next start.*3005" || true
 
       - name: Upload sanitized E2E report artifacts
         if: always()

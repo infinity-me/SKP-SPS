@@ -324,6 +324,20 @@ await runScenario("WORKED_EXAMPLE", "Exact 13-FINANCE.md worked example (₹1,20
   });
   assert.equal(forged.status, 422);
 
+  // Verify C4 private bank account reveal works when FINANCE_VAULT_KEY is set!
+  const revResp = await guardianA.jar.req(`/api/v1/payment-instructions/${instr1.json.instruction.id}/reveal-bank`, { method: "POST" });
+  if (process.env.FINANCE_VAULT_KEY) {
+    assert.equal(revResp.status, 200, revResp.text);
+    assert.equal(revResp.json.accountNumber, "123456789012");
+    assert.ok((revResp.headers.get("cache-control") || "").includes("no-store"));
+    // Unrelated guardian denied reveal!
+    assert.equal((await guardianB.jar.req(`/api/v1/payment-instructions/${instr1.json.instruction.id}/reveal-bank`, { method: "POST" })).status, 403);
+  }
+  // Anonymous receipt returns uniform 403 private, no-store!
+  const anonRec = await fetch(`${APP_URL}/api/v1/receipts/00000000-0000-0000-0000-000000000001`);
+  assert.equal(anonRec.status, 403);
+  assert.ok((anonRec.headers.get("cache-control") || "").includes("no-store"));
+
   const clm1 = await guardianA.jar.req("/api/v1/payment-claims", {
     method: "POST",
     json: { instructionId: instr1.json.instruction.id, reference: "UTRWE100001", amountPaise: 100000, transferDate: today, method: "upi", idempotencyKey: "we-clm1-key-01" },
@@ -459,30 +473,79 @@ await runScenario("WORKED_EXAMPLE", "Exact 13-FINANCE.md worked example (₹1,20
   return { receipts: 2, duePaise: 0, unappliedPaise: 0, netCollectionPaise: 150000, journalImbalancePaise: 0 };
 });
 
-await runScenario("F04", "Idempotent fee plan & billing batch re-run creates zero duplicates", async () => {
+await runScenario("F04", "C2 draft->approve fee plan, ₹1,700 month 1 / ₹1,200 month 2, label-edit immunity & over-adjustment guard", async () => {
   const plan = await accountant.jar.req("/api/v1/finance/plans", {
     method: "POST",
     json: {
       action: "create_plan",
       academicYearId: ay.id,
       classId: cls.id,
-      label: "P4 Monthly Plan",
-      items: [{ feeHead: "Exam Fee", frequency: "annual", amountPaise: 25000 }],
+      label: "P4 C2 Tuition + One-Time Plan",
+      items: [
+        { feeHead: "Tuition Fee", occurrenceCode: "C2_TUITION", frequency: "monthly", amountPaise: 120000 },
+        { feeHead: "Admission Fee", occurrenceCode: "C2_ONETIME", frequency: "one_time", amountPaise: 50000 },
+      ],
     },
   });
   assert.equal(plan.status, 201, plan.text);
+  assert.equal(plan.json.plan.status, "draft", "New plan MUST start as draft!");
+
+  // Issuing while draft must fail (409)!
+  const blockedDraft = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "issue_billing", feePlanId: plan.json.plan.id, billingMonth: "2026-04", periodLabel: "April 2026", dueDate: "2026-04-10", batchKey: "P4-C2-M1", isFirstEligibleMonth: true },
+  });
+  assert.equal(blockedDraft.status, 409);
+
+  // Submit -> self-approve blocked -> Principal approves!
+  await accountant.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: plan.json.plan.id, decision: "submit" } });
+  const selfPlan = await accountant.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: plan.json.plan.id, decision: "approve" } });
+  assert.equal(selfPlan.status, 403);
+  const appPlan = await principal.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: plan.json.plan.id, decision: "approve" } });
+  assert.equal(appPlan.status, 200, appPlan.text);
+
+  // Month 1 preview & issue = ₹1,700 (₹1,200 + ₹500)
+  const prev1 = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "preview_billing", feePlanId: plan.json.plan.id, billingMonth: "2026-04", periodLabel: "April 2026", dueDate: "2026-04-10", isFirstEligibleMonth: true },
+  });
+  assert.equal(prev1.json.preview.totalToIssuePaise, 170000);
   const run1 = await accountant.jar.req("/api/v1/finance/plans", {
     method: "POST",
-    json: { action: "issue_billing", feePlanId: plan.json.plan.id, periodLabel: "May 2026", dueDate: "2026-05-10", batchKey: "P4-BAT-1" },
-  });
-  const run2 = await accountant.jar.req("/api/v1/finance/plans", {
-    method: "POST",
-    json: { action: "issue_billing", feePlanId: plan.json.plan.id, periodLabel: "May 2026", dueDate: "2026-05-10", batchKey: "P4-BAT-1" },
+    json: { action: "issue_billing", feePlanId: plan.json.plan.id, billingMonth: "2026-04", periodLabel: "April 2026", dueDate: "2026-04-10", batchKey: "P4-C2-M1", isFirstEligibleMonth: true },
   });
   assert.equal(run1.json.billedCount, 1);
-  assert.equal(run2.json.billedCount, 0);
-  assert.equal(run2.json.skippedExistingCount, 1);
-  return { first: 1, rerun: 0 };
+  assert.equal(run1.json.totalIssuedPaise, 170000);
+
+  // Re-run Month 1 with renamed display label -> ZERO extra charges!
+  const run1Dup = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "issue_billing", feePlanId: plan.json.plan.id, billingMonth: "2026-04", periodLabel: "Apr 2026 Renamed", dueDate: "2026-04-10", batchKey: "P4-C2-M1-ALT", isFirstEligibleMonth: true },
+  });
+  assert.equal(run1Dup.json.billedCount, 0);
+
+  // Month 2 preview & issue = ₹1,200 ONLY (one-time excluded!)
+  const run2 = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "issue_billing", feePlanId: plan.json.plan.id, billingMonth: "2026-05", periodLabel: "May 2026", dueDate: "2026-05-10", batchKey: "P4-C2-M2" },
+  });
+  assert.equal(run2.json.billedCount, 1);
+  assert.equal(run2.json.totalIssuedPaise, 120000);
+
+  // Over-adjustment exceeding invoice total MUST reject (never silently clamp!)
+  const overAdj = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "apply_adjustment", invoiceId: invTuition, kind: "concession", amountPaise: 999999, reason: "Too big concession" },
+  });
+  assert.equal(overAdj.status, 422);
+
+  // Concession exceeding unpaid portion on a paid invoice requires credit_note (422)!
+  const overPaidAdj = await accountant.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "apply_adjustment", invoiceId: invTransport, kind: "waiver", amountPaise: 5000, reason: "Waiver on already paid transport" },
+  });
+  assert.equal(overPaidAdj.status, 422);
+  return { month1Paise: 170000, month1Rerun: 0, month2Paise: 120000, overAdjBlocked: true };
 });
 
 await runScenario("F05", "Applicant fee -> instruction -> UTR claim -> verify -> clears payment_verified_at -> single enrolment", async () => {
@@ -618,26 +681,114 @@ await runScenario("F10_F11_F12", "Partial multi-invoice reversal, cash handover 
   });
   assert.equal(bounce.status, 200, bounce.text);
 
-  // Close day -> verify journal imbalance == 0 -> reopen with reason!
+  // Close day with explicit bank ref & physical cash count -> verify journal imbalance == 0 -> reopen & preserve revision!
+  const opsNow = await accountant.jar.req(`/api/v1/finance/operations?periodStart=${today}&periodEnd=${today}`);
+  const expCash = opsNow.json.report.trialDay.expectedCashPaise;
+
+  // Missing cash count MUST fail closed (422)!
+  const missCnt = await accountant.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "close_period", periodStart: today, periodEnd: today, periodType: "day", cashCountApplicable: true, bankReconciliationRef: "BANK-STMT-E2E-1" },
+  });
+  assert.equal(missCnt.status, 422, missCnt.text);
+
+  // Shortage count MUST fail closed (422) AND record discrepancy_attempt revision!
+  const shortCnt = await accountant.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "close_period", periodStart: today, periodEnd: today, periodType: "day", cashCountApplicable: true, countedClosingPaise: Math.max(0, expCash - 2000), bankReconciliationRef: "BANK-STMT-E2E-1" },
+  });
+  assert.equal(shortCnt.status, 422, shortCnt.text);
+  assert.ok(shortCnt.json.result?.discrepancyRevisionId, "Shortage attempt must persist immutable revision!");
+
+  // Recount matching exact expected cash closes cleanly!
   const clsRes = await accountant.jar.req("/api/v1/finance/operations", {
     method: "POST",
-    json: { action: "close_period", periodStart: today, periodEnd: today, periodType: "day", openingPaise: 0 },
+    json: { action: "close_period", periodStart: today, periodEnd: today, periodType: "day", cashCountApplicable: true, countedClosingPaise: expCash, bankReconciliationRef: "BANK-STMT-E2E-1", note: "Recounted exact cash" },
   });
   assert.equal(clsRes.status, 200, clsRes.text);
+  assert.equal(clsRes.json.result.closed, true);
+
+  // Reopen preserves original closed snapshot & discrepancy revision!
   const reopen = await accountant.jar.req("/api/v1/finance/operations", {
     method: "POST",
     json: { action: "reopen_period", periodId: clsRes.json.result.periodId, reason: "CI verification reopen check" },
   });
   assert.equal(reopen.status, 200, reopen.text);
 
-  // Export CSV check
-  const csvRes = await accountant.jar.req("/api/v1/finance/operations?export=journal_csv");
+  // Complete C5 journal-line CSV export check (UTF-8 BOM, decimal INR, integer paise, currency INR)
+  const csvRes = await accountant.jar.req(`/api/v1/finance/operations?export=journal_csv&periodStart=${today}&periodEnd=${today}`);
   assert.equal(csvRes.status, 200);
-  assert.ok(csvRes.text.includes("entry_ref"));
+  assert.ok(csvRes.text.includes("account_code,entry_ref,source_type,posted_date,settled_date,debit_inr,credit_inr,debit_paise,credit_paise,currency,memo"));
+  assert.ok(csvRes.text.includes(",INR,"));
 
-  const finalOps = await accountant.jar.req("/api/v1/finance/operations");
+  const finalOps = await accountant.jar.req(`/api/v1/finance/operations?periodStart=${today}&periodEnd=${today}`);
   assert.equal(finalOps.json.report.journalImbalancePaise, 0, "Journal must stay perfectly balanced!");
-  return { journalImbalancePaise: 0, handoverClosed: true, chequeBounced: true };
+  assert.ok(finalOps.json.closePeriodRevisions.length >= 3, "Discrepancy, close, and reopen revisions must all be retained!");
+  return { journalImbalancePaise: 0, handoverClosed: true, chequeBounced: true, revisionsRetained: finalOps.json.closePeriodRevisions.length };
+});
+
+await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (₹200 open -> D1 ₹900 cash / ₹1,200 bank -> ₹20 shortage -> recount -> D2 ₹1,200 cash / ₹1,150 bank -> ₹2,350 total)", async () => {
+  // Isolate on clean historical dates with dedicated school-free window via direct DB fixtures on synthetic school
+  const { data: s2 } = await admin.from("schools").insert({ name: "SKP C1 Two-Day Test", slug: `c1-test-${crypto.randomUUID().slice(0, 6)}` }).select("id").single();
+  const c1SchoolId = s2.id;
+  const c1Acct = await createUserWithRole({ schoolId: c1SchoolId, roleCodes: ["accountant"], displayName: "C1 Acct" });
+  const c1Prin = await createUserWithRole({ schoolId: c1SchoolId, roleCodes: ["principal"], displayName: "C1 Prin" });
+  const c1Cash = await createUserWithRole({ schoolId: c1SchoolId, roleCodes: ["cashier"], displayName: "C1 Cash" });
+
+  const d1 = "2026-07-10";
+  const d2 = "2026-07-11";
+  const d1Utc = "2026-07-10T06:00:00Z"; // 11:30 IST
+  const d2Utc = "2026-07-11T06:00:00Z"; // 11:30 IST
+
+  // Approved opening balance ₹200 cash, ₹0 bank effective d1
+  const obProp = await c1Acct.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "propose_opening_balance", effectiveDate: d1, openingCashPaise: 20000, openingBankPaise: 0, reason: "Verified opening float" },
+  });
+  assert.equal(obProp.status, 201, obProp.text);
+  assert.equal((await c1Prin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "approve_opening_balance", openingBalanceId: obProp.json.openingBalance.id } })).status, 200);
+
+  // Synthetic student + debtor + payments placed strictly inside IST windows
+  const { data: st } = await admin.from("students").insert({ school_id: c1SchoolId, admission_no: "C1-001", full_name: "C1 Pupil", dob: "2016-01-01", status: "active" }).select("id").single();
+  const { data: da } = await admin.from("debtor_accounts").insert({ school_id: c1SchoolId, student_id: st.id }).select("id").single();
+  await admin.from("payments").insert([
+    { school_id: c1SchoolId, debtor_id: da.id, mode: "cash", amount_paise: 80000, unapplied_credit_paise: 0, settled_at: d1, posted_at: d1Utc, posted_by: c1Cash.profileId, reference_masked: "CASH" },
+    { school_id: c1SchoolId, debtor_id: da.id, mode: "upi", amount_paise: 120000, unapplied_credit_paise: 5000, settled_at: d1, posted_at: d1Utc, posted_by: c1Acct.profileId, reference_masked: "U120" },
+  ]);
+  // Paid cash expense ₹100 on d1
+  const { data: vch } = await admin.from("expense_vouchers").insert({ school_id: c1SchoolId, voucher_no: "C1-V1", budget_head: "OPS", payee_name: "Chalk Vendor", description: "Chalk", amount_paise: 10000, expense_date: d1, status: "approved", created_by: c1Acct.profileId, approved_by: c1Prin.profileId }).select("id").single();
+  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "record_vendor_payment", voucherId: vch.id, mode: "cash", externalRef: "CSHSLIP1", paidDate: d1, amountPaise: 10000 } })).status, 200);
+
+  // Check D1 summary: gross ₹2,000, expected cash ₹900, expected bank ₹1,200, expense ₹100
+  const d1Sum = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d1}&periodEnd=${d1}`);
+  assert.equal(d1Sum.json.report.trialDay.grossCollectionsPaise, 200000);
+  assert.equal(d1Sum.json.report.trialDay.expectedCashPaise, 90000);
+  assert.equal(d1Sum.json.report.trialDay.expectedBankPaise, 120000);
+  assert.equal(d1Sum.json.report.trialDay.expensesPaidPaise, 10000);
+
+  // D1 shortage ₹880 blocked & recorded; recount ₹900 closes cleanly!
+  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 88000, bankReconciliationRef: "C1-STMT-D1" } })).status, 422);
+  assert.equal((await c1Acct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: d1, periodEnd: d1, periodType: "day", cashCountApplicable: true, countedClosingPaise: 90000, bankReconciliationRef: "C1-STMT-D1", note: "Recounted exact ₹900" } })).status, 200);
+
+  // D2: cash ₹300 + confirmed ₹50 bank refund debit (from prior ₹1,200 UPI overpayment!)
+  const { data: pUpi } = await admin.from("payments").select("id").eq("school_id", c1SchoolId).eq("mode", "upi").single();
+  await admin.from("payments").insert({ school_id: c1SchoolId, debtor_id: da.id, mode: "cash", amount_paise: 30000, unapplied_credit_paise: 0, settled_at: d2, posted_at: d2Utc, posted_by: c1Cash.profileId, reference_masked: "CASH" });
+  await admin.from("refunds").insert({ school_id: c1SchoolId, payment_id: pUpi.id, debtor_id: da.id, amount_paise: 5000, reason: "C1 refund test", status: "refunded", requested_by: c1Acct.profileId, approved_by: c1Prin.profileId, debit_confirmed_by: c1Cash.profileId, bank_debit_ref: "C1RFD50", bank_debited_at: d2, debit_confirmed_at: d2Utc, unapplied_credit_only: true });
+
+  const d2Sum = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d2}&periodEnd=${d2}`);
+  assert.equal(d2Sum.json.report.trialDay.openingCashPaise, 90000, "D2 must inherit D1 closing cash ₹900!");
+  assert.equal(d2Sum.json.report.trialDay.grossCollectionsPaise, 30000);
+  assert.equal(d2Sum.json.report.trialDay.netCollectionsPaise, 25000);
+  assert.equal(d2Sum.json.report.trialDay.expectedCashPaise, 120000);
+  assert.equal(d2Sum.json.report.trialDay.expectedBankPaise, 115000);
+
+  // Combined D1+D2: gross ₹2,300, net ₹2,250, expense ₹100, total funds ₹2,350!
+  const both = await c1Acct.jar.req(`/api/v1/finance/operations?periodStart=${d1}&periodEnd=${d2}`);
+  assert.equal(both.json.report.trialDay.grossCollectionsPaise, 230000);
+  assert.equal(both.json.report.trialDay.netCollectionsPaise, 225000);
+  assert.equal(both.json.report.trialDay.expensesPaidPaise, 10000);
+  assert.equal(both.json.report.trialDay.expectedClosingPaise, 235000);
+  return { d1ExpectedCash: 90000, d2OpenCash: 90000, d2Net: 25000, combinedGross: 230000, combinedNet: 225000, combinedFunds: 235000 };
 });
 
 fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });

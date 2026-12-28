@@ -2,8 +2,9 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ShieldCheck, Printer, AlertCircle, Globe } from "lucide-react";
+import { ShieldCheck, Printer, AlertCircle, Globe, Eye, EyeOff, Copy, Check } from "lucide-react";
 import { formatINR } from "@/lib/finance/format";
+import { ReceiptPrintView, type PrintableReceiptData } from "@/components/finance/ReceiptPrintView";
 
 interface StudentOpt { studentId: string; fullName: string; admissionNo: string; relationship: string }
 interface InvoiceItem { id: string; periodLabel: string | null; description: string | null; dueDate: string; netChargePaise: number; netPaidPaise: number; balancePaise: number; state: string; overdue: boolean }
@@ -11,7 +12,18 @@ interface ClaimItem { id: string; tracking_code: string; amount_paise: number; t
 interface ReceiptSummary { id: string; receiptNumber: string; issuedAt: string; amountPaise: number; mode: string; maskedRef: string }
 interface InstructionBundle {
   instruction: { id: string; instructionRef: string; amountPaise: number; expiresAt: string };
-  destination: { beneficiaryName: string; bankName: string; accountNumberMasked: string; ifscCode: string; upiId: string | null; referenceInstructions: string };
+  destination: {
+    beneficiaryName: string;
+    bankName: string;
+    accountNumberMasked: string;
+    ifscCode: string;
+    upiId: string | null;
+    referenceInstructions: string;
+    bankTransferAvailable?: boolean;
+    bankTransferUnavailableReason?: string | null;
+    upiAvailable?: boolean;
+    allowedModes?: string[];
+  };
   upiUri: string | null;
   qrSvg: string | null;
   safetyNotice: string;
@@ -41,7 +53,10 @@ export default function FamilyFeesPage() {
   const [transferDate, setTransferDate] = useState("");
   const [method, setMethod] = useState<"upi" | "bank_transfer">("upi");
   const [proofFile, setProofFile] = useState<File | null>(null);
-  const [openReceipt, setOpenReceipt] = useState<{ id: string; snapshot: Record<string, unknown>; school: Record<string, unknown> | null } | null>(null);
+  const [openReceipt, setOpenReceipt] = useState<PrintableReceiptData | null>(null);
+  const [revealedAccount, setRevealedAccount] = useState<string | null>(null);
+  const [copiedAcct, setCopiedAcct] = useState(false);
+  const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -59,6 +74,7 @@ export default function FamilyFeesPage() {
     setActiveInstr(null);
     setCheckedInvoiceIds([]);
     setOpenReceipt(null);
+    setRevealedAccount(null);
 
     try {
       const qs = studentId ? `?studentId=${encodeURIComponent(studentId)}` : "";
@@ -187,6 +203,47 @@ export default function FamilyFeesPage() {
     else setOpenReceipt(data.receipt);
   };
 
+  const toggleRevealBank = async () => {
+    if (!activeInstr) return;
+    if (revealedAccount) {
+      setRevealedAccount(null);
+      return;
+    }
+    setError(null);
+    const res = await fetch(`/api/v1/payment-instructions/${activeInstr.instruction.id}/reveal-bank`, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) setError(data?.message || t("Full bank account reveal is unavailable.", "पूर्ण खाता संख्या उपलब्ध नहीं है।"));
+    else setRevealedAccount(data.accountNumber);
+  };
+
+  const updateMyClaim = async (claimId: string, action: "withdraw" | "clarify") => {
+    const note = (claimNotes[claimId] || "").trim();
+    if (note.length < 2) {
+      setError(t("Enter a short note first.", "कृपया पहले संक्षिप्त टिप्पणी लिखें।"));
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    const res = await fetch("/api/v1/payment-claims", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ claimId, action, note }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) setError(data?.message || t("Could not update claim.", "दावा अपडेट नहीं हो सका।"));
+    else {
+      setNotice(action === "withdraw" ? t("Claim withdrawn.", "दावा वापस लिया गया।") : t("Clarification sent.", "स्पष्टीकरण भेजा गया।"));
+      await loadForStudent(selectedStudentId);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#f3f6fa] px-4 py-8 text-[#172b40]">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -287,7 +344,24 @@ export default function FamilyFeesPage() {
                   <div className="space-y-1">
                     <p><strong>{t("Payee:", "नाम:")}</strong> {activeInstr.destination.beneficiaryName}</p>
                     <p><strong>{t("Bank:", "बैंक:")}</strong> {activeInstr.destination.bankName}</p>
-                    <p><strong>{t("Account:", "खाता:")}</strong> <span className="font-mono">{activeInstr.destination.accountNumberMasked}</span></p>
+                    <p><strong>{t("Account:", "खाता:")}</strong> <span className="font-mono print:hidden">{revealedAccount || activeInstr.destination.accountNumberMasked}</span></p>
+                    {activeInstr.destination.bankTransferAvailable && (
+                      <div className="flex flex-wrap gap-2 print:hidden">
+                        <button type="button" onClick={toggleRevealBank} className="inline-flex min-h-[34px] items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-[#183451]">
+                          {revealedAccount ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
+                          {revealedAccount ? t("Hide full account", "खाता छिपाएँ") : t("Reveal full account", "पूर्ण खाता देखें")}
+                        </button>
+                        {revealedAccount && (
+                          <button type="button" onClick={() => { navigator.clipboard?.writeText(revealedAccount); setCopiedAcct(true); setTimeout(() => setCopiedAcct(false), 1800); }} className="inline-flex min-h-[34px] items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold">
+                            {copiedAcct ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                            {copiedAcct ? t("Copied", "कॉपी हुआ") : t("Copy", "कॉपी")}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {activeInstr.destination.bankTransferUnavailableReason && (
+                      <p className="text-xs text-amber-900 bg-amber-50 rounded p-2">{activeInstr.destination.bankTransferUnavailableReason}</p>
+                    )}
                     <p><strong>IFSC:</strong> <span className="font-mono">{activeInstr.destination.ifscCode}</span></p>
                     {activeInstr.destination.upiId && <p><strong>UPI:</strong> <span className="font-mono">{activeInstr.destination.upiId}</span></p>}
                     <p><strong>{t("Amount:", "राशि:")}</strong> <span className="font-mono font-bold">{formatINR(activeInstr.instruction.amountPaise)}</span></p>
@@ -326,9 +400,30 @@ export default function FamilyFeesPage() {
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2 print:hidden">
                 <h2 className="font-bold text-[#183451]">{t("Submitted payment claims", "जमा किए गए भुगतान दावे")}</h2>
                 {claims.map((c) => (
-                  <div key={c.id} className="rounded-lg bg-[#f3f6fa] p-3 text-sm flex flex-wrap justify-between gap-2">
-                    <span><strong>{c.tracking_code}</strong> · {formatINR(c.amount_paise)} · {c.transfer_date}</span>
-                    <span className="font-semibold capitalize">{c.status}</span>
+                  <div key={c.id} className="rounded-lg bg-[#f3f6fa] p-3 text-sm space-y-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span><strong>{c.tracking_code}</strong> · {formatINR(c.amount_paise)} · {c.transfer_date}</span>
+                      <span className="font-semibold capitalize">{c.status}</span>
+                    </div>
+                    {c.clarification_note && <p className="text-xs text-amber-900">{t("Office question:", "कार्यालय प्रश्न:")} {c.clarification_note}</p>}
+                    {["submitted", "clarification"].includes(c.status) && (
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          value={claimNotes[c.id] || ""}
+                          onChange={(e) => setClaimNotes((p) => ({ ...p, [c.id]: e.target.value }))}
+                          placeholder={t("Add reply or reason to withdraw", "उत्तर या वापसी का कारण")}
+                          className="min-h-[36px] flex-1 rounded border border-slate-300 bg-white px-2.5 text-xs"
+                        />
+                        {c.status === "clarification" && (
+                          <button type="button" onClick={() => updateMyClaim(c.id, "clarify")} className="min-h-[36px] rounded bg-[#183451] px-3 text-xs font-semibold text-white">
+                            {t("Send reply", "उत्तर भेजें")}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => updateMyClaim(c.id, "withdraw")} className="min-h-[36px] rounded border border-red-300 bg-white px-3 text-xs font-semibold text-red-700">
+                          {t("Withdraw", "वापस लें")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </section>
@@ -352,26 +447,7 @@ export default function FamilyFeesPage() {
         )}
 
         {openReceipt && (
-          <section className="rounded-xl border border-slate-300 bg-white p-8 space-y-4 print:border-0">
-            <div className="flex justify-between items-start">
-              <div>
-                <h2 className="font-heading text-xl font-bold text-[#183451]">SKP Sainik Public School</h2>
-                <p className="text-xs text-slate-600">Vill. Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh 274509, India</p>
-              </div>
-              <button type="button" onClick={() => window.print()} className="print:hidden min-h-[40px] rounded-lg bg-[#183451] px-4 text-xs font-semibold text-white">
-                {t("Print A4", "A4 प्रिंट")}
-              </button>
-            </div>
-            <hr />
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div><dt className="text-xs text-slate-500">Receipt No</dt><dd className="font-mono font-bold">{String(openReceipt.snapshot.receiptNumber || "")}</dd></div>
-              <div><dt className="text-xs text-slate-500">Amount</dt><dd className="font-mono font-bold">{formatINR(Number(openReceipt.snapshot.amountPaise || 0))}</dd></div>
-              <div><dt className="text-xs text-slate-500">Mode</dt><dd className="uppercase">{String(openReceipt.snapshot.mode || "")}</dd></div>
-              <div><dt className="text-xs text-slate-500">Ref (masked)</dt><dd className="font-mono">••••{String(openReceipt.snapshot.maskedRef || "")}</dd></div>
-              <div><dt className="text-xs text-slate-500">Settled Date</dt><dd>{String(openReceipt.snapshot.settledAt || "")}</dd></div>
-              <div><dt className="text-xs text-slate-500">Issued</dt><dd>{String(openReceipt.snapshot.postedDate || "")}</dd></div>
-            </dl>
-          </section>
+          <ReceiptPrintView receipt={openReceipt} hi={hi} onClose={() => setOpenReceipt(null)} />
         )}
       </div>
     </div>

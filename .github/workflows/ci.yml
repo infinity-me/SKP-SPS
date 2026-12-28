@@ -29,6 +29,8 @@ jobs:
         run: node --test frontend/tests/office-labels-and-ui.test.mjs
       - name: Run Phase 3 asset size, SVG safety, CMS guard, and Neon retirement tests
         run: node --test frontend/tests/phase3-assets-blocks-and-neon.test.mjs
+      - name: Run Phase 4 receipt auth, vault rotation, and shared print renderer tests
+        run: node --test frontend/tests/p4-corrections-receipt.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 
