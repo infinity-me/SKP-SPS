@@ -140,22 +140,29 @@ export async function POST(request: NextRequest) {
 
   if (parsed.data.kind === "visit_cancel") {
     const hash = await sha256Hex(parsed.data.cancelToken);
-    const { data: booking } = await admin
-      .from("visit_bookings")
-      .select("id, slot_id, status, cancel_token_hash")
-      .eq("school_id", schoolId)
-      .eq("reference_code", parsed.data.referenceCode)
-      .maybeSingle();
-
-    if (!booking || booking.cancel_token_hash !== hash || booking.status !== "confirmed") {
-      return safeJsonResponse({ success: false, message: "Unable to verify that booking reference and cancellation code." }, 404);
+    const { data, error } = await admin.rpc("cancel_visit_booking", {
+      p_school_id: schoolId,
+      p_reference_code: parsed.data.referenceCode,
+      p_cancel_token_hash: hash,
+    });
+    if (error) {
+      const msg = error.message || "";
+      return safeJsonResponse(
+        {
+          success: false,
+          message: msg.includes("CANNOT_CANCEL")
+            ? "This visit booking can no longer be cancelled online."
+            : "Unable to verify that booking reference and cancellation code.",
+        },
+        msg.includes("CANNOT_CANCEL") ? 409 : 404
+      );
     }
-    await admin.from("visit_bookings").update({ status: "cancelled" }).eq("id", booking.id);
-    const { data: slot } = await admin.from("visit_slots").select("booked_count").eq("id", booking.slot_id).maybeSingle();
-    if (slot) {
-      await admin.from("visit_slots").update({ booked_count: Math.max(0, (slot.booked_count ?? 1) - 1) }).eq("id", booking.slot_id);
-    }
-    return safeJsonResponse({ success: true, status: "cancelled", message: "Your visit booking has been cancelled." });
+    return safeJsonResponse({
+      success: true,
+      status: "cancelled",
+      replayed: Boolean((data as { replayed?: boolean } | null)?.replayed),
+      message: "Your visit booking has been cancelled.",
+    });
   }
 
   if (parsed.data.kind === "alumni") {

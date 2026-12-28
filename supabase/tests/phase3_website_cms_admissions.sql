@@ -179,4 +179,173 @@ BEGIN
   RAISE NOTICE 'P3_PASS [2]: Versioning, reserved slugs, last-seat race, hold release, unpaid block, idempotent conversion, visit lock, and store stock lock verified.';
 END $$;
 
+-- 3. Verify 000017 hardening RPCs: public open intake projection, atomic intake/quota,
+--    application client_request_id replay, family actions, token replacement,
+--    future-scheduled publish preserving prior live pointer, visit double-cancel,
+--    and store fulfil/cancel stock invariants.
+DO $$
+DECLARE
+  v_school uuid;
+  v_yr uuid;
+  v_cls uuid;
+  v_auth uuid := gen_random_uuid();
+  v_prof uuid;
+  v_intake jsonb;
+  v_intake_id uuid;
+  v_sub1 jsonb;
+  v_sub2 jsonb;
+  v_app_id uuid;
+  v_ref text;
+  v_tok_res jsonb;
+  v_fam jsonb;
+  v_page uuid;
+  v_rev1 uuid;
+  v_rev2 uuid;
+  v_pub_ptr uuid;
+  v_slot uuid;
+  v_booked int;
+  v_c1 jsonb;
+  v_c2 jsonb;
+  v_prod uuid;
+  v_ord jsonb;
+  v_ord2 jsonb;
+  v_ord_id uuid;
+  v_stock int;
+  v_resv int;
+  v_blocked boolean;
+  v_anon_rows int;
+BEGIN
+  SELECT id INTO v_school FROM public.schools WHERE slug = 'skp-sainik-public-school';
+  INSERT INTO public.academic_years (school_id, code, starts_on, ends_on, is_active)
+  VALUES (v_school, 'P3-0017-YR', '2026-04-01', '2027-03-31', false) RETURNING id INTO v_yr;
+  INSERT INTO public.classes (school_id, code, name, sort_order)
+  VALUES (v_school, 'P3C17', 'P3 Class 17', 98) RETURNING id INTO v_cls;
+  INSERT INTO auth.users (id, email) VALUES (v_auth, 'officer17@p3.test');
+  INSERT INTO public.profiles (auth_user_id, display_name, status)
+  VALUES (v_auth, 'P3 Officer 17', 'active') RETURNING id INTO v_prof;
+
+  -- Atomic intake + quota create
+  v_intake := public.upsert_admission_intake_and_quota(
+    v_school, v_yr, v_cls, 1, now() - interval '1 hour', now() + interval '7 days',
+    'Age 6+', '["Birth certificate"]'::jsonb, 'Standard fees', false, 0, false, 'open', v_prof
+  );
+  v_intake_id := (v_intake->>'intakeId')::uuid;
+
+  -- Invalid window rejected
+  v_blocked := false;
+  BEGIN
+    PERFORM public.upsert_admission_intake_and_quota(
+      v_school, v_yr, v_cls, 1, now() + interval '5 days', now() + interval '1 day',
+      NULL, NULL, NULL, false, 0, false, 'open', v_prof
+    );
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_blocked := true;
+  END;
+  IF NOT v_blocked THEN RAISE EXCEPTION 'P3_FAIL: Invalid intake window allowed'; END IF;
+
+  -- Public read-only RPC returns open intake without requiring service_role
+  SELECT count(*) INTO v_anon_rows FROM public.get_open_admission_intakes() WHERE id = v_intake_id;
+  IF v_anon_rows <> 1 THEN RAISE EXCEPTION 'P3_FAIL: get_open_admission_intakes missing intake'; END IF;
+
+  -- Atomic submit + idempotent client_request_id replay
+  v_sub1 := public.submit_admission_application(
+    v_school, v_intake_id, 'req-0017-alpha', 'APP-017-001',
+    'Test Child 17', '2018-05-01', 'Parent 17', '9000000099', NULL,
+    '{"address":"Salempur"}'::jsonb, 'hash_old_17', now() + interval '30 days'
+  );
+  v_sub2 := public.submit_admission_application(
+    v_school, v_intake_id, 'req-0017-alpha', 'APP-017-999',
+    'Test Child 17', '2018-05-01', 'Parent 17', '9000000099', NULL,
+    '{"address":"Salempur"}'::jsonb, 'hash_unused_17', now() + interval '30 days'
+  );
+  v_app_id := (v_sub1->>'applicationId')::uuid;
+  v_ref := v_sub1->>'referenceCode';
+  IF (v_sub1->>'applicationId') <> (v_sub2->>'applicationId') OR (v_sub2->>'replayed')::boolean <> true THEN
+    RAISE EXCEPTION 'P3_FAIL: client_request_id did not replay safely';
+  END IF;
+
+  -- Token replacement revokes prior active token
+  v_tok_res := public.replace_application_access_token(v_school, v_app_id, 'hash_new_17', now() + interval '7 days', v_prof);
+  IF COALESCE((v_tok_res->>'revokedCount')::int, 0) <> 1 THEN
+    RAISE EXCEPTION 'P3_FAIL: Old token was not revoked (%)', v_tok_res;
+  END IF;
+
+  -- Offer seat then verify quota cannot shrink below held seats (1)
+  PERFORM public.offer_application_seat(v_school, v_app_id, now() + interval '3 days', 'Offer 17', v_prof);
+  v_blocked := false;
+  BEGIN
+    PERFORM public.upsert_admission_intake_and_quota(
+      v_school, v_yr, v_cls, 0, NULL, NULL, NULL, NULL, NULL, false, 0, false, 'open', v_prof
+    );
+  EXCEPTION WHEN check_violation THEN
+    v_blocked := true;
+  END;
+  IF NOT v_blocked THEN RAISE EXCEPTION 'P3_FAIL: Quota shrank below committed seats!'; END IF;
+
+  -- Old revoked token rejected; new token accepts offer
+  v_blocked := false;
+  BEGIN
+    PERFORM public.mutate_application_family_action(v_school, v_ref, 'hash_old_17', 'accept_offer', NULL);
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_blocked := true;
+  END;
+  IF NOT v_blocked THEN RAISE EXCEPTION 'P3_FAIL: Revoked token still worked!'; END IF;
+
+  v_fam := public.mutate_application_family_action(v_school, v_ref, 'hash_new_17', 'accept_offer', NULL);
+  IF (v_fam->>'status') <> 'accepted' THEN RAISE EXCEPTION 'P3_FAIL: accept_offer failed (%)', v_fam; END IF;
+
+  -- Future-scheduled publish keeps older live revision pointer + rejects stale version
+  INSERT INTO public.pages (school_id, slug, locale) VALUES (v_school, 'p3-sched-test', 'en') RETURNING id INTO v_page;
+  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status)
+  VALUES (v_school, v_page, 1, 'Live v1', '[]'::jsonb, 'draft') RETURNING id INTO v_rev1;
+  PERFORM public.publish_page_revision(v_school, v_page, v_rev1, 1, NULL, NULL, 'v1', v_prof);
+  INSERT INTO public.page_revisions (school_id, page_id, revision_no, title, blocks, status)
+  VALUES (v_school, v_page, 2, 'Future v2', '[]'::jsonb, 'draft') RETURNING id INTO v_rev2;
+  PERFORM public.publish_page_revision(v_school, v_page, v_rev2, 2, now() + interval '2 days', NULL, 'future', v_prof);
+  SELECT published_revision_id INTO v_pub_ptr FROM public.pages WHERE id = v_page;
+  IF v_pub_ptr <> v_rev1 THEN
+    RAISE EXCEPTION 'P3_FAIL: Future publish overwrote active live revision pointer!';
+  END IF;
+
+  v_blocked := false;
+  BEGIN
+    PERFORM public.publish_page_revision(v_school, v_page, v_rev2, 999, NULL, NULL, 'stale', v_prof);
+  EXCEPTION WHEN serialization_failure THEN
+    v_blocked := true;
+  END;
+  IF NOT v_blocked THEN RAISE EXCEPTION 'P3_FAIL: Stale page publish version did not raise 40001!'; END IF;
+
+  -- Visit cancel idempotency
+  INSERT INTO public.visit_slots (school_id, slot_date, starts_at, ends_at, capacity, status)
+  VALUES (v_school, CURRENT_DATE + 5, '11:00', '11:30', 1, 'open') RETURNING id INTO v_slot;
+  PERFORM public.book_visit_slot(v_school, v_slot, 'P3-VST-C1', 'V1', '9000000051', NULL, 'Tour', 'cancel_hash_17');
+  v_c1 := public.cancel_visit_booking(v_school, 'P3-VST-C1', 'cancel_hash_17');
+  v_c2 := public.cancel_visit_booking(v_school, 'P3-VST-C1', 'cancel_hash_17');
+  SELECT booked_count INTO v_booked FROM public.visit_slots WHERE id = v_slot;
+  IF (v_c1->>'replayed')::boolean <> false OR (v_c2->>'replayed')::boolean <> true OR v_booked <> 0 THEN
+    RAISE EXCEPTION 'P3_FAIL: Visit double-cancel broke booked_count (%)', v_booked;
+  END IF;
+
+  -- Store fulfil stock deduction + idempotent replay + block cancel after fulfil
+  INSERT INTO public.store_products (school_id, sku, name, unit_price_paise, stock_qty, status)
+  VALUES (v_school, 'P3-FUL-17', 'Pen Set', 2000, 3, 'published') RETURNING id INTO v_prod;
+  v_ord := public.reserve_store_order(v_school, v_prof, 'P3-ORD-17', 'idem-ful-17', NULL, jsonb_build_array(jsonb_build_object('productId', v_prod, 'qty', 2)));
+  v_ord_id := (v_ord->>'orderId')::uuid;
+  PERFORM public.fulfil_store_order(v_school, v_ord_id, v_prof);
+  v_ord2 := public.fulfil_store_order(v_school, v_ord_id, v_prof);
+  SELECT stock_qty, reserved_qty INTO v_stock, v_resv FROM public.store_products WHERE id = v_prod;
+  IF v_stock <> 1 OR v_resv <> 0 OR (v_ord2->>'replayed')::boolean <> true THEN
+    RAISE EXCEPTION 'P3_FAIL: Store fulfil stock mismatch (stock=%, resv=%)', v_stock, v_resv;
+  END IF;
+  v_blocked := false;
+  BEGIN
+    PERFORM public.cancel_store_order(v_school, v_ord_id, v_prof);
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_blocked := true;
+  END;
+  IF NOT v_blocked THEN RAISE EXCEPTION 'P3_FAIL: Cancelled an already-fulfilled store order!'; END IF;
+
+  RAISE NOTICE 'P3_PASS [3]: Migration 000017 atomic RPCs (intake/quota, submit replay, token revoke, family actions, future publish, visit cancel, store fulfil) verified.';
+END $$;
+
 ROLLBACK;

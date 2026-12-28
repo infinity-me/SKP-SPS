@@ -20,7 +20,7 @@ const StatusQuerySchema = z.object({
 /**
  * Requires BOTH opaque referenceCode AND cryptographically random expiring accessToken.
  * Reference number, name, DOB, or phone alone can NEVER unlock an application file!
- * Returns neutral error message on missing/invalid/expired/wrong-scope token.
+ * Returns identical neutral 403 on missing/invalid/expired/revoked/locked-out codes.
  */
 export async function POST(request: NextRequest) {
   const csrf = verifySameOriginCsrf(request);
@@ -43,18 +43,24 @@ export async function POST(request: NextRequest) {
   const schoolId = await resolvePrimarySchoolId(admin);
   if (!schoolId) return safeJsonResponse({ success: false, message: "Unable to verify application details." }, 404);
 
+  const refUpper = parsed.data.referenceCode.toUpperCase();
   const tokenHash = await sha256Hex(parsed.data.accessToken);
   const neutralDeny = () =>
     safeJsonResponse(
-      { success: false, message: "We could not match that reference and tracking code, or the code has expired. Please contact the school office for assistance." },
+      {
+        success: false,
+        message: "We could not match that reference and tracking code, or the code has expired. Please contact the school office for assistance.",
+      },
       403
     );
 
   const { data: app } = await admin
     .from("applications")
-    .select("id, reference_code, applicant_name, status, submitted_at, family_message, payment_required_paise, payment_verified_at, target_class_id, academic_year_id")
+    .select(
+      "id, intake_id, reference_code, applicant_name, status, submitted_at, family_message, payment_required_paise, payment_verified_at, target_class_id, academic_year_id"
+    )
     .eq("school_id", schoolId)
-    .eq("reference_code", parsed.data.referenceCode.toUpperCase())
+    .eq("reference_code", refUpper)
     .maybeSingle();
 
   if (!app) return neutralDeny();
@@ -68,46 +74,51 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (!tok || tok.revoked_at || tok.failed_attempts >= tok.max_attempts || new Date(tok.expires_at).getTime() <= Date.now()) {
+    // Record failed attempts against active non-revoked tokens for brute-force lockout, while returning identical neutral 403.
+    if (!tok) {
+      const { data: activeToks } = await admin
+        .from("application_access_tokens")
+        .select("id, failed_attempts")
+        .eq("school_id", schoolId)
+        .eq("application_id", app.id)
+        .is("revoked_at", null);
+      if (Array.isArray(activeToks)) {
+        await Promise.all(
+          activeToks.map((t) =>
+            admin
+              .from("application_access_tokens")
+              .update({ failed_attempts: Number(t.failed_attempts ?? 0) + 1 })
+              .eq("id", t.id)
+          )
+        );
+      }
+    }
     return neutralDeny();
   }
 
-  if (parsed.data.action === "accept_offer" && app.status === "offered") {
-    const nextStatus = app.payment_required_paise > 0 && !app.payment_verified_at ? "payment_pending" : "accepted";
-    await admin.from("applications").update({ status: nextStatus }).eq("id", app.id);
-    await admin.from("application_events").insert({
-      school_id: schoolId,
-      application_id: app.id,
-      from_status: "offered",
-      to_status: nextStatus,
-      is_family_visible: true,
-      reason: nextStatus === "payment_pending"
-        ? "Offer accepted — waiting for school verification of any required admission fee."
-        : "Offer accepted by parent/guardian.",
-    });
-    app.status = nextStatus;
-  } else if (parsed.data.action === "decline_offer" && app.status === "offered") {
-    await admin.rpc("release_application_hold", {
+  let currentStatus = app.status;
+  if (parsed.data.action !== "view") {
+    const { data: mutated, error: mErr } = await admin.rpc("mutate_application_family_action", {
       p_school_id: schoolId,
-      p_application_id: app.id,
-      p_new_status: "declined",
-      p_reason: parsed.data.note || "Offer declined by parent/guardian.",
-      p_actor_profile_id: null,
+      p_reference_code: refUpper,
+      p_token_hash: tokenHash,
+      p_action: parsed.data.action,
+      p_note: parsed.data.note ?? null,
     });
-    app.status = "declined";
-  } else if (parsed.data.action === "resubmit" && app.status === "correction_requested") {
-    await admin.from("applications").update({ status: "under_review" }).eq("id", app.id);
-    await admin.from("application_events").insert({
-      school_id: schoolId,
-      application_id: app.id,
-      from_status: "correction_requested",
-      to_status: "under_review",
-      is_family_visible: true,
-      reason: parsed.data.note || "Family submitted requested corrections.",
-    });
-    app.status = "under_review";
+    if (mErr) {
+      const msg = mErr.message || "";
+      if (msg.includes("ACCESS_DENIED")) return neutralDeny();
+      return safeJsonResponse(
+        { success: false, code: "INVALID_TRANSITION", message: "That action is not available for the current application status." },
+        409
+      );
+    }
+    if (mutated && typeof mutated === "object" && "status" in mutated) {
+      currentStatus = String((mutated as { status: string }).status);
+    }
   }
 
-  const [evR, docR, clsR] = await Promise.all([
+  const [evR, docR, clsR, intakeR, offerR] = await Promise.all([
     admin
       .from("application_events")
       .select("to_status, reason, occurred_at")
@@ -122,6 +133,17 @@ export async function POST(request: NextRequest) {
       .eq("application_id", app.id)
       .order("created_at", { ascending: false }),
     admin.from("classes").select("name").eq("id", app.target_class_id).maybeSingle(),
+    app.intake_id
+      ? admin.from("admission_intakes").select("required_docs").eq("id", app.intake_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    admin
+      .from("admission_offers")
+      .select("expires_at, status")
+      .eq("school_id", schoolId)
+      .eq("application_id", app.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   return safeJsonResponse({
@@ -130,10 +152,12 @@ export async function POST(request: NextRequest) {
       referenceCode: app.reference_code,
       applicantName: app.applicant_name,
       className: clsR.data?.name ?? "",
-      status: app.status,
+      status: currentStatus,
       submittedAt: app.submitted_at,
       familyMessage: app.family_message,
-      paymentPending: app.payment_required_paise > 0 && !app.payment_verified_at,
+      paymentPending: Number(app.payment_required_paise || 0) > 0 && !app.payment_verified_at,
+      requiredDocs: Array.isArray(intakeR.data?.required_docs) ? intakeR.data.required_docs : [],
+      offerExpiresAt: offerR.data?.status === "offered" ? offerR.data.expires_at : null,
       timeline: evR.data ?? [],
       documents: docR.data ?? [],
     },

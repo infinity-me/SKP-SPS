@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { X, AlertTriangle } from "lucide-react";
 
+import { usePublicLocale } from "@/context/PublicLocaleContext";
+
 interface BannerNotice {
   id: string;
   title: string;
@@ -12,13 +14,14 @@ interface BannerNotice {
 }
 
 export default function NoticeBar() {
+  const { locale, tr } = usePublicLocale();
   const [urgent, setUrgent] = useState<BannerNotice | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/public/notices?category=urgent&limit=1")
-      .then((res) => (res.ok ? (res.json() as Promise<any>) : null))
+    fetch(`/api/v1/public/notices?category=urgent&limit=1&locale=${locale}`)
+      .then((res) => (res.ok ? (res.json() as Promise<{ items?: BannerNotice[] }>) : null))
       .then((json) => {
         if (!active) return;
         const item = (json?.items ?? [])[0];
@@ -36,7 +39,7 @@ export default function NoticeBar() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [locale]);
 
   if (!urgent || dismissed) return null;
 
@@ -51,14 +54,14 @@ export default function NoticeBar() {
           {urgent.title}{" "}
           {urgent.actionLink && urgent.actionLink.startsWith("/") && (
             <Link href={urgent.actionLink} className="ml-1 underline font-semibold">
-              Read more
+              {tr("Read more", "और पढ़ें")}
             </Link>
           )}
         </p>
       </div>
       <button
         type="button"
-        aria-label="Dismiss urgent notice"
+        aria-label={tr("Dismiss urgent notice", "सूचना बंद करें")}
         onClick={() => {
           setDismissed(true);
           try {

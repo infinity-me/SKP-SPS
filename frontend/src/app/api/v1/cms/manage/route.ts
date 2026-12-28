@@ -24,6 +24,84 @@ function isEntityKey(v: string | null): v is EntityKey {
   return Boolean(v && v in ENTITY_TABLE);
 }
 
+function buildEntityFields(entity: EntityKey, body: Record<string, unknown>, isCreate: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const has = (k: string) => isCreate || Object.prototype.hasOwnProperty.call(body, k);
+
+  if (entity === "notices") {
+    if (has("title")) out.title = String(body.title || "").trim().slice(0, 180);
+    if (has("body")) out.body = String(body.body || "").trim().slice(0, 4000);
+    if (has("category")) out.category = String(body.category || "general");
+    if (has("locale")) out.locale = body.locale === "hi" ? "hi" : "en";
+    if (has("action_link")) out.action_link = body.action_link ? sanitizeHref(body.action_link) : null;
+    if (has("publish_at")) out.publish_at = body.publish_at || null;
+    if (has("expire_at")) out.expire_at = body.expire_at || null;
+  } else if (entity === "calendar") {
+    if (has("title")) out.title = String(body.title || "").trim().slice(0, 180);
+    if (has("description")) out.description = body.description ? String(body.description).trim().slice(0, 1000) : null;
+    if (has("event_type")) out.event_type = String(body.event_type || "event");
+    if (has("starts_on")) out.starts_on = String(body.starts_on || "");
+    if (has("ends_on")) out.ends_on = String(body.ends_on || body.starts_on || "");
+    if (has("is_school_closed")) out.is_school_closed = Boolean(body.is_school_closed);
+    if (has("locale")) out.locale = body.locale === "hi" ? "hi" : "en";
+  } else if (entity === "campaigns") {
+    if (has("kind")) out.kind = body.kind === "popup" ? "popup" : "banner";
+    if (has("audience")) out.audience = ["public", "families", "staff"].includes(String(body.audience)) ? String(body.audience) : "public";
+    if (has("locale")) out.locale = body.locale === "hi" ? "hi" : "en";
+    if (has("title")) out.title = String(body.title || "").trim().slice(0, 140);
+    if (has("body")) out.body = String(body.body || "").trim().slice(0, 600);
+    if (has("cta_label")) out.cta_label = body.cta_label ? String(body.cta_label).trim().slice(0, 60) : null;
+    if (has("cta_link")) out.cta_link = body.cta_link ? sanitizeHref(body.cta_link) : null;
+    if (has("dismiss_key")) out.dismiss_key = String(body.dismiss_key || `camp-${Date.now()}`).slice(0, 60);
+    if (has("frequency_hours")) out.frequency_hours = Math.min(720, Math.max(1, Number(body.frequency_hours || 24)));
+    if (has("starts_at")) out.starts_at = body.starts_at || null;
+    if (has("ends_at")) out.ends_at = body.ends_at || null;
+  } else if (entity === "publications") {
+    if (has("pub_type")) out.pub_type = String(body.pub_type || "circular");
+    if (has("category")) out.category = String(body.category || "general").slice(0, 60);
+    if (has("locale")) out.locale = body.locale === "hi" ? "hi" : "en";
+    if (has("title")) out.title = String(body.title || "").trim().slice(0, 180);
+    if (has("summary")) out.summary = body.summary ? String(body.summary).trim().slice(0, 400) : null;
+    if (has("body")) out.body = String(body.body || "").trim().slice(0, 8000);
+    if (has("effective_on")) out.effective_on = body.effective_on || null;
+    if (has("expires_on")) out.expires_on = body.expires_on || null;
+  } else if (entity === "achievements") {
+    if (has("category")) out.category = String(body.category || "academic");
+    if (has("year_label")) out.year_label = String(body.year_label || "").trim().slice(0, 20);
+    if (has("class_label")) out.class_label = body.class_label ? String(body.class_label).trim().slice(0, 40) : null;
+    if (has("title")) out.title = String(body.title || "").trim().slice(0, 160);
+    if (has("honoree_display_name")) out.honoree_display_name = body.honoree_display_name ? String(body.honoree_display_name).trim().slice(0, 120) : null;
+    if (has("score_summary")) out.score_summary = body.score_summary ? String(body.score_summary).trim().slice(0, 80) : null;
+    if (has("caption")) out.caption = body.caption ? String(body.caption).trim().slice(0, 400) : null;
+    if (has("consent_verified")) out.consent_verified = Boolean(body.consent_verified);
+    if (has("consent_reference")) out.consent_reference = body.consent_reference ? String(body.consent_reference).trim().slice(0, 120) : null;
+  } else if (entity === "faculty") {
+    if (has("display_name")) out.display_name = String(body.display_name || "").trim().slice(0, 120);
+    if (has("designation")) out.designation = String(body.designation || "").trim().slice(0, 100);
+    if (has("department")) out.department = String(body.department || "General").trim().slice(0, 80);
+    if (has("qualification")) out.qualification = body.qualification ? String(body.qualification).trim().slice(0, 120) : null;
+    if (has("bio")) out.bio = body.bio ? String(body.bio).trim().slice(0, 600) : null;
+    if (has("consent_verified")) out.consent_verified = Boolean(body.consent_verified);
+  } else if (entity === "media") {
+    if (isCreate) {
+      out.bucket_id = "public-media";
+      out.visibility = "public";
+      out.mime_type = String(body.mime_type || "image/webp");
+      out.byte_size = Math.max(1, Number(body.byte_size || 1));
+    }
+    if (has("object_key")) out.object_key = String(body.object_key || "").trim().slice(0, 240);
+    if (has("alt_en")) out.alt_en = String(body.alt_en || "").trim().slice(0, 200);
+    if (has("alt_hi")) out.alt_hi = body.alt_hi ? String(body.alt_hi).trim().slice(0, 200) : null;
+    if (has("caption_en")) out.caption_en = body.caption_en ? String(body.caption_en).trim().slice(0, 240) : null;
+    if (has("category")) out.category = String(body.category || "campus").slice(0, 40);
+    if (has("year_label")) out.year_label = body.year_label ? String(body.year_label).trim().slice(0, 20) : null;
+    if (has("consent_verified")) out.consent_verified = Boolean(body.consent_verified);
+    if (has("consent_reference")) out.consent_reference = body.consent_reference ? String(body.consent_reference).trim().slice(0, 120) : null;
+  }
+
+  return out;
+}
+
 export async function GET(request: NextRequest) {
   const entity = request.nextUrl.searchParams.get("entity");
   if (!isEntityKey(entity)) {
@@ -36,12 +114,11 @@ export async function GET(request: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const db = asAnyClient(guard.routeCtx.supabase);
-  const { data, error } = await db
-    .from(ENTITY_TABLE[entity])
-    .select("*")
-    .eq("school_id", guard.schoolId)
-    .order("created_at", { ascending: false })
-    .limit(150);
+  let query = db.from(ENTITY_TABLE[entity]).select("*").eq("school_id", guard.schoolId);
+  if (entity === "media" && request.nextUrl.searchParams.get("approved") === "1") {
+    query = query.eq("visibility", "public").eq("status", "active").eq("consent_verified", true);
+  }
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(150);
 
   if (error) {
     return privateJson(errorEnvelope({ code: "QUERY_FAILED", message: "Could not load records.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
@@ -64,122 +141,37 @@ export async function POST(request: NextRequest) {
   const guard = await requireAdminApi(request, perms, { requireAal2: false });
   if (!guard.ok) return guard.response;
 
+  // Enforce consent before publishing consented entity types!
+  if (
+    ["achievements", "faculty", "media"].includes(entity) &&
+    (requestedStatus === "published" || requestedStatus === "active") &&
+    !body?.consent_verified
+  ) {
+    return privateJson(
+      errorEnvelope({
+        code: "CONSENT_REQUIRED",
+        message: "Confirm permission / consent before publishing this item publicly.",
+        requestId: guard.requestId,
+      }),
+      422,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const fields = buildEntityFields(entity, body ?? {}, true);
+  const insertPayload: Record<string, unknown> = {
+    school_id: guard.schoolId,
+    ...fields,
+    status: entity === "media" ? (body?.consent_verified ? "active" : "draft") : requestedStatus,
+    ...(entity === "media" ? { uploaded_by: guard.identity.profile?.id ?? null } : { created_by: guard.identity.profile?.id ?? null }),
+  };
+
   const db = asAnyClient(guard.routeCtx.supabase);
-  const schoolId = guard.schoolId;
-  const actorId = guard.identity.profile?.id ?? null;
-
-  let insertPayload: Record<string, unknown> | null = null;
-  if (entity === "notices") {
-    insertPayload = {
-      school_id: schoolId,
-      title: String(body?.title || "").trim().slice(0, 180),
-      body: String(body?.body || "").trim().slice(0, 4000),
-      category: String(body?.category || "general"),
-      locale: body?.locale === "hi" ? "hi" : "en",
-      action_link: body?.action_link ? sanitizeHref(body.action_link) : null,
-      publish_at: body?.publish_at || null,
-      expire_at: body?.expire_at || null,
-      status: requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "calendar") {
-    insertPayload = {
-      school_id: schoolId,
-      title: String(body?.title || "").trim().slice(0, 180),
-      description: body?.description ? String(body.description).trim().slice(0, 1000) : null,
-      event_type: String(body?.event_type || "event"),
-      starts_on: String(body?.starts_on || ""),
-      ends_on: String(body?.ends_on || body?.starts_on || ""),
-      is_school_closed: Boolean(body?.is_school_closed),
-      locale: body?.locale === "hi" ? "hi" : "en",
-      status: requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "campaigns") {
-    insertPayload = {
-      school_id: schoolId,
-      kind: body?.kind === "popup" ? "popup" : "banner",
-      audience: ["public", "families", "staff"].includes(String(body?.audience)) ? String(body?.audience) : "public",
-      locale: body?.locale === "hi" ? "hi" : "en",
-      title: String(body?.title || "").trim().slice(0, 140),
-      body: String(body?.body || "").trim().slice(0, 600),
-      cta_label: body?.cta_label ? String(body.cta_label).trim().slice(0, 60) : null,
-      cta_link: body?.cta_link ? sanitizeHref(body.cta_link) : null,
-      dismiss_key: String(body?.dismiss_key || `camp-${Date.now()}`).slice(0, 60),
-      frequency_hours: Math.min(720, Math.max(1, Number(body?.frequency_hours || 24))),
-      starts_at: body?.starts_at || null,
-      ends_at: body?.ends_at || null,
-      status: requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "publications") {
-    insertPayload = {
-      school_id: schoolId,
-      pub_type: String(body?.pub_type || "circular"),
-      category: String(body?.category || "general").slice(0, 60),
-      locale: body?.locale === "hi" ? "hi" : "en",
-      title: String(body?.title || "").trim().slice(0, 180),
-      summary: body?.summary ? String(body.summary).trim().slice(0, 400) : null,
-      body: String(body?.body || "").trim().slice(0, 8000),
-      effective_on: body?.effective_on || null,
-      expires_on: body?.expires_on || null,
-      status: requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "achievements") {
-    insertPayload = {
-      school_id: schoolId,
-      category: String(body?.category || "academic"),
-      year_label: String(body?.year_label || "").trim().slice(0, 20),
-      class_label: body?.class_label ? String(body.class_label).trim().slice(0, 40) : null,
-      title: String(body?.title || "").trim().slice(0, 160),
-      honoree_display_name: body?.honoree_display_name ? String(body.honoree_display_name).trim().slice(0, 120) : null,
-      score_summary: body?.score_summary ? String(body.score_summary).trim().slice(0, 80) : null,
-      caption: body?.caption ? String(body.caption).trim().slice(0, 400) : null,
-      consent_verified: Boolean(body?.consent_verified),
-      consent_reference: body?.consent_reference ? String(body.consent_reference).trim().slice(0, 120) : null,
-      status: requestedStatus === "published" && !body?.consent_verified ? "draft" : requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "faculty") {
-    insertPayload = {
-      school_id: schoolId,
-      display_name: String(body?.display_name || "").trim().slice(0, 120),
-      designation: String(body?.designation || "").trim().slice(0, 100),
-      department: String(body?.department || "General").trim().slice(0, 80),
-      qualification: body?.qualification ? String(body.qualification).trim().slice(0, 120) : null,
-      bio: body?.bio ? String(body.bio).trim().slice(0, 600) : null,
-      consent_verified: Boolean(body?.consent_verified),
-      status: requestedStatus === "published" && !body?.consent_verified ? "draft" : requestedStatus,
-      created_by: actorId,
-    };
-  } else if (entity === "media") {
-    insertPayload = {
-      school_id: schoolId,
-      bucket_id: "public-media",
-      object_key: String(body?.object_key || "").trim().slice(0, 240),
-      visibility: "public",
-      mime_type: String(body?.mime_type || "image/webp"),
-      byte_size: Math.max(1, Number(body?.byte_size || 1)),
-      alt_en: String(body?.alt_en || "").trim().slice(0, 200),
-      alt_hi: body?.alt_hi ? String(body.alt_hi).trim().slice(0, 200) : null,
-      caption_en: body?.caption_en ? String(body.caption_en).trim().slice(0, 240) : null,
-      category: String(body?.category || "campus").slice(0, 40),
-      year_label: body?.year_label ? String(body.year_label).trim().slice(0, 20) : null,
-      consent_verified: Boolean(body?.consent_verified),
-      consent_reference: body?.consent_reference ? String(body.consent_reference).trim().slice(0, 120) : null,
-      status: "active",
-      uploaded_by: actorId,
-    };
-  }
-
-  if (!insertPayload) {
-    return privateJson(errorEnvelope({ code: "INVALID_PAYLOAD", message: "Missing content fields.", requestId: guard.requestId }), 400, guard.requestId, guard.routeCtx);
-  }
   const { data, error } = await db.from(ENTITY_TABLE[entity]).insert(insertPayload).select("*").single();
   if (error) {
     return privateJson(
-      errorEnvelope({ code: "CREATE_FAILED", message: "Could not save record. Please check required fields.", requestId: guard.requestId }),
+      errorEnvelope({ code: "CREATE_FAILED", message: "Could not save record. Please check required fields and dates.", requestId: guard.requestId }),
       400,
       guard.requestId,
       guard.routeCtx
@@ -198,43 +190,78 @@ export async function PATCH(request: NextRequest) {
     return privateJson(errorEnvelope({ code: "VALIDATION_FAILED", message: "Record identifier is required.", requestId: auth.requestId }), 422, auth.requestId, auth.routeCtx);
   }
 
-  const guard = await requireAdminApi(request, ["cms.publish"], { requireAal2: false });
+  const allowedStatus = ["draft", "review", "published", "archived", "active", "withdrawn"];
+  const nextStatus = typeof body?.status === "string" && allowedStatus.includes(body.status) ? body.status : null;
+  const isStatusChangeToLive = nextStatus === "published" || nextStatus === "active" || nextStatus === "archived" || nextStatus === "withdrawn";
+  const guard = await requireAdminApi(request, isStatusChangeToLive ? ["cms.publish"] : ["cms.edit", "cms.publish"], { requireAal2: false });
   if (!guard.ok) return guard.response;
 
   const db = asAnyClient(guard.routeCtx.supabase);
-  if (entity === "media" && body?.status === "archived") {
-    const { data: asset } = await db
-      .from("cms_media_assets")
-      .select("usage_count")
-      .eq("id", id)
-      .eq("school_id", guard.schoolId)
-      .maybeSingle();
-    if (asset && asset.usage_count > 0) {
-      return privateJson(
-        errorEnvelope({ code: "MEDIA_IN_USE", message: "This image is still used on a published page. Replace it or unpublish the page before archiving.", requestId: guard.requestId }),
-        409,
-        guard.requestId,
-        guard.routeCtx
-      );
-    }
-  }
-
-  const allowedStatus = ["draft", "review", "published", "archived", "active"];
-  const nextStatus = typeof body?.status === "string" && allowedStatus.includes(body.status) ? body.status : null;
-  if (!nextStatus) {
-    return privateJson(errorEnvelope({ code: "INVALID_STATUS", message: "Invalid status value.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
-  }
-
-  const { data, error } = await db
+  const { data: current } = await db
     .from(ENTITY_TABLE[entity])
-    .update({ status: nextStatus, ...(entity !== "media" && entity !== "faculty" ? { reviewed_by: guard.identity.profile?.id ?? null } : {}) })
+    .select("*")
     .eq("id", id)
     .eq("school_id", guard.schoolId)
-    .select("*")
     .maybeSingle();
 
+  if (!current) {
+    return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Record not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+  }
+
+  if (body?.expected_version !== undefined && current.version !== Number(body.expected_version)) {
+    return privateJson(
+      errorEnvelope({ code: "VERSION_CONFLICT", message: "Someone else updated this item. Please refresh and try again.", requestId: guard.requestId }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  if (entity === "media" && (nextStatus === "archived" || nextStatus === "withdrawn") && (current.usage_count ?? 0) > 0) {
+    return privateJson(
+      errorEnvelope({ code: "MEDIA_IN_USE", message: "This image is still used on a published page. Replace it or unpublish the page before removing it.", requestId: guard.requestId }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const fields = buildEntityFields(entity, body ?? {}, false);
+  const effectiveStatus = nextStatus ?? current.status;
+  const effectiveConsent = fields.consent_verified !== undefined ? Boolean(fields.consent_verified) : Boolean(current.consent_verified);
+
+  if (
+    ["achievements", "faculty", "media"].includes(entity) &&
+    (effectiveStatus === "published" || effectiveStatus === "active") &&
+    !effectiveConsent
+  ) {
+    return privateJson(
+      errorEnvelope({ code: "CONSENT_REQUIRED", message: "Cannot publish or keep live without confirmed consent.", requestId: guard.requestId }),
+      422,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  const patchPayload: Record<string, unknown> = {
+    ...fields,
+    ...(nextStatus ? { status: nextStatus } : {}),
+    ...(entity !== "media" && entity !== "faculty" && isStatusChangeToLive
+      ? { reviewed_by: guard.identity.profile?.id ?? null }
+      : {}),
+  };
+
+  let upd = db.from(ENTITY_TABLE[entity]).update(patchPayload).eq("id", id).eq("school_id", guard.schoolId);
+  if (body?.expected_version !== undefined) upd = upd.eq("version", Number(body.expected_version));
+  const { data, error } = await upd.select("*").maybeSingle();
+
   if (error || !data) {
-    return privateJson(errorEnvelope({ code: "UPDATE_FAILED", message: "Could not update status.", requestId: guard.requestId }), 400, guard.requestId, guard.routeCtx);
+    return privateJson(
+      errorEnvelope({ code: "UPDATE_FAILED", message: "Could not save changes. Please verify fields and dates.", requestId: guard.requestId }),
+      400,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
   return privateJson({ success: true, requestId: guard.requestId, item: data }, 200, guard.requestId, guard.routeCtx);
 }

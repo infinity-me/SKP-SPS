@@ -77,3 +77,39 @@ test('Phase 3 CMS security helpers reject unsafe URLs and reserved system slugs'
   assert.ok(blocksSrc.includes('z.literal("cta")'), 'CTA block schema must exist');
   assert.ok(blocksSrc.includes('["https:", "http:", "mailto:", "tel:"]'), 'Strict URL scheme allowlist required');
 });
+
+test('Phase 3 completion migration 000017 and helper contracts are intact', () => {
+  const mig = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261228000017_phase3_completion.sql'), 'utf8');
+  for (const fn of [
+    'get_open_admission_intakes',
+    'upsert_admission_intake_and_quota',
+    'submit_admission_application',
+    'mutate_application_family_action',
+    'replace_application_access_token',
+    'publish_page_revision',
+    'cancel_visit_booking',
+    'fulfil_store_order',
+    'cancel_store_order',
+  ]) {
+    assert.ok(mig.includes(`FUNCTION public.${fn}`), `Migration 000017 missing ${fn}`);
+  }
+  assert.ok(mig.includes('idx_store_orders_profile_id'), 'Covering FK index idx_store_orders_profile_id required');
+  assert.ok(mig.includes('REVOKE TRUNCATE, TRIGGER, REFERENCES, DELETE ON ALL TABLES IN SCHEMA public'), 'Must re-assert zero excess DELETE grants');
+
+  // Verify local backend .env files hold no active Neon URLs
+  for (const envName of ['backend/.env', 'backend/.env.local']) {
+    const p = path.join(ROOT, envName);
+    if (fs.existsSync(p)) {
+      const content = fs.readFileSync(p, 'utf8');
+      assert.equal(/neon\.tech/i.test(content), false, `${envName} still references neon.tech`);
+    }
+  }
+
+  // Verify fail-closed server-db helper exists & IST helper enforces +05:30
+  const istSrc = fs.readFileSync(path.join(ROOT, 'frontend/src/lib/cms/ist.ts'), 'utf8');
+  assert.ok(istSrc.includes('+05:30') && istSrc.includes('Asia/Kolkata'), 'IST helper must enforce Asia/Kolkata (+05:30)');
+  const srvDb = fs.readFileSync(path.join(ROOT, 'frontend/src/lib/phase3/server-db.ts'), 'utf8');
+  assert.ok(srvDb.includes('if (!env || !serviceKey) return null;'), 'Admin client must fail closed (return null) when key missing');
+  const inspectSrc = fs.readFileSync(path.join(ROOT, 'frontend/src/lib/cms/media-inspect.ts'), 'utf8');
+  assert.ok(inspectSrc.includes('inspectImageDimensions') && inspectSrc.includes('findStarterPlaceholders'));
+});

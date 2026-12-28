@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 import { BRAND_ASSETS } from "@/components/brand/BrandLogo";
+import { getServerPublicLocale } from "@/lib/i18n/public-locale-server";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -49,13 +50,14 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const locale = await getServerPublicLocale();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <body className={`${inter.variable} ${outfit.variable} antialiased`}>
         {children}
       </body>

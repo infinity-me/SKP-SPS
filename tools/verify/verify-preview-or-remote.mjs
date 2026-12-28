@@ -214,15 +214,23 @@ async function main() {
   }
 
   if (runP3) {
-    for (const p of ['/principal', '/academics', '/facilities', '/faculty', '/school-life', '/clubs', '/scholarships', '/prospectus', '/visit', '/fees', '/pay-fees', '/notices', '/circulars', '/calendar', '/rules', '/achievements', '/toppers', '/disclosures', '/policies', '/faq', '/alumni', '/careers', '/sitemap.xml', '/robots.txt']) {
+    for (const p of ['/principal', '/academics', '/facilities', '/faculty', '/school-life', '/clubs', '/scholarships', '/prospectus', '/visit', '/fees', '/pay-fees', '/notices', '/circulars', '/calendar', '/rules', '/achievements', '/toppers', '/disclosures', '/policies', '/faq', '/alumni', '/careers', '/search', '/sitemap.xml', '/robots.txt']) {
       await check(`GET ${p}`, p, { expectStatus: [200] });
     }
+    // Verify Hindi locale cookie SSR response actually renders lang="hi"
+    const hiRes = await fetch(`${BASE}/`, { headers: { Cookie: 'skp_public_lang=hi' }, signal: AbortSignal.timeout(30000) });
+    const hiHtml = await hiRes.text();
+    const hiOk = hiRes.status === 200 && hiHtml.includes('lang="hi"');
+    results.push({ label: 'SSR GET / (skp_public_lang=hi)', status: hiRes.status, ms: 0, ok: hiOk, errors: hiOk ? [] : ['missing lang="hi" on SSR HTML'] });
+    console.log(`${hiOk ? 'PASS' : 'FAIL'} | SSR GET / (skp_public_lang=hi) | ${hiRes.status}${hiOk ? '' : ' | missing lang="hi"'}`);
+
     await check('GET /nonexistent-cms-page-check (404)', '/nonexistent-cms-page-check', { expectStatus: [404] });
     await check('GET /api/v1/public/home', '/api/v1/public/home', { expectStatus: [200] });
     await check('GET /api/v1/public/pages/nonexistent-cms-page-check', '/api/v1/public/pages/nonexistent-cms-page-check', { expectStatus: [404] });
+    await check('GET /api/v1/public/directory?kind=search&q=school', '/api/v1/public/directory?kind=search&q=school', { expectStatus: [200] });
     await check('GET /api/v1/admissions/intakes', '/api/v1/admissions/intakes', { expectStatus: [200] });
 
-    for (const ep of ['/api/v1/cms/overview', '/api/v1/cms/pages', '/api/v1/cms/manage?entity=notices', '/api/v1/staff/admissions', '/api/v1/staff/operations?queue=enquiries', '/api/v1/store/orders']) {
+    for (const ep of ['/api/v1/cms/overview', '/api/v1/cms/pages', '/api/v1/cms/manage?entity=notices', '/api/v1/staff/admissions', '/api/v1/staff/store', '/api/v1/staff/operations?queue=enquiries', '/api/v1/admin/server-status', '/api/v1/store/orders']) {
       await check(`GET ${ep} (anon)`, ep, {
         expectStatus: [401],
         expectCacheContains: ['private', 'no-store'],

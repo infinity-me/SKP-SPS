@@ -91,6 +91,7 @@ export async function GET(request: NextRequest) {
         "Cache-Control": result.available
           ? "public, s-maxage=60, stale-while-revalidate=300"
           : "no-store",
+        Vary: "Accept-Language",
         "X-Request-Id": requestId,
       },
     }

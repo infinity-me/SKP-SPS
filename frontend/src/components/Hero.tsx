@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Bell, BookOpen, Calendar, MapPin, Phone, UserCheck } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { PUBLIC_COPY, pText, type PublicLocale } from "@/lib/i18n/public-locale";
 
 interface HeroProps {
   schoolName: string;
@@ -9,6 +10,7 @@ interface HeroProps {
   openIntakeCount: number;
   principalName?: string | null;
   phone?: string | null;
+  locale?: PublicLocale;
 }
 
 export default function Hero({
@@ -18,6 +20,7 @@ export default function Hero({
   openIntakeCount,
   principalName = null,
   phone = null,
+  locale = "en",
 }: HeroProps) {
   return (
     <section className="relative overflow-hidden bg-[#183451] text-white">
@@ -51,9 +54,10 @@ export default function Hero({
           </h1>
 
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/90 md:text-lg">
-            Focused on disciplined learning, character, and steady academic growth for families in
-            Salempur and Deoria district.
-            {academicSession ? ` Academic session ${academicSession}.` : ""}
+            {pText(locale, PUBLIC_COPY.heroTagline.en, PUBLIC_COPY.heroTagline.hi)}
+            {academicSession
+              ? ` ${pText(locale, PUBLIC_COPY.academicSessionPrefix.en, PUBLIC_COPY.academicSessionPrefix.hi)} ${academicSession}.`
+              : ""}
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
@@ -61,7 +65,9 @@ export default function Hero({
               href="/admission"
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-[#c59b27] px-6 text-base font-semibold text-[#172b40] transition-colors hover:bg-[#d4af37]"
             >
-              {openIntakeCount > 0 ? "Apply for Admission" : "Admissions Enquiry"}{" "}
+              {openIntakeCount > 0
+                ? pText(locale, PUBLIC_COPY.applyNow.en, PUBLIC_COPY.applyNow.hi)
+                : pText(locale, PUBLIC_COPY.admissionsEnquiry.en, PUBLIC_COPY.admissionsEnquiry.hi)}{" "}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
             <Link
@@ -69,7 +75,7 @@ export default function Hero({
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-white/35 bg-white/10 px-6 text-base font-semibold text-white transition-colors hover:bg-white/20"
             >
               <Calendar className="h-4 w-4" aria-hidden="true" />
-              Book a Campus Visit
+              {pText(locale, PUBLIC_COPY.bookVisit.en, PUBLIC_COPY.bookVisit.hi)}
             </Link>
           </div>
 
@@ -77,14 +83,16 @@ export default function Hero({
         </div>
 
         <aside
-          aria-label="School highlights"
+          aria-label={pText(locale, "School highlights", "विद्यालय प्रमुख जानकारी")}
           className="rounded-2xl border border-white/20 bg-[#10263d]/70 p-6 shadow-xl backdrop-blur-sm"
         >
           <div className="flex items-center gap-4 border-b border-white/15 pb-4">
             <BrandLogo variant="transparent" size={64} alt="" className="h-16 w-16 shrink-0" />
             <div className="min-w-0">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#e5c158]">
-                {openIntakeCount > 0 ? "Admissions Open" : "Enquiries Open"}
+                {openIntakeCount > 0
+                  ? pText(locale, PUBLIC_COPY.admissionsOpen.en, PUBLIC_COPY.admissionsOpen.hi)
+                  : pText(locale, PUBLIC_COPY.enquiriesOpen.en, PUBLIC_COPY.enquiriesOpen.hi)}
               </p>
               <p className="mt-0.5 font-heading text-lg font-bold leading-snug text-white">
                 {schoolName}
@@ -98,7 +106,9 @@ export default function Hero({
               <div className="flex items-start gap-2.5">
                 <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#e5c158]" aria-hidden="true" />
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wide text-white/60">Principal</dt>
+                  <dt className="text-[11px] uppercase tracking-wide text-white/60">
+                    {pText(locale, PUBLIC_COPY.principal.en, PUBLIC_COPY.principal.hi)}
+                  </dt>
                   <dd className="font-medium text-white">{principalName}</dd>
                 </div>
               </div>
@@ -107,7 +117,9 @@ export default function Hero({
               <div className="flex items-start gap-2.5">
                 <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#e5c158]" aria-hidden="true" />
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wide text-white/60">School Office</dt>
+                  <dt className="text-[11px] uppercase tracking-wide text-white/60">
+                    {pText(locale, PUBLIC_COPY.schoolOffice.en, PUBLIC_COPY.schoolOffice.hi)}
+                  </dt>
                   <dd>
                     <a
                       href={`tel:${phone.replace(/[^\d+]/g, "")}`}
@@ -122,7 +134,9 @@ export default function Hero({
             <div className="flex items-start gap-2.5">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#e5c158]" aria-hidden="true" />
               <div>
-                <dt className="text-[11px] uppercase tracking-wide text-white/60">Campus</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-white/60">
+                  {pText(locale, PUBLIC_COPY.campus.en, PUBLIC_COPY.campus.hi)}
+                </dt>
                 <dd className="text-white/90">Manihari, Salempur, Deoria · 274509</dd>
               </div>
             </div>
@@ -134,14 +148,14 @@ export default function Hero({
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/20"
             >
               <Bell className="h-3.5 w-3.5 text-[#e5c158]" aria-hidden="true" />
-              Notices
+              {pText(locale, PUBLIC_COPY.notices.en, PUBLIC_COPY.notices.hi)}
             </Link>
             <Link
               href="/fees"
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/20"
             >
               <BookOpen className="h-3.5 w-3.5 text-[#e5c158]" aria-hidden="true" />
-              Fee Info
+              {pText(locale, PUBLIC_COPY.feeInfo.en, PUBLIC_COPY.feeInfo.hi)}
             </Link>
           </div>
         </aside>

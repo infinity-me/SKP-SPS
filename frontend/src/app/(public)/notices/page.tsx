@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { Bell, Search, Printer } from "lucide-react";
 
+import { usePublicLocale } from "@/context/PublicLocaleContext";
+
 interface NoticeItem {
   id: string;
   title: string;
@@ -14,22 +16,38 @@ interface NoticeItem {
 }
 
 export default function NoticesPage() {
+  const { locale, tr } = usePublicLocale();
   const [items, setItems] = useState<NoticeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [fallbackEn, setFallbackEn] = useState(false);
   const [category, setCategory] = useState("");
   const [q, setQ] = useState("");
 
-  const load = async (cat: string) => {
+  const load = async (cat: string, loc: "en" | "hi") => {
     setLoading(true);
     setError(false);
+    setFallbackEn(false);
     try {
-      const p = new URLSearchParams({ limit: "40" });
+      const p = new URLSearchParams({ limit: "40", locale: loc });
       if (cat) p.set("category", cat);
       const res = await fetch(`/api/v1/public/notices?${p.toString()}`);
       if (!res.ok) throw new Error("failed");
-      const json = await (res.json() as Promise<any>);
-      setItems(json.items ?? []);
+      const json = (await res.json()) as { items?: NoticeItem[] };
+      let list = json.items ?? [];
+      if (loc === "hi" && list.length === 0) {
+        const fbParams = new URLSearchParams({ limit: "40" });
+        if (cat) fbParams.set("category", cat);
+        const fbRes = await fetch(`/api/v1/public/notices?${fbParams.toString()}`);
+        if (fbRes.ok) {
+          const fbJson = (await fbRes.json()) as { items?: NoticeItem[] };
+          if ((fbJson.items ?? []).length > 0) {
+            list = fbJson.items ?? [];
+            setFallbackEn(true);
+          }
+        }
+      }
+      setItems(list);
     } catch {
       setError(true);
     } finally {
@@ -38,8 +56,9 @@ export default function NoticesPage() {
   };
 
   useEffect(() => {
-    load("");
-  }, []);
+    load(category, locale);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
 
   const filtered = items.filter((n) =>
     !q.trim() ? true : `${n.title} ${n.body}`.toLowerCase().includes(q.trim().toLowerCase())
@@ -50,8 +69,8 @@ export default function NoticesPage() {
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="font-heading text-3xl font-bold text-[#183451]">Notices &amp; Announcements</h1>
-            <p className="mt-2 text-slate-600">Current published notices from the school office.</p>
+            <h1 className="font-heading text-3xl font-bold text-[#183451]">{tr("Notices & Announcements", "सूचनाएँ एवं घोषणाएँ")}</h1>
+            <p className="mt-2 text-slate-600">{tr("Current published notices from the school office.", "स्कूल कार्यालय द्वारा वर्तमान में प्रकाशित सूचनाएँ।")}</p>
           </div>
           <button
             type="button"
@@ -59,7 +78,7 @@ export default function NoticesPage() {
             className="print:hidden inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-[#183451]"
           >
             <Printer className="h-4 w-4" aria-hidden="true" />
-            Print
+            {tr("Print", "प्रिंट")}
           </button>
         </div>
 
@@ -79,7 +98,7 @@ export default function NoticesPage() {
             value={category}
             onChange={(e) => {
               setCategory(e.target.value);
-              load(e.target.value);
+              load(e.target.value, locale);
             }}
             aria-label="Filter category"
             className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
@@ -99,14 +118,19 @@ export default function NoticesPage() {
         ) : error ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900">
             Could not load notices right now.
-            <button type="button" onClick={() => load(category)} className="ml-3 underline font-semibold">Retry</button>
+            <button type="button" onClick={() => load(category, locale)} className="ml-3 underline font-semibold">{tr("Retry", "पुनः प्रयास करें")}</button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-            No matching published notices right now.
+            {tr("No matching published notices right now.", "अभी कोई मेल खाती प्रकाशित सूचना नहीं है।")}
           </div>
         ) : (
           <div className="space-y-4">
+            {fallbackEn && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+                हिन्दी सूचना उपलब्ध नहीं है — अंग्रेज़ी में प्रकाशित सूचनाएँ दिखाई गई हैं।
+              </p>
+            )}
             {filtered.map((n) => (
               <article key={n.id} className="rounded-xl border border-slate-200 bg-white p-6">
                 <div className="flex flex-wrap items-center gap-2">

@@ -2,7 +2,8 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { flattenFieldErrors, privateJson, requireAdminApi } from "@/lib/auth/admin-guard";
 import { CmsBlocksArraySchema, validateSlug } from "@/lib/cms/blocks";
-import { asAnyClient } from "@/lib/phase3/server-db";
+import { findStarterPlaceholders } from "@/lib/cms/media-inspect";
+import { asAnyClient, createPhase3AdminClient } from "@/lib/phase3/server-db";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,11 @@ const PatchRevisionSchema = z.object({
   pageId: z.string().uuid(),
   revisionId: z.string().uuid().optional(),
   expectedVersion: z.number().int().positive().optional(),
+  expectedPageVersion: z.number().int().positive().optional(),
   title: z.string().trim().min(2).max(160).optional(),
+  summary: z.string().trim().max(300).nullable().optional(),
+  seoTitle: z.string().trim().max(120).nullable().optional(),
+  seoDescription: z.string().trim().max(240).nullable().optional(),
   blocks: CmsBlocksArraySchema.optional(),
   publishAt: z.string().datetime().nullable().optional(),
   expireAt: z.string().datetime().nullable().optional(),
@@ -158,7 +163,7 @@ export async function PATCH(request: NextRequest) {
     return privateJson(
       errorEnvelope({
         code: "VALIDATION_FAILED",
-        message: "Please fix invalid page or section entries.",
+        message: "Please fix invalid page or section entries (check links and required alt text).",
         fieldErrors: flattenFieldErrors(parsed.error.flatten().fieldErrors),
         requestId: authOnly.requestId,
       }),
@@ -177,7 +182,7 @@ export async function PATCH(request: NextRequest) {
   const db = asAnyClient(guard.routeCtx.supabase);
   const { data: page } = await db
     .from("pages")
-    .select("id, published_revision_id, version")
+    .select("id, slug, published_revision_id, version")
     .eq("id", parsed.data.pageId)
     .eq("school_id", guard.schoolId)
     .maybeSingle();
@@ -200,7 +205,7 @@ export async function PATCH(request: NextRequest) {
   if (parsed.data.action === "save_draft") {
     const { data: latest } = await db
       .from("page_revisions")
-      .select("id, revision_no, version, title, blocks")
+      .select("id, revision_no, version, title, blocks, publish_at, expire_at")
       .eq("page_id", page.id)
       .eq("school_id", guard.schoolId)
       .order("revision_no", { ascending: false })
@@ -216,6 +221,31 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    if (
+      parsed.data.publishAt &&
+      parsed.data.expireAt &&
+      new Date(parsed.data.expireAt).getTime() <= new Date(parsed.data.publishAt).getTime()
+    ) {
+      return privateJson(
+        errorEnvelope({ code: "INVALID_SCHEDULE", message: "Expiry time must be after the scheduled publish time.", requestId: guard.requestId }),
+        422,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+
+    if (parsed.data.summary !== undefined || parsed.data.seoTitle !== undefined || parsed.data.seoDescription !== undefined) {
+      await db
+        .from("pages")
+        .update({
+          ...(parsed.data.summary !== undefined ? { summary: parsed.data.summary } : {}),
+          ...(parsed.data.seoTitle !== undefined ? { seo_title: parsed.data.seoTitle } : {}),
+          ...(parsed.data.seoDescription !== undefined ? { seo_description: parsed.data.seoDescription } : {}),
+        })
+        .eq("id", page.id)
+        .eq("school_id", guard.schoolId);
+    }
+
     const nextNo = (latest?.revision_no ?? 0) + 1;
     const { data: newRev, error: insErr } = await db
       .from("page_revisions")
@@ -227,8 +257,8 @@ export async function PATCH(request: NextRequest) {
         blocks: parsed.data.blocks ?? latest?.blocks ?? [],
         status: "draft",
         previous_revision_id: latest?.id ?? null,
-        publish_at: parsed.data.publishAt ?? null,
-        expire_at: parsed.data.expireAt ?? null,
+        publish_at: parsed.data.publishAt !== undefined ? parsed.data.publishAt : (latest?.publish_at ?? null),
+        expire_at: parsed.data.expireAt !== undefined ? parsed.data.expireAt : (latest?.expire_at ?? null),
         author_id: guard.identity.profile?.id,
       })
       .select("id, page_id, revision_no, title, blocks, status, publish_at, expire_at, version")
@@ -246,7 +276,7 @@ export async function PATCH(request: NextRequest) {
 
   const { data: targetRev } = await db
     .from("page_revisions")
-    .select("id, status, publish_at, expire_at, version")
+    .select("id, title, blocks, status, publish_at, expire_at, version")
     .eq("id", parsed.data.revisionId)
     .eq("page_id", page.id)
     .eq("school_id", guard.schoolId)
@@ -289,7 +319,77 @@ export async function PATCH(request: NextRequest) {
     return privateJson({ success: true, requestId: guard.requestId, revision: data }, 200, guard.requestId, guard.routeCtx);
   }
 
-  // publish OR rollback -> update revision status to 'published' and swing page pointer
+  // Prevent starter/placeholder copy from being published accidentally!
+  if (parsed.data.action === "publish") {
+    const starters = findStarterPlaceholders(Array.isArray(targetRev.blocks) ? targetRev.blocks : []);
+    if (starters.length > 0) {
+      return privateJson(
+        errorEnvelope({
+          code: "STARTER_CONTENT_BLOCKED",
+          message: `Replace starter text before publishing (${starters[0]}).`,
+          requestId: guard.requestId,
+        }),
+        422,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+  }
+
+  const effectivePublishAt = parsed.data.publishAt !== undefined ? parsed.data.publishAt : targetRev.publish_at;
+  const effectiveExpireAt = parsed.data.expireAt !== undefined ? parsed.data.expireAt : targetRev.expire_at;
+  if (
+    effectivePublishAt &&
+    effectiveExpireAt &&
+    new Date(effectiveExpireAt).getTime() <= new Date(effectivePublishAt).getTime()
+  ) {
+    return privateJson(
+      errorEnvelope({ code: "INVALID_SCHEDULE", message: "Expiry time must be after the scheduled publish time.", requestId: guard.requestId }),
+      422,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
+  // Prefer atomic service-role RPC (updates revision + swings pointer only if active now, rejects stale page version!)
+  const admin = createPhase3AdminClient();
+  if (admin) {
+    const { data: pubRes, error: rpcErr } = await admin.rpc("publish_page_revision", {
+      p_school_id: guard.schoolId,
+      p_page_id: page.id,
+      p_revision_id: targetRev.id,
+      p_expected_page_version: parsed.data.expectedPageVersion ?? null,
+      p_publish_at: parsed.data.publishAt ?? null,
+      p_expire_at: parsed.data.expireAt ?? null,
+      p_review_note: parsed.data.reviewNote ?? (parsed.data.action === "rollback" ? "Rolled back to this approved revision." : null),
+      p_actor_profile_id: guard.identity.profile?.id ?? null,
+    });
+    if (rpcErr) {
+      const conflict = rpcErr.message?.includes("VERSION_CONFLICT");
+      return privateJson(
+        errorEnvelope({
+          code: conflict ? "VERSION_CONFLICT" : "PUBLISH_FAILED",
+          message: conflict ? "Someone else updated this page. Please refresh and try again." : "Could not publish this revision.",
+          requestId: guard.requestId,
+        }),
+        conflict ? 409 : 400,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    return privateJson({ success: true, requestId: guard.requestId, page: pubRes }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  // Fallback user-scoped publish (keeps previous live pointer if scheduled strictly in the future!)
+  if (parsed.data.expectedPageVersion && page.version !== parsed.data.expectedPageVersion) {
+    return privateJson(
+      errorEnvelope({ code: "VERSION_CONFLICT", message: "Someone else updated this page. Please refresh and try again.", requestId: guard.requestId }),
+      409,
+      guard.requestId,
+      guard.routeCtx
+    );
+  }
+
   const { error: revUpErr } = await db
     .from("page_revisions")
     .update({
@@ -303,6 +403,16 @@ export async function PATCH(request: NextRequest) {
 
   if (revUpErr) {
     return privateJson(errorEnvelope({ code: "PUBLISH_FAILED", message: "Could not update revision status.", requestId: guard.requestId }), 400, guard.requestId, guard.routeCtx);
+  }
+
+  const isFuture = Boolean(effectivePublishAt && new Date(effectivePublishAt).getTime() > Date.now());
+  if (isFuture && page.published_revision_id) {
+    return privateJson(
+      { success: true, requestId: guard.requestId, scheduled: true, page },
+      200,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
 
   const { data: updatedPage, error: pageUpErr } = await db

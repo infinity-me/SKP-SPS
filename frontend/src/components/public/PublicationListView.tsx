@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { FileText, Search, Printer } from "lucide-react";
+import { usePublicLocale } from "@/context/PublicLocaleContext";
 
 interface PublicationItem {
   id: string;
@@ -29,6 +30,8 @@ export function PublicationListView({
   description: string;
   emptyMessage: string;
 }) {
+  const { locale: siteLocale } = usePublicLocale();
+  const hi = siteLocale === "hi";
   const [items, setItems] = useState<PublicationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -44,7 +47,7 @@ export function PublicationListView({
       if (loc) params.set("locale", loc);
       const res = await fetch(`/api/v1/public/publications?${params.toString()}`);
       if (!res.ok) throw new Error("failed");
-      const json = await (res.json() as Promise<any>);
+      const json = (await res.json()) as { items?: PublicationItem[] };
       setItems(json.items ?? []);
     } catch {
       setError(true);
@@ -72,7 +75,7 @@ export function PublicationListView({
             className="print:hidden inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-[#183451] hover:bg-slate-50"
           >
             <Printer className="h-4 w-4" aria-hidden="true" />
-            Print
+            {hi ? "प्रिंट" : "Print"}
           </button>
         </div>
 
@@ -89,18 +92,18 @@ export function PublicationListView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search title or summary..."
-              aria-label="Search documents"
+              placeholder={hi ? "शीर्षक या सारांश खोजें..." : "Search title or summary..."}
+              aria-label={hi ? "दस्तावेज़ खोजें" : "Search documents"}
               className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-base"
             />
           </div>
           <select
             value={locale}
             onChange={(e) => setLocale(e.target.value as "" | "en" | "hi")}
-            aria-label="Filter language"
+            aria-label={hi ? "भाषा चुनें" : "Filter language"}
             className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
           >
-            <option value="">All languages</option>
+            <option value="">{hi ? "सभी भाषाएँ" : "All languages"}</option>
             <option value="en">English</option>
             <option value="hi">हिन्दी</option>
           </select>
@@ -108,23 +111,23 @@ export function PublicationListView({
             type="submit"
             className="min-h-[44px] rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white"
           >
-            Filter
+            {hi ? "खोजें" : "Filter"}
           </button>
         </form>
 
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-            Loading approved records...
+            {hi ? "स्वीकृत अभिलेख लोड हो रहे हैं..." : "Loading approved records..."}
           </div>
         ) : error ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900">
-            <p>We could not load this list right now.</p>
+            <p>{hi ? "अभी यह सूची लोड नहीं हो सकी।" : "We could not load this list right now."}</p>
             <button
               type="button"
               onClick={() => load(query, locale)}
               className="mt-3 min-h-[40px] rounded-lg border border-red-700 px-4 font-semibold"
             >
-              Try again
+              {hi ? "पुनः प्रयास करें" : "Try again"}
             </button>
           </div>
         ) : items.length === 0 ? (
@@ -150,9 +153,9 @@ export function PublicationListView({
                     <div>
                       <h2 className="font-heading text-lg font-bold text-[#183451]">{item.title}</h2>
                       <p className="mt-1 text-xs text-slate-500">
-                        Version {item.revision_no}
-                        {item.effective_on ? ` · Effective ${item.effective_on}` : ""}
-                        {item.expires_on ? ` · Valid until ${item.expires_on}` : ""}
+                        {hi ? "संस्करण" : "Version"} {item.revision_no}
+                        {item.effective_on ? ` · ${hi ? "लागू" : "Effective"} ${item.effective_on}` : ""}
+                        {item.expires_on ? ` · ${hi ? "मान्य" : "Valid until"} ${item.expires_on}` : ""}
                         {item.file_mime ? ` · ${item.file_mime}` : ""}
                         {item.file_bytes ? ` (${Math.max(1, Math.round(item.file_bytes / 1024))} KB)` : ""}
                       </p>

@@ -138,14 +138,25 @@ export async function GET(request: NextRequest) {
 
   if (kind === "search") {
     if (!q || q.length < 2) return publicJsonResponse({ success: true, results: [] }, 30);
-    const [notR, pubR] = await Promise.all([
-      db.from("notices").select("id, title, body, category").eq("status", "published").limit(30),
-      db.from("publications").select("id, title, summary, pub_type").eq("status", "published").limit(40),
-    ]);
-    const results: Array<{ title: string; snippet: string; href: string; type: string }> = [];
+    const localeParam = request.nextUrl.searchParams.get("locale");
+    const loc = localeParam === "hi" ? "hi" : localeParam === "en" ? "en" : null;
+    const nowIso = new Date().toISOString();
+    let notQ = db.from("notices").select("id, title, body, category, locale").eq("status", "published").or(`publish_at.is.null,publish_at.lte.${nowIso}`).or(`expire_at.is.null,expire_at.gt.${nowIso}`).limit(40);
+    let pubQ = db.from("publications").select("id, title, summary, pub_type, locale").eq("status", "published").or(`effective_on.is.null,effective_on.lte.${today}`).or(`expires_on.is.null,expires_on.gte.${today}`).limit(50);
+    let pageQ = db.from("pages").select("id, slug, locale, summary, published_revision_id").not("published_revision_id", "is", null).limit(40);
+    if (loc) {
+      notQ = notQ.eq("locale", loc);
+      pubQ = pubQ.eq("locale", loc);
+      pageQ = pageQ.eq("locale", loc);
+    }
+    const [notR, pubR, pageR] = await Promise.all([notQ, pubQ, pageQ]);
+    if (notR.error || pubR.error || pageR.error) {
+      return safeJsonResponse({ success: false, results: [], message: "Search temporarily unavailable." }, 500, "no-store");
+    }
+    const results: Array<{ title: string; snippet: string; href: string; type: string; locale?: string }> = [];
     for (const n of notR.data ?? []) {
       if (`${n.title} ${n.body}`.toLowerCase().includes(q)) {
-        results.push({ title: n.title, snippet: String(n.body).slice(0, 120), href: "/notices", type: "Notice" });
+        results.push({ title: n.title, snippet: String(n.body).slice(0, 120), href: "/notices", type: "Notice", locale: n.locale });
       }
     }
     const pubHref: Record<string, string> = {
@@ -158,10 +169,28 @@ export async function GET(request: NextRequest) {
     };
     for (const p of pubR.data ?? []) {
       if (`${p.title} ${p.summary ?? ""}`.toLowerCase().includes(q)) {
-        results.push({ title: p.title, snippet: String(p.summary ?? "").slice(0, 120), href: pubHref[p.pub_type] || "/notices", type: p.pub_type });
+        results.push({ title: p.title, snippet: String(p.summary ?? "").slice(0, 120), href: pubHref[p.pub_type] || "/notices", type: p.pub_type, locale: p.locale });
       }
     }
-    return publicJsonResponse({ success: true, results: results.slice(0, 20) }, 30);
+    const revIds = (pageR.data ?? []).map((pg: { published_revision_id: string }) => pg.published_revision_id).filter(Boolean);
+    if (revIds.length > 0) {
+      const { data: revs } = await db
+        .from("page_revisions")
+        .select("id, title, status, publish_at, expire_at")
+        .in("id", revIds)
+        .eq("status", "published")
+        .or(`publish_at.is.null,publish_at.lte.${nowIso}`)
+        .or(`expire_at.is.null,expire_at.gt.${nowIso}`);
+      const revMap = new Map<string, { title: string }>((revs ?? []).map((r: { id: string; title: string }) => [r.id, r]));
+      for (const pg of pageR.data ?? []) {
+        const rev = revMap.get(pg.published_revision_id);
+        if (!rev) continue;
+        if (`${rev.title} ${pg.summary ?? ""} ${pg.slug}`.toLowerCase().includes(q)) {
+          results.push({ title: rev.title, snippet: String(pg.summary ?? "").slice(0, 120), href: `/${pg.slug}`, type: "Page", locale: pg.locale });
+        }
+      }
+    }
+    return publicJsonResponse({ success: true, results: results.slice(0, 25) }, 30);
   }
 
   return safeJsonResponse({ success: false, message: "Unknown directory kind." }, 400, "no-store");
