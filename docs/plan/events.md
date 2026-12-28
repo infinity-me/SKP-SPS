@@ -51,3 +51,8 @@ All side-effect notifications are written atomically inside the business databas
 
 - Append-only `public.student_events` table tracks `enrolled`, `corrected`, `section_changed`, `roll_changed`, `promoted`, `retained`, `transferred_in`, `transferred_out`, `withdrawn`, `graduated`, `re_entered`, `archived`, `merged`, `guardian_added`, `guardian_verified`, `guardian_restricted`, `guardian_revoked`, `document_added`, `document_archived` with `idempotency_key` deduplication and **zero UPDATE/DELETE grants**.
 - Trigger `app_private.audit_registry_change()` logs changed field **names only** (never raw student PII values) to `app_private.audit_events` for `students`, `guardians`, `guardian_student_links`, `enrolments`, `student_documents`, `migration_batches`, and `migration_merge_reviews`.
+
+## Phase 4 Finance Audit & Posting Events (`000018`)
+
+- Trigger `app_private.audit_finance_table_change()` logs changed field **names only** (omitting `account_number_ref`, `upi_qr_payload`, `proof_object_key`, `object_key`, `cheque_number_hash`) to `app_private.audit_events` across `payment_destinations`, `billing_batches`, `invoice_adjustments`, `statement_batches`, `cash_sessions`, `cash_handovers`, `cheque_instruments`, `expense_vouchers`, `vendor_payments`, and `budgets`.
+- Atomic RPC audit events (masked last-4 references only, never full UTR/account numbers): `finance.claim.verified`, `finance.reversal.posted`, `finance.refund.confirmed`, `finance.period.closed`, `finance.period.reopened`, plus in-app `payment.posted` / `finance.destination.disabled` `inbox_messages` alerts (safe no-op for applicant claims without profile submitter).

@@ -814,45 +814,99 @@ export type Database = {
       bank_credits: {
         Row: {
           amount_paise: number
+          bank_narration: string | null
+          confirm_note: string | null
+          confirmed_by: string | null
           created_at: string
           destination_id: string
+          entry_source: string
+          exception_resolution: string | null
+          exception_state: string
           id: string
           imported_by: string
           normalized_ref: string | null
           original_ref: string | null
+          receiving_account_key: string
+          reference_reliable: boolean
+          resolved_at: string | null
+          resolved_by: string | null
           school_id: string
           settled_at: string
           source_key: string
+          statement_batch_id: string | null
         }
         ComputedFields: never
         Insert: {
           amount_paise: number
+          bank_narration?: string | null
+          confirm_note?: string | null
+          confirmed_by?: string | null
           created_at?: string
           destination_id: string
+          entry_source?: string
+          exception_resolution?: string | null
+          exception_state?: string
           id?: string
           imported_by: string
           normalized_ref?: string | null
           original_ref?: string | null
+          receiving_account_key: string
+          reference_reliable?: boolean
+          resolved_at?: string | null
+          resolved_by?: string | null
           school_id: string
           settled_at: string
           source_key: string
+          statement_batch_id?: string | null
         }
         Update: {
           amount_paise?: number
+          bank_narration?: string | null
+          confirm_note?: string | null
+          confirmed_by?: string | null
           created_at?: string
           destination_id?: string
+          entry_source?: string
+          exception_resolution?: string | null
+          exception_state?: string
           id?: string
           imported_by?: string
           normalized_ref?: string | null
           original_ref?: string | null
+          receiving_account_key?: string
+          reference_reliable?: boolean
+          resolved_at?: string | null
+          resolved_by?: string | null
           school_id?: string
           settled_at?: string
           source_key?: string
+          statement_batch_id?: string | null
         }
         Relationships: [
           {
+            foreignKeyName: "bank_credits_batch_fk"
+            columns: ["school_id", "statement_batch_id"]
+            isOneToOne: false
+            referencedRelation: "statement_batches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "bank_credits_confirmed_by_fkey"
+            columns: ["confirmed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "bank_credits_imported_by_fkey"
             columns: ["imported_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bank_credits_resolved_by_fkey"
+            columns: ["resolved_by"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -863,6 +917,135 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "payment_destinations"
             referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      billing_batches: {
+        Row: {
+          academic_year_id: string
+          approved_by: string | null
+          batch_key: string
+          billed_count: number
+          branch_id: string | null
+          class_id: string | null
+          created_at: string
+          created_by: string
+          due_date: string
+          excluded_count: number
+          fee_plan_id: string | null
+          id: string
+          issued_at: string | null
+          label: string
+          period_label: string
+          school_id: string
+          skipped_existing_count: number
+          status: string
+          summary: NonNullable<Json>
+          total_paise: number
+          total_targeted: number
+          updated_at: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          academic_year_id: string
+          approved_by?: string | null
+          batch_key: string
+          billed_count?: number
+          branch_id?: string | null
+          class_id?: string | null
+          created_at?: string
+          created_by: string
+          due_date: string
+          excluded_count?: number
+          fee_plan_id?: string | null
+          id?: string
+          issued_at?: string | null
+          label: string
+          period_label: string
+          school_id: string
+          skipped_existing_count?: number
+          status?: string
+          summary?: NonNullable<Json>
+          total_paise?: number
+          total_targeted?: number
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          academic_year_id?: string
+          approved_by?: string | null
+          batch_key?: string
+          billed_count?: number
+          branch_id?: string | null
+          class_id?: string | null
+          created_at?: string
+          created_by?: string
+          due_date?: string
+          excluded_count?: number
+          fee_plan_id?: string | null
+          id?: string
+          issued_at?: string | null
+          label?: string
+          period_label?: string
+          school_id?: string
+          skipped_existing_count?: number
+          status?: string
+          summary?: NonNullable<Json>
+          total_paise?: number
+          total_targeted?: number
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "billing_batches_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "billing_batches_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "billing_batches_school_id_academic_year_id_fkey"
+            columns: ["school_id", "academic_year_id"]
+            isOneToOne: false
+            referencedRelation: "academic_years"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batches_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batches_school_id_class_id_fkey"
+            columns: ["school_id", "class_id"]
+            isOneToOne: false
+            referencedRelation: "classes"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batches_school_id_fee_plan_id_fkey"
+            columns: ["school_id", "fee_plan_id"]
+            isOneToOne: false
+            referencedRelation: "fee_plans"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batches_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -978,6 +1161,91 @@ export type Database = {
           },
         ]
       }
+      budgets: {
+        Row: {
+          academic_year_id: string
+          allocated_paise: number
+          approved_at: string | null
+          approved_by: string | null
+          branch_id: string | null
+          budget_head: string
+          created_at: string
+          created_by: string
+          id: string
+          label: string
+          school_id: string
+          updated_at: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          academic_year_id: string
+          allocated_paise: number
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          budget_head: string
+          created_at?: string
+          created_by: string
+          id?: string
+          label: string
+          school_id: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          academic_year_id?: string
+          allocated_paise?: number
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          budget_head?: string
+          created_at?: string
+          created_by?: string
+          id?: string
+          label?: string
+          school_id?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "budgets_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "budgets_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "budgets_school_id_academic_year_id_fkey"
+            columns: ["school_id", "academic_year_id"]
+            isOneToOne: false
+            referencedRelation: "academic_years"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "budgets_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "budgets_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       calendar_events: {
         Row: {
           academic_year_id: string | null
@@ -1065,6 +1333,271 @@ export type Database = {
           },
         ]
       }
+      cash_handovers: {
+        Row: {
+          acknowledged_at: string
+          amount_paise: number
+          cash_session_id: string
+          discrepancy_paise: number
+          handed_over_by: string
+          id: string
+          note: string | null
+          received_by: string
+          school_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          acknowledged_at?: string
+          amount_paise: number
+          cash_session_id: string
+          discrepancy_paise?: number
+          handed_over_by: string
+          id?: string
+          note?: string | null
+          received_by: string
+          school_id: string
+        }
+        Update: {
+          acknowledged_at?: string
+          amount_paise?: number
+          cash_session_id?: string
+          discrepancy_paise?: number
+          handed_over_by?: string
+          id?: string
+          note?: string | null
+          received_by?: string
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cash_handovers_handed_over_by_fkey"
+            columns: ["handed_over_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_handovers_received_by_fkey"
+            columns: ["received_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_handovers_school_id_cash_session_id_fkey"
+            columns: ["school_id", "cash_session_id"]
+            isOneToOne: false
+            referencedRelation: "cash_sessions"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      cash_sessions: {
+        Row: {
+          branch_id: string | null
+          cashier_profile_id: string
+          closed_at: string | null
+          counted_closing_paise: number | null
+          expected_closing_paise: number
+          handover_received_at: string | null
+          handover_received_by: string | null
+          id: string
+          opened_at: string
+          opening_paise: number
+          school_id: string
+          session_date: string
+          status: string
+          variance_note: string | null
+          variance_paise: number | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          branch_id?: string | null
+          cashier_profile_id: string
+          closed_at?: string | null
+          counted_closing_paise?: number | null
+          expected_closing_paise?: number
+          handover_received_at?: string | null
+          handover_received_by?: string | null
+          id?: string
+          opened_at?: string
+          opening_paise?: number
+          school_id: string
+          session_date: string
+          status?: string
+          variance_note?: string | null
+          variance_paise?: number | null
+          version?: number
+        }
+        Update: {
+          branch_id?: string | null
+          cashier_profile_id?: string
+          closed_at?: string | null
+          counted_closing_paise?: number | null
+          expected_closing_paise?: number
+          handover_received_at?: string | null
+          handover_received_by?: string | null
+          id?: string
+          opened_at?: string
+          opening_paise?: number
+          school_id?: string
+          session_date?: string
+          status?: string
+          variance_note?: string | null
+          variance_paise?: number | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cash_sessions_cashier_profile_id_fkey"
+            columns: ["cashier_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_sessions_handover_received_by_fkey"
+            columns: ["handover_received_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_sessions_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cash_sessions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      cheque_instruments: {
+        Row: {
+          amount_paise: number
+          bank_credit_id: string | null
+          bank_name: string
+          bounce_reason: string | null
+          bounced_at: string | null
+          branch_name: string | null
+          cheque_date: string
+          cheque_number_hash: string
+          cheque_number_masked: string
+          cleared_at: string | null
+          cleared_by: string | null
+          created_at: string
+          debtor_id: string
+          id: string
+          payment_id: string | null
+          proposed_allocations: NonNullable<Json>
+          receipt_id: string | null
+          received_by: string
+          school_id: string
+          status: string
+          updated_at: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          bank_credit_id?: string | null
+          bank_name: string
+          bounce_reason?: string | null
+          bounced_at?: string | null
+          branch_name?: string | null
+          cheque_date: string
+          cheque_number_hash: string
+          cheque_number_masked: string
+          cleared_at?: string | null
+          cleared_by?: string | null
+          created_at?: string
+          debtor_id: string
+          id?: string
+          payment_id?: string | null
+          proposed_allocations: NonNullable<Json>
+          receipt_id?: string | null
+          received_by: string
+          school_id: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          amount_paise?: number
+          bank_credit_id?: string | null
+          bank_name?: string
+          bounce_reason?: string | null
+          bounced_at?: string | null
+          branch_name?: string | null
+          cheque_date?: string
+          cheque_number_hash?: string
+          cheque_number_masked?: string
+          cleared_at?: string | null
+          cleared_by?: string | null
+          created_at?: string
+          debtor_id?: string
+          id?: string
+          payment_id?: string | null
+          proposed_allocations?: NonNullable<Json>
+          receipt_id?: string | null
+          received_by?: string
+          school_id?: string
+          status?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cheque_instruments_cleared_by_fkey"
+            columns: ["cleared_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cheque_instruments_received_by_fkey"
+            columns: ["received_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cheque_instruments_school_id_bank_credit_id_fkey"
+            columns: ["school_id", "bank_credit_id"]
+            isOneToOne: false
+            referencedRelation: "bank_credits"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cheque_instruments_school_id_debtor_id_fkey"
+            columns: ["school_id", "debtor_id"]
+            isOneToOne: false
+            referencedRelation: "debtor_accounts"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cheque_instruments_school_id_payment_id_fkey"
+            columns: ["school_id", "payment_id"]
+            isOneToOne: false
+            referencedRelation: "payments"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cheque_instruments_school_id_receipt_id_fkey"
+            columns: ["school_id", "receipt_id"]
+            isOneToOne: false
+            referencedRelation: "receipts"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       classes: {
         Row: {
           code: string
@@ -1109,6 +1642,7 @@ export type Database = {
       }
       close_periods: {
         Row: {
+          branch_id: string | null
           closed_at: string
           closed_by: string
           closing_paise: number
@@ -1116,10 +1650,21 @@ export type Database = {
           opening_paise: number
           period_end: string
           period_start: string
+          period_type: string
+          reclose_of_id: string | null
+          reopen_reason: string | null
+          reopened_at: string | null
+          reopened_by: string | null
           school_id: string
+          snapshot: NonNullable<Json>
+          status: string
+          unexplained_variance_paise: number
+          updated_at: string
+          version: number
         }
         ComputedFields: never
         Insert: {
+          branch_id?: string | null
           closed_at?: string
           closed_by: string
           closing_paise: number
@@ -1127,9 +1672,20 @@ export type Database = {
           opening_paise: number
           period_end: string
           period_start: string
+          period_type?: string
+          reclose_of_id?: string | null
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by?: string | null
           school_id: string
+          snapshot?: NonNullable<Json>
+          status?: string
+          unexplained_variance_paise?: number
+          updated_at?: string
+          version?: number
         }
         Update: {
+          branch_id?: string | null
           closed_at?: string
           closed_by?: string
           closing_paise?: number
@@ -1137,12 +1693,43 @@ export type Database = {
           opening_paise?: number
           period_end?: string
           period_start?: string
+          period_type?: string
+          reclose_of_id?: string | null
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by?: string | null
           school_id?: string
+          snapshot?: NonNullable<Json>
+          status?: string
+          unexplained_variance_paise?: number
+          updated_at?: string
+          version?: number
         }
         Relationships: [
           {
+            foreignKeyName: "close_periods_branch_fk"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
             foreignKeyName: "close_periods_closed_by_fkey"
             columns: ["closed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "close_periods_reclose_of_id_fkey"
+            columns: ["reclose_of_id"]
+            isOneToOne: false
+            referencedRelation: "close_periods"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "close_periods_reopened_by_fkey"
+            columns: ["reopened_by"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -1407,6 +1994,75 @@ export type Database = {
             columns: ["school_id", "student_id"]
             isOneToOne: false
             referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      debtor_credit_usages: {
+        Row: {
+          amount_paise: number
+          created_at: string
+          created_by: string
+          debtor_id: string
+          id: string
+          invoice_id: string | null
+          refund_id: string | null
+          school_id: string
+          source_payment_id: string
+          usage_type: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          created_at?: string
+          created_by: string
+          debtor_id: string
+          id?: string
+          invoice_id?: string | null
+          refund_id?: string | null
+          school_id: string
+          source_payment_id: string
+          usage_type: string
+        }
+        Update: {
+          amount_paise?: number
+          created_at?: string
+          created_by?: string
+          debtor_id?: string
+          id?: string
+          invoice_id?: string | null
+          refund_id?: string | null
+          school_id?: string
+          source_payment_id?: string
+          usage_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "debtor_credit_usages_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "debtor_credit_usages_school_id_debtor_id_fkey"
+            columns: ["school_id", "debtor_id"]
+            isOneToOne: false
+            referencedRelation: "debtor_accounts"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "debtor_credit_usages_school_id_invoice_id_fkey"
+            columns: ["school_id", "invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "debtor_credit_usages_school_id_source_payment_id_fkey"
+            columns: ["school_id", "source_payment_id"]
+            isOneToOne: false
+            referencedRelation: "payments"
             referencedColumns: ["school_id", "id"]
           },
         ]
@@ -1716,6 +2372,90 @@ export type Database = {
           },
         ]
       }
+      expense_vouchers: {
+        Row: {
+          amount_paise: number
+          approved_at: string | null
+          approved_by: string | null
+          branch_id: string | null
+          budget_head: string
+          created_at: string
+          created_by: string
+          description: string
+          expense_date: string
+          id: string
+          payee_name: string
+          posted_at: string | null
+          school_id: string
+          status: string
+          voucher_no: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          budget_head: string
+          created_at?: string
+          created_by: string
+          description: string
+          expense_date: string
+          id?: string
+          payee_name: string
+          posted_at?: string | null
+          school_id: string
+          status?: string
+          voucher_no: string
+        }
+        Update: {
+          amount_paise?: number
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          budget_head?: string
+          created_at?: string
+          created_by?: string
+          description?: string
+          expense_date?: string
+          id?: string
+          payee_name?: string
+          posted_at?: string | null
+          school_id?: string
+          status?: string
+          voucher_no?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "expense_vouchers_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expense_vouchers_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expense_vouchers_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "expense_vouchers_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       faculty_profiles: {
         Row: {
           bio: string | null
@@ -1890,7 +2630,10 @@ export type Database = {
       fee_plans: {
         Row: {
           academic_year_id: string
+          allow_unapplied_credit: boolean
+          applicable_group: string
           approved_by: string | null
+          branch_id: string | null
           class_id: string
           created_at: string
           created_by: string | null
@@ -1898,7 +2641,9 @@ export type Database = {
           effective_until: string | null
           id: string
           label: string
+          late_fee_rule: Json | null
           locale: string
+          revision_no: number
           school_id: string
           status: string
           updated_at: string
@@ -1907,7 +2652,10 @@ export type Database = {
         ComputedFields: never
         Insert: {
           academic_year_id: string
+          allow_unapplied_credit?: boolean
+          applicable_group?: string
           approved_by?: string | null
+          branch_id?: string | null
           class_id: string
           created_at?: string
           created_by?: string | null
@@ -1915,7 +2663,9 @@ export type Database = {
           effective_until?: string | null
           id?: string
           label: string
+          late_fee_rule?: Json | null
           locale?: string
+          revision_no?: number
           school_id: string
           status?: string
           updated_at?: string
@@ -1923,7 +2673,10 @@ export type Database = {
         }
         Update: {
           academic_year_id?: string
+          allow_unapplied_credit?: boolean
+          applicable_group?: string
           approved_by?: string | null
+          branch_id?: string | null
           class_id?: string
           created_at?: string
           created_by?: string | null
@@ -1931,7 +2684,9 @@ export type Database = {
           effective_until?: string | null
           id?: string
           label?: string
+          late_fee_rule?: Json | null
           locale?: string
+          revision_no?: number
           school_id?: string
           status?: string
           updated_at?: string
@@ -1944,6 +2699,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fee_plans_branch_fk"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
           },
           {
             foreignKeyName: "fee_plans_created_by_fkey"
@@ -2302,6 +3064,74 @@ export type Database = {
           },
         ]
       }
+      invoice_adjustments: {
+        Row: {
+          amount_paise: number
+          applied_at: string | null
+          approved_by: string | null
+          created_at: string
+          created_by: string
+          id: string
+          invoice_id: string
+          kind: string
+          reason: string
+          school_id: string
+          sign: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          applied_at?: string | null
+          approved_by?: string | null
+          created_at?: string
+          created_by: string
+          id?: string
+          invoice_id: string
+          kind: string
+          reason: string
+          school_id: string
+          sign: string
+          status?: string
+        }
+        Update: {
+          amount_paise?: number
+          applied_at?: string | null
+          approved_by?: string | null
+          created_at?: string
+          created_by?: string
+          id?: string
+          invoice_id?: string
+          kind?: string
+          reason?: string
+          school_id?: string
+          sign?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoice_adjustments_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoice_adjustments_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoice_adjustments_school_id_invoice_id_fkey"
+            columns: ["school_id", "invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       invoice_lines: {
         Row: {
           amount_paise: number
@@ -2341,48 +3171,86 @@ export type Database = {
       invoices: {
         Row: {
           academic_year_id: string
+          billing_batch_id: string | null
           billing_key: string
           concession_paise: number
           created_at: string
           debtor_id: string
+          description: string | null
           due_date: string
+          fee_plan_id: string | null
           id: string
+          period_label: string | null
           school_id: string
+          source_type: string
           state: string
           total_paise: number
           updated_at: string
           version: number
+          void_reason: string | null
+          voided_at: string | null
+          voided_by: string | null
         }
         ComputedFields: never
         Insert: {
           academic_year_id: string
+          billing_batch_id?: string | null
           billing_key: string
           concession_paise?: number
           created_at?: string
           debtor_id: string
+          description?: string | null
           due_date: string
+          fee_plan_id?: string | null
           id?: string
+          period_label?: string | null
           school_id: string
+          source_type?: string
           state?: string
           total_paise: number
           updated_at?: string
           version?: number
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
         }
         Update: {
           academic_year_id?: string
+          billing_batch_id?: string | null
           billing_key?: string
           concession_paise?: number
           created_at?: string
           debtor_id?: string
+          description?: string | null
           due_date?: string
+          fee_plan_id?: string | null
           id?: string
+          period_label?: string | null
           school_id?: string
+          source_type?: string
           state?: string
           total_paise?: number
           updated_at?: string
           version?: number
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "invoices_batch_fk"
+            columns: ["school_id", "billing_batch_id"]
+            isOneToOne: false
+            referencedRelation: "billing_batches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "invoices_plan_fk"
+            columns: ["school_id", "fee_plan_id"]
+            isOneToOne: false
+            referencedRelation: "fee_plans"
+            referencedColumns: ["school_id", "id"]
+          },
           {
             foreignKeyName: "invoices_school_id_academic_year_id_fkey"
             columns: ["school_id", "academic_year_id"]
@@ -2396,6 +3264,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "debtor_accounts"
             referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "invoices_voided_by_fkey"
+            columns: ["voided_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -3560,63 +4435,104 @@ export type Database = {
       payment_claims: {
         Row: {
           amount_paise: number
+          clarification_note: string | null
+          clarification_response: string | null
           created_at: string
           id: string
+          idempotency_key: string | null
           instruction_id: string
           matched_credit_id: string | null
+          method: string
           normalized_ref: string
           original_ref: string
+          proof_intent_id: string | null
           proof_object_key: string | null
           review_reason: string | null
           reviewed_by: string | null
           school_id: string
           status: string
-          submitted_by: string
+          submitted_by: string | null
+          submitted_by_application_id: string | null
           tracking_code: string
+          transaction_id: string | null
           transfer_date: string
           updated_at: string
           version: number
+          withdrawn_at: string | null
+          withdrawn_reason: string | null
         }
         ComputedFields: never
         Insert: {
           amount_paise: number
+          clarification_note?: string | null
+          clarification_response?: string | null
           created_at?: string
           id?: string
+          idempotency_key?: string | null
           instruction_id: string
           matched_credit_id?: string | null
+          method?: string
           normalized_ref: string
           original_ref: string
+          proof_intent_id?: string | null
           proof_object_key?: string | null
           review_reason?: string | null
           reviewed_by?: string | null
           school_id: string
           status?: string
-          submitted_by: string
+          submitted_by?: string | null
+          submitted_by_application_id?: string | null
           tracking_code: string
+          transaction_id?: string | null
           transfer_date: string
           updated_at?: string
           version?: number
+          withdrawn_at?: string | null
+          withdrawn_reason?: string | null
         }
         Update: {
           amount_paise?: number
+          clarification_note?: string | null
+          clarification_response?: string | null
           created_at?: string
           id?: string
+          idempotency_key?: string | null
           instruction_id?: string
           matched_credit_id?: string | null
+          method?: string
           normalized_ref?: string
           original_ref?: string
+          proof_intent_id?: string | null
           proof_object_key?: string | null
           review_reason?: string | null
           reviewed_by?: string | null
           school_id?: string
           status?: string
-          submitted_by?: string
+          submitted_by?: string | null
+          submitted_by_application_id?: string | null
           tracking_code?: string
+          transaction_id?: string | null
           transfer_date?: string
           updated_at?: string
           version?: number
+          withdrawn_at?: string | null
+          withdrawn_reason?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "payment_claims_app_fk"
+            columns: ["school_id", "submitted_by_application_id"]
+            isOneToOne: false
+            referencedRelation: "applications"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "payment_claims_proof_intent_fk"
+            columns: ["school_id", "proof_intent_id"]
+            isOneToOne: false
+            referencedRelation: "payment_proof_intents"
+            referencedColumns: ["school_id", "id"]
+          },
           {
             foreignKeyName: "payment_claims_reviewed_by_fkey"
             columns: ["reviewed_by"]
@@ -3654,20 +4570,34 @@ export type Database = {
           allowed_modes: string[]
           approved_at: string | null
           approved_by: string | null
+          bank_confirmation_ref: string | null
           bank_name: string
           beneficiary_name: string
           branch_id: string | null
+          branch_label: string | null
           created_at: string
           created_by: string
+          disable_reason: string | null
+          disabled_at: string | null
+          disabled_by: string | null
           effective_from: string
           effective_to: string | null
           help_contact: string | null
           id: string
           ifsc_code: string
+          reauth_confirmed_at: string | null
+          receiving_account_key: string
           reference_instructions: string
+          review_reason: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
           school_id: string
           status: string
+          supersedes_id: string | null
+          updated_at: string
           upi_id: string | null
+          upi_qr_payload: string | null
+          version: number
           version_no: number
         }
         ComputedFields: never
@@ -3677,20 +4607,34 @@ export type Database = {
           allowed_modes?: string[]
           approved_at?: string | null
           approved_by?: string | null
+          bank_confirmation_ref?: string | null
           bank_name: string
           beneficiary_name: string
           branch_id?: string | null
+          branch_label?: string | null
           created_at?: string
           created_by: string
+          disable_reason?: string | null
+          disabled_at?: string | null
+          disabled_by?: string | null
           effective_from: string
           effective_to?: string | null
           help_contact?: string | null
           id?: string
           ifsc_code: string
+          reauth_confirmed_at?: string | null
+          receiving_account_key: string
           reference_instructions: string
+          review_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           school_id: string
           status?: string
+          supersedes_id?: string | null
+          updated_at?: string
           upi_id?: string | null
+          upi_qr_payload?: string | null
+          version?: number
           version_no?: number
         }
         Update: {
@@ -3699,20 +4643,34 @@ export type Database = {
           allowed_modes?: string[]
           approved_at?: string | null
           approved_by?: string | null
+          bank_confirmation_ref?: string | null
           bank_name?: string
           beneficiary_name?: string
           branch_id?: string | null
+          branch_label?: string | null
           created_at?: string
           created_by?: string
+          disable_reason?: string | null
+          disabled_at?: string | null
+          disabled_by?: string | null
           effective_from?: string
           effective_to?: string | null
           help_contact?: string | null
           id?: string
           ifsc_code?: string
+          reauth_confirmed_at?: string | null
+          receiving_account_key?: string
           reference_instructions?: string
+          review_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           school_id?: string
           status?: string
+          supersedes_id?: string | null
+          updated_at?: string
           upi_id?: string | null
+          upi_qr_payload?: string | null
+          version?: number
           version_no?: number
         }
         Relationships: [
@@ -3731,6 +4689,20 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "payment_destinations_disabled_by_fkey"
+            columns: ["disabled_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payment_destinations_reviewed_by_fkey"
+            columns: ["reviewed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "payment_destinations_school_id_branch_id_fkey"
             columns: ["school_id", "branch_id"]
             isOneToOne: false
@@ -3744,47 +4716,76 @@ export type Database = {
             referencedRelation: "schools"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "payment_destinations_supersedes_fk"
+            columns: ["school_id", "supersedes_id"]
+            isOneToOne: false
+            referencedRelation: "payment_destinations"
+            referencedColumns: ["school_id", "id"]
+          },
         ]
       }
       payment_instructions: {
         Row: {
+          allowed_modes: string[]
           amount_paise: number
           created_at: string
-          created_by: string
+          created_by: string | null
+          created_by_application_id: string | null
           debtor_id: string
           destination_id: string
+          destination_version_no: number
           expires_at: string
           id: string
           instruction_ref: string
+          policy_version: string
           proposed_allocations: NonNullable<Json>
           school_id: string
+          status: string
         }
         ComputedFields: never
         Insert: {
+          allowed_modes?: string[]
           amount_paise: number
           created_at?: string
-          created_by: string
+          created_by?: string | null
+          created_by_application_id?: string | null
           debtor_id: string
           destination_id: string
+          destination_version_no?: number
           expires_at: string
           id?: string
           instruction_ref: string
+          policy_version?: string
           proposed_allocations: NonNullable<Json>
           school_id: string
+          status?: string
         }
         Update: {
+          allowed_modes?: string[]
           amount_paise?: number
           created_at?: string
-          created_by?: string
+          created_by?: string | null
+          created_by_application_id?: string | null
           debtor_id?: string
           destination_id?: string
+          destination_version_no?: number
           expires_at?: string
           id?: string
           instruction_ref?: string
+          policy_version?: string
           proposed_allocations?: NonNullable<Json>
           school_id?: string
+          status?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "payment_instructions_app_fk"
+            columns: ["school_id", "created_by_application_id"]
+            isOneToOne: false
+            referencedRelation: "applications"
+            referencedColumns: ["school_id", "id"]
+          },
           {
             foreignKeyName: "payment_instructions_created_by_fkey"
             columns: ["created_by"]
@@ -3808,9 +4809,84 @@ export type Database = {
           },
         ]
       }
+      payment_proof_intents: {
+        Row: {
+          created_at: string
+          expires_at: string
+          finalized_at: string | null
+          id: string
+          instruction_id: string
+          mime_type: string
+          object_key: string
+          original_filename: string
+          scan_status: string
+          school_id: string
+          sha256_hex: string
+          size_bytes: number
+          uploader_application_id: string | null
+          uploader_profile_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          expires_at: string
+          finalized_at?: string | null
+          id?: string
+          instruction_id: string
+          mime_type: string
+          object_key: string
+          original_filename: string
+          scan_status?: string
+          school_id: string
+          sha256_hex: string
+          size_bytes: number
+          uploader_application_id?: string | null
+          uploader_profile_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          finalized_at?: string | null
+          id?: string
+          instruction_id?: string
+          mime_type?: string
+          object_key?: string
+          original_filename?: string
+          scan_status?: string
+          school_id?: string
+          sha256_hex?: string
+          size_bytes?: number
+          uploader_application_id?: string | null
+          uploader_profile_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payment_proof_intents_school_id_instruction_id_fkey"
+            columns: ["school_id", "instruction_id"]
+            isOneToOne: false
+            referencedRelation: "payment_instructions"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "payment_proof_intents_school_id_uploader_application_id_fkey"
+            columns: ["school_id", "uploader_application_id"]
+            isOneToOne: false
+            referencedRelation: "applications"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "payment_proof_intents_uploader_profile_id_fkey"
+            columns: ["uploader_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       payments: {
         Row: {
           amount_paise: number
+          cash_session_id: string | null
           claim_id: string | null
           credit_id: string | null
           debtor_id: string
@@ -3818,6 +4894,7 @@ export type Database = {
           mode: string
           posted_at: string
           posted_by: string
+          reference_masked: string | null
           school_id: string
           settled_at: string
           unapplied_credit_paise: number
@@ -3825,6 +4902,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           amount_paise: number
+          cash_session_id?: string | null
           claim_id?: string | null
           credit_id?: string | null
           debtor_id: string
@@ -3832,12 +4910,14 @@ export type Database = {
           mode: string
           posted_at?: string
           posted_by: string
+          reference_masked?: string | null
           school_id: string
           settled_at: string
           unapplied_credit_paise?: number
         }
         Update: {
           amount_paise?: number
+          cash_session_id?: string | null
           claim_id?: string | null
           credit_id?: string | null
           debtor_id?: string
@@ -3845,11 +4925,19 @@ export type Database = {
           mode?: string
           posted_at?: string
           posted_by?: string
+          reference_masked?: string | null
           school_id?: string
           settled_at?: string
           unapplied_credit_paise?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "payments_cash_session_fk"
+            columns: ["school_id", "cash_session_id"]
+            isOneToOne: false
+            referencedRelation: "cash_sessions"
+            referencedColumns: ["school_id", "id"]
+          },
           {
             foreignKeyName: "payments_posted_by_fkey"
             columns: ["posted_by"]
@@ -4103,40 +5191,67 @@ export type Database = {
       refunds: {
         Row: {
           amount_paise: number
+          approved_at: string | null
           approved_by: string | null
           bank_debit_ref: string | null
           bank_debited_at: string | null
+          debit_confirmed_at: string | null
+          debit_confirmed_by: string | null
+          debtor_id: string | null
+          decline_reason: string | null
           id: string
           payment_id: string
           reason: string
+          requested_at: string
           requested_by: string
+          reversal_id: string | null
           school_id: string
           status: string
+          unapplied_credit_only: boolean
+          version: number
         }
         ComputedFields: never
         Insert: {
           amount_paise: number
+          approved_at?: string | null
           approved_by?: string | null
           bank_debit_ref?: string | null
           bank_debited_at?: string | null
+          debit_confirmed_at?: string | null
+          debit_confirmed_by?: string | null
+          debtor_id?: string | null
+          decline_reason?: string | null
           id?: string
           payment_id: string
           reason: string
+          requested_at?: string
           requested_by: string
+          reversal_id?: string | null
           school_id: string
           status?: string
+          unapplied_credit_only?: boolean
+          version?: number
         }
         Update: {
           amount_paise?: number
+          approved_at?: string | null
           approved_by?: string | null
           bank_debit_ref?: string | null
           bank_debited_at?: string | null
+          debit_confirmed_at?: string | null
+          debit_confirmed_by?: string | null
+          debtor_id?: string | null
+          decline_reason?: string | null
           id?: string
           payment_id?: string
           reason?: string
+          requested_at?: string
           requested_by?: string
+          reversal_id?: string | null
           school_id?: string
           status?: string
+          unapplied_credit_only?: boolean
+          version?: number
         }
         Relationships: [
           {
@@ -4147,11 +5262,32 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "refunds_debit_confirmed_by_fkey"
+            columns: ["debit_confirmed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "refunds_debtor_fk"
+            columns: ["school_id", "debtor_id"]
+            isOneToOne: false
+            referencedRelation: "debtor_accounts"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
             foreignKeyName: "refunds_requested_by_fkey"
             columns: ["requested_by"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "refunds_reversal_fk"
+            columns: ["school_id", "reversal_id"]
+            isOneToOne: false
+            referencedRelation: "reversals"
+            referencedColumns: ["school_id", "id"]
           },
           {
             foreignKeyName: "refunds_school_id_payment_id_fkey"
@@ -4257,34 +5393,49 @@ export type Database = {
       reversals: {
         Row: {
           amount_paise: number
+          approved_at: string | null
           approved_by: string | null
           created_by: string
+          decline_reason: string | null
           id: string
           payment_id: string
           posted_at: string | null
           reason: string
+          replacement_payment_id: string | null
+          requested_at: string
           school_id: string
+          status: string
         }
         ComputedFields: never
         Insert: {
           amount_paise: number
+          approved_at?: string | null
           approved_by?: string | null
           created_by: string
+          decline_reason?: string | null
           id?: string
           payment_id: string
           posted_at?: string | null
           reason: string
+          replacement_payment_id?: string | null
+          requested_at?: string
           school_id: string
+          status?: string
         }
         Update: {
           amount_paise?: number
+          approved_at?: string | null
           approved_by?: string | null
           created_by?: string
+          decline_reason?: string | null
           id?: string
           payment_id?: string
           posted_at?: string | null
           reason?: string
+          replacement_payment_id?: string | null
+          requested_at?: string
           school_id?: string
+          status?: string
         }
         Relationships: [
           {
@@ -4300,6 +5451,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reversals_replacement_fk"
+            columns: ["school_id", "replacement_payment_id"]
+            isOneToOne: false
+            referencedRelation: "payments"
+            referencedColumns: ["school_id", "id"]
           },
           {
             foreignKeyName: "reversals_school_id_payment_id_fkey"
@@ -4735,6 +5893,153 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "schools"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      statement_batches: {
+        Row: {
+          committed_at: string | null
+          committed_by: string | null
+          created_at: string
+          credit_rows: number
+          debit_rows: number
+          destination_id: string
+          duplicate_rows: number
+          error_rows: number
+          filename_safe: string
+          id: string
+          imported_by: string
+          receiving_account_key: string
+          school_id: string
+          source_sha256: string
+          status: string
+          total_credit_paise: number
+          total_rows: number
+        }
+        ComputedFields: never
+        Insert: {
+          committed_at?: string | null
+          committed_by?: string | null
+          created_at?: string
+          credit_rows?: number
+          debit_rows?: number
+          destination_id: string
+          duplicate_rows?: number
+          error_rows?: number
+          filename_safe: string
+          id?: string
+          imported_by: string
+          receiving_account_key: string
+          school_id: string
+          source_sha256: string
+          status?: string
+          total_credit_paise?: number
+          total_rows?: number
+        }
+        Update: {
+          committed_at?: string | null
+          committed_by?: string | null
+          created_at?: string
+          credit_rows?: number
+          debit_rows?: number
+          destination_id?: string
+          duplicate_rows?: number
+          error_rows?: number
+          filename_safe?: string
+          id?: string
+          imported_by?: string
+          receiving_account_key?: string
+          school_id?: string
+          source_sha256?: string
+          status?: string
+          total_credit_paise?: number
+          total_rows?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "statement_batches_committed_by_fkey"
+            columns: ["committed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "statement_batches_imported_by_fkey"
+            columns: ["imported_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "statement_batches_school_id_destination_id_fkey"
+            columns: ["school_id", "destination_id"]
+            isOneToOne: false
+            referencedRelation: "payment_destinations"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "statement_batches_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      statement_rows: {
+        Row: {
+          amount_paise: number | null
+          batch_id: string
+          direction: string
+          error_message: string | null
+          id: string
+          narration: string | null
+          normalized_ref: string | null
+          raw_ref: string | null
+          row_date: string | null
+          row_no: number
+          school_id: string
+          source_key: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise?: number | null
+          batch_id: string
+          direction: string
+          error_message?: string | null
+          id?: string
+          narration?: string | null
+          normalized_ref?: string | null
+          raw_ref?: string | null
+          row_date?: string | null
+          row_no: number
+          school_id: string
+          source_key?: string | null
+          status: string
+        }
+        Update: {
+          amount_paise?: number | null
+          batch_id?: string
+          direction?: string
+          error_message?: string | null
+          id?: string
+          narration?: string | null
+          normalized_ref?: string | null
+          raw_ref?: string | null
+          row_date?: string | null
+          row_no?: number
+          school_id?: string
+          source_key?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "statement_rows_school_id_batch_id_fkey"
+            columns: ["school_id", "batch_id"]
+            isOneToOne: false
+            referencedRelation: "statement_batches"
+            referencedColumns: ["school_id", "id"]
           },
         ]
       }
@@ -5327,6 +6632,61 @@ export type Database = {
           },
         ]
       }
+      vendor_payments: {
+        Row: {
+          amount_paise: number
+          created_at: string
+          external_ref_masked: string
+          id: string
+          mode: string
+          paid_date: string
+          recorded_by: string
+          school_id: string
+          vendor_name: string
+          voucher_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          created_at?: string
+          external_ref_masked: string
+          id?: string
+          mode: string
+          paid_date: string
+          recorded_by: string
+          school_id: string
+          vendor_name: string
+          voucher_id: string
+        }
+        Update: {
+          amount_paise?: number
+          created_at?: string
+          external_ref_masked?: string
+          id?: string
+          mode?: string
+          paid_date?: string
+          recorded_by?: string
+          school_id?: string
+          vendor_name?: string
+          voucher_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vendor_payments_recorded_by_fkey"
+            columns: ["recorded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "vendor_payments_school_id_voucher_id_fkey"
+            columns: ["school_id", "voucher_id"]
+            isOneToOne: false
+            referencedRelation: "expense_vouchers"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       visit_bookings: {
         Row: {
           cancel_token_hash: string
@@ -5478,6 +6838,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      applicant_ensure_admission_invoice: {
+        Args: {
+          p_reference_code: string
+          p_school_id: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
       book_visit_slot: {
         Args: {
           p_cancel_token_hash: string
@@ -5515,6 +6883,105 @@ export type Database = {
           p_effective_from: string
           p_school_id: string
           p_section_id: string
+        }
+        Returns: Json
+      }
+      finance_advance_refund: {
+        Args: {
+          p_action: string
+          p_bank_debit_ref?: string
+          p_bank_debited_at?: string
+          p_note?: string
+          p_refund_id: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_apply_unapplied_credit: {
+        Args: {
+          p_amount_paise: number
+          p_debtor_id: string
+          p_invoice_id: string
+          p_reason: string
+          p_school_id: string
+          p_source_payment_id: string
+        }
+        Returns: Json
+      }
+      finance_approve_reversal: {
+        Args: {
+          p_action: string
+          p_note: string
+          p_reversal_id: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_clear_or_bounce_cheque: {
+        Args: {
+          p_action: string
+          p_bank_credit_id?: string
+          p_cheque_id: string
+          p_reason?: string
+          p_receipt_series?: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_close_or_reopen_period: {
+        Args: {
+          p_action: string
+          p_closing_paise: number
+          p_opening_paise: number
+          p_period_end: string
+          p_period_start: string
+          p_period_type: string
+          p_reason?: string
+          p_reopen_id?: string
+          p_school_id: string
+          p_snapshot: Json
+          p_unexplained_variance_paise: number
+        }
+        Returns: Json
+      }
+      finance_decide_destination: {
+        Args: {
+          p_action: string
+          p_destination_id: string
+          p_expected_version: number
+          p_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_post_verified_claim: {
+        Args: {
+          p_allow_unapplied_credit?: boolean
+          p_claim_id: string
+          p_expected_version: number
+          p_idempotency_key?: string
+          p_manual_ref_confirm_note?: string
+          p_matched_credit_id: string
+          p_payload_digest?: string
+          p_receipt_series: string
+          p_request_id?: string
+          p_review_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_record_counter_cash: {
+        Args: {
+          p_allocations: Json
+          p_allow_unapplied_credit: boolean
+          p_amount_paise: number
+          p_cash_session_id: string
+          p_debtor_id: string
+          p_idempotency_key: string
+          p_note: string
+          p_payload_digest: string
+          p_receipt_series: string
+          p_school_id: string
         }
         Returns: Json
       }

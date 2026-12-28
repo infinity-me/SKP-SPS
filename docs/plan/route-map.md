@@ -154,3 +154,28 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 | `POST /api/students`, `POST /api/teachers` | **No hardcoded default passwords; strip `password` from responses** | Invitation-based onboarding |
 | `backend/routes/student.js` | **Quarantined (unmounted)** | Remove after Express retirement |
 | `GET /api/health` | Keep (no sensitive details) | `GET /api/v1/health` |
+
+## Phase 4 Finance & Manual Payment Verification Routes (`frontend/`, branch `phase4/finance-manual-verification`)
+
+| Route | Auth / MFA / Flag | Purpose / Status |
+| :--- | :--- | :--- |
+| `/pay-fees` | Public (safe gateway) | Gates on `ENABLE_LIVE_FINANCE === "true"`; shows honest pause banner & zero live QR/bank details on staging, zero anon student lookup |
+| `/staff/finance` | Protected SSR (`accountant`/`cashier` default home) | Verify payments, bank statement CSV, cash/cheques/corrections, reports & printable A4 trial-day sheet |
+| `/admin/fees` | Protected SSR + `aal2` API | Fee plans, billing batch preview/issue, invoice adjustments (legacy axios page replaced) |
+| `/admin/settings/finance/destinations` | Protected SSR + `aal2` API | Masked bank/UPI destinations, local QR preview, maker-checker approve/return/disable |
+| `/student/fees` | Protected SSR | Shared Family/Student dues (`Due now` / `Awaiting verification` / `Confirmed paid` / `Credit available`), child switcher, QR, UTR, A4 receipt |
+| `GET /api/v1/me/invoices` | Auth (`403` on unlinked `?studentId=`) | Student self or verified `finance`-scoped guardian invoices & separate buckets |
+| `POST /api/v1/payment-instructions` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Expiring payment instruction & local-generated UPI QR |
+| `POST / PATCH /api/v1/payment-claims` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Submit or clarify UTR payment claim |
+| `POST / GET /api/v1/payment-claims/proof` | Auth/applicant + `fees.verify` | Private proof upload & `60s` signed download URL |
+| `GET /api/v1/receipts/[id]` | Auth or `x-skp-app-ref`+`x-skp-app-token` | Immutable A4 receipt snapshot (`503` fail-closed while `SUPABASE_SECRET_KEY` unset on staging) |
+| `POST /api/v1/admissions/finance` | Verified applicant token | Narrow admission-fee invoice provisioner (`applicant_ensure_admission_invoice`) |
+| `GET / POST /api/v1/finance/destinations` | `fees.read` / `finance.destination.change` + `aal2` | List masked destinations & propose versioned destination |
+| `POST /api/v1/finance/destinations/[id]/approve` | `finance.destination.approve` + `aal2` + SoD | Approve / return / emergency disable via `finance_decide_destination` |
+| `GET / POST /api/v1/finance/plans` | `fees.read` / `fees.generate` + `aal2` | Fee plans, dry-run billing preview, idempotent issue & adjustments |
+| `GET / POST /api/v1/finance/statement-batches` | `fees.verify` / `fees.collect` + `aal2` | Bank statement CSV import & deduplication |
+| `GET /api/v1/finance/bank-credits` | `fees.verify` / `fees.collect` | Matchable bank credits & exception queue |
+| `GET /api/v1/finance/claims` | `fees.verify` / `finance.claim.review` | Manual verification queue |
+| `POST /api/v1/finance/claims/[id]/decision` | `fees.verify` + `aal2` + SoD | Atomic `finance_post_verified_claim` posting / clarification / rejection |
+| `GET / POST /api/v1/finance/operations` | `fees.*` / `reports.management` + `aal2` on writes | Cash sessions/handover, cheques, unapplied credit apply, refunds, vouchers, budgets, period close/reopen, `?export=journal_csv` |
+| `POST /api/v1/finance/payments/[id]/reversals` | `fees.reverse` + `aal2` + SoD | Propose & independently approve invoice-scoped `reversal_allocations` |

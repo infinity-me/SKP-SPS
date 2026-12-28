@@ -1,6 +1,17 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-28 — Phase 3 Completion `aac20bf`)
+## Latest Deployed Version (2026-12-28 — Phase 4 Finance & Manual Verification `f44b68c`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`358c2609-54e1-48c6-8c56-6afefee1ce49`** (commit `f44b68c`, `51 ms` startup, `210` assets, `3957.44 KiB` / `994.19 KiB` gzip, `domains: []`, `ENABLE_LIVE_FINANCE` **OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Rollback Version ID:** **`7ea50d2b-dbd6-4461-9ec6-264e674bd403`** (`aac20bf`, Phase 3 completion; dashboard v7 `bdb4e40d` bypassed because it stored `SUPABASE_SECRET_KEY` as `plain_text`)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`20` migration entries** (`000018` applied as `20261228170504` `phase4_finance_schema`, `20261228170800` `phase4_finance_posting_rpcs`, `20261228171058` `phase4_finance_rls_and_ops_rpcs`; `97/97` public RLS ON, `0` `anon` privileges & `0` `authenticated` write grants on 29 finance tables, `8/8` `public.finance_*` RPCs `authenticated`-only, `0` unindexed FKs)
+- **Remote `--phase4 --expect-live-finance-off` Verifier:** **`126/127 PASS`** (Cold `/api/v1/health`: `2,606 ms`; Warm1: `592 ms`; Warm2: `1,631 ms`; `POST /api/v1/payment-instructions` & `/payment-claims`: **`403`**; sole `FAIL`: anon `GET /api/v1/receipts/...` returned **`503 SERVICE_UNAVAILABLE` (`private, no-store`)** because `SUPABASE_SECRET_KEY` is currently unset after removing the `plain_text` dashboard var)
+- **Chrome CDP (`Chrome/159.0.8154.113`):** **`10/10 PASS`** (`me401=0`, `httpErr=0`, `consoleErr=0`, `exc=0`, `brokenImgs=0`, `overflow=false`, `liveQr=false`, Hindi reload persisted, A4 PDF `282,965` bytes)
+- **URGENT Security Action (`SUPABASE_SECRET_KEY`):** Dashboard version `bdb4e40d` stored `SUPABASE_SECRET_KEY` as `plain_text` (NOT encrypted `secret_text`) and its value appeared in `cf deploy` conflict-diff stdout. Version `358c2609` removed it from the active Worker (`cf workers secrets list` = `[]`). Owner MUST: (1) revoke & regenerate `SUPABASE_SECRET_KEY` in Supabase `pbabwsihoffmlujgykdp`, (2) delete any old `plain_text` variable if reappearing in dashboard, (3) run `cd frontend && npx cf workers secrets put SUPABASE_SECRET_KEY --worker skp-school-os-staging` privately, and (4) inspect `GET /api/v1/admin/server-status` privately with AAL2. **Never run `cf workers versions list` again on any Worker containing `plain_text` vars.**
+- **CI Evidence:** [`52342317772`](https://github.com/infinity-me/SKP-SPS/actions/runs/52342317772) (`4/4`) & [`52342317982`](https://github.com/infinity-me/SKP-SPS/actions/runs/52342317982) (`20/20` steps, `7/7` Finance E2E + `13-FINANCE.md` worked example).
+
+## Previous Deployed Version (2026-12-28 — Phase 3 Completion `aac20bf`)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** `7ea50d2b-dbd6-4461-9ec6-264e674bd403` (commit `aac20bf`, `78 ms` startup, `204` assets, `3707.98 KiB` / `933.06 KiB` gzip)

@@ -52,6 +52,11 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
   - `application_access_tokens` stores SHA-256 hashes only and has **zero** `anon`/`authenticated` policies (`service_role` only).
   - Atomic seat holds (`offer_application_seat`, `release_application_hold`), enrolment conversion (`convert_application_to_student` — blocks unpaid payable apps with `PAYMENT_VERIFICATION_PENDING`), campus visit locking (`book_visit_slot`), and store stock reservations (`reserve_store_order`, `cancel_store_order`) are `service_role`-only `SECURITY DEFINER` RPCs invoked solely by permission-checked server API routes with CSRF checks.
   - `job_applications` stay restricted to `hr.read` / `hr.manage`; `enquiries`, `visit_bookings`, `application_*` stay restricted to `admission.review`; `store_orders` stay restricted to owning `profile_id` or `settings.manage`.
+- **Phase 4 Finance & Manual Verification Security Model (`000018` — 2026-12-28):**
+  - All 29 finance tables have RLS ON, **`0` `anon` privileges**, and **`0` `authenticated` INSERT/UPDATE/DELETE/TRUNCATE grants** (direct reads scoped by `has_capability`, student self, or active verified `finance`-scoped guardian link; writes occur solely through guarded RPCs/routes).
+  - All **8 `public.finance_*` RPCs** (`finance_post_verified_claim`, `finance_record_counter_cash`, `finance_approve_reversal`, `finance_advance_refund`, `finance_close_or_reopen_period`, `finance_decide_destination`, `finance_clear_or_bounce_cheque`, `finance_apply_unapplied_credit`) are `SECURITY DEFINER`, `search_path = ''`, granted to **`authenticated` ONLY** (revoked from `PUBLIC`, `anon`, and `service_role`), and verify `current_profile_id()`, `session_not_revoked()`, `has_aal2()`, capability, period open, and maker-checker SoD directly inside Postgres.
+  - `accountant`/`cashier` default post-login redirect targets `/staff/finance`. Staging keeps `ENABLE_LIVE_FINANCE` **OFF** (`POST /api/v1/payment-instructions` & `POST /api/v1/payment-claims` return `403`).
+  - Refunds enforce **3 distinct people** (`requested_by`, `approved_by`, `debit_confirmed_by`). Payment destinations and reversals enforce `created_by <> approved_by` across all roles.
 
 ### Complete Effective Role × Permission Matrix (22 Roles, 53 Permissions, 134 Grants)
 
