@@ -21,6 +21,7 @@ export default function TeacherAttendancePage() {
   const [sectionId, setSectionId] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [session, setSession] = useState<{ id: string; state: string; version: number } | null>(null);
+  const [rosterRevision, setRosterRevision] = useState<string | null>(null);
   const [roster, setRoster] = useState<RosterItem[]>([]);
   const [draft, setDraft] = useState<Record<string, "present" | "absent" | "late" | "leave">>({});
   const [entries, setEntries] = useState<AttEntry[]>([]);
@@ -45,6 +46,7 @@ export default function TeacherAttendancePage() {
       return;
     }
     setSession(j.session ?? null);
+    setRosterRevision(typeof j.rosterRevision === "string" ? j.rosterRevision : null);
     setRoster(j.roster ?? []);
     setEntries(j.entries ?? []);
     setCorrections(j.corrections ?? []);
@@ -65,7 +67,8 @@ export default function TeacherAttendancePage() {
     setMsg("");
     try {
       let sess = session;
-      if (!sess) {
+      let rev = rosterRevision;
+      if (!sess || !rev) {
         const oR = await fetch("/api/v1/attendance/sessions", {
           method: "POST",
           credentials: "same-origin",
@@ -73,12 +76,14 @@ export default function TeacherAttendancePage() {
           body: JSON.stringify({ action: "open_session", sectionId, sessionDate: date, attendanceMode: "daily" }),
         });
         const oJ = await oR.json().catch(() => null) as any;
-        if (!oR.ok || !oJ?.session) {
+        if (!oR.ok || !oJ?.session || !oJ?.rosterRevision) {
           setError(oJ?.message || "Could not open register.");
           return;
         }
         sess = oJ.session;
+        rev = oJ.rosterRevision;
         setSession(sess);
+        setRosterRevision(rev);
       }
 
       const payloadEntries = roster
@@ -90,14 +95,15 @@ export default function TeacherAttendancePage() {
         return;
       }
 
+      const opId = `web-${sectionId.slice(0, 8)}-${date}-${mode}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const r = await fetch("/api/v1/attendance/sessions", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           mode === "draft"
-            ? { action: "save_draft", sessionId: sess!.id, entries: payloadEntries }
-            : { action: "finalise", sessionId: sess!.id, expectedVersion: sess!.version, entries: payloadEntries }
+            ? { action: "save_draft", sessionId: sess!.id, expectedVersion: sess!.version, expectedRosterRevision: rev, operationId: opId, entries: payloadEntries }
+            : { action: "finalise", sessionId: sess!.id, expectedVersion: sess!.version, expectedRosterRevision: rev, operationId: opId, entries: payloadEntries }
         ),
       });
       const j = await r.json().catch(() => null) as any;

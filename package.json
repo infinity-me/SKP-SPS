@@ -1,1 +1,14 @@
-{}
+{
+  "name": "skp-school-os-mobile-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/mobile-core",
+    "packages/design"
+  ],
+  "scripts": {
+    "test:mobile-core": "node --test packages/mobile-core/tests/*.test.mjs packages/design/tests/*.test.mjs",
+    "typecheck:mobile": "npm run typecheck --workspace=@skp/design --workspace=@skp/mobile-core --workspace=skp-family-mobile --workspace=skp-staff-mobile"
+  }
+}

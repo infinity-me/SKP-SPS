@@ -1,0 +1,10 @@
+appId: in.skpsps.staff.staging
+---
+- launchApp:
+    clearState: true
+- assertVisible: "SKP Sainik Public School"
+- assertVisible: "STAGING BUILD"
+- assertVisible: "Staff Sign In"
+- tapOn: "हिन्दी"
+- assertVisible: "स्टाफ़ साइन इन"
+- tapOn: "EN"

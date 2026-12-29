@@ -4,6 +4,7 @@ import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { getOpsAdminClient, isDepartmentEnabled, mapOpsError, requireOpsStaffApi, sha256HexServer, writeAuditEvent } from "@/server/operations/db";
 import { generateCertificatePdf } from "@/server/operations/certificate-pdf";
+import { loadDevanagariFontBytes } from "@/server/academics/report-pdf";
 import { getUnpublishedSchoolFallback } from "@/lib/school";
 
 export const dynamic = "force-dynamic";
@@ -40,13 +41,17 @@ async function renderAndStoreCertificatePdf(params: {
   admissionNo?: string;
   purpose: string;
   verifyUrl: string;
+  originUrl: string;
   revokedAt?: string | null;
   revokeReason?: string | null;
   attempts: number;
 }): Promise<{ ok: boolean; objectKey: string | null; error: string | null }> {
   const objectKey = `${params.schoolId}/${params.certificateId}.pdf`;
   try {
-    const school = await loadSchoolSnapshot(params.admin, params.schoolId);
+    const [school, devanagariFontBytes] = await Promise.all([
+      loadSchoolSnapshot(params.admin, params.schoolId),
+      loadDevanagariFontBytes(params.originUrl),
+    ]);
     const bytes = await generateCertificatePdf({
       serialNo: params.serialNo,
       certificateType: params.certificateType,
@@ -58,6 +63,7 @@ async function renderAndStoreCertificatePdf(params: {
       revokedAt: params.revokedAt,
       revokeReason: params.revokeReason,
       school,
+      devanagariFontBytes,
     });
     const { error: upErr } = await params.admin.storage.from("certificates").upload(objectKey, bytes, {
       contentType: "application/pdf",
@@ -242,6 +248,7 @@ export async function POST(request: NextRequest) {
         admissionNo: stu?.admission_no || "",
         purpose: reqRow.purpose,
         verifyUrl,
+        originUrl: request.url,
         attempts: 0,
       });
       pdfStatus = pdfRes.ok ? "ready" : "failed";
@@ -281,6 +288,10 @@ export async function POST(request: NextRequest) {
     }
     const { data: cert } = await admin.from("issued_certificates").select("*").eq("id", certId).eq("school_id", guard.schoolId).maybeSingle();
     if (!cert) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Certificate not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    // P8-00.2: Never let concurrent or accidental retries overwrite an already-ready immutable PDF.
+    if (cert.pdf_status === "ready" && cert.pdf_object_key) {
+      return privateJson(errorEnvelope({ code: "PDF_ALREADY_READY", message: "This certificate PDF is already prepared and locked. Use Reissue to create a replacement.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
+    }
     const checkHash = await sha256HexServer(rawCode.toLowerCase());
     if (checkHash !== cert.verification_code_hash) {
       return privateJson(errorEnvelope({ code: "CODE_MISMATCH", message: "Provided code does not match this certificate record.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
@@ -297,6 +308,7 @@ export async function POST(request: NextRequest) {
       admissionNo: snap.admissionNo || "",
       purpose: snap.purpose || "Official verification",
       verifyUrl: `${origin}/verify-certificate?code=${encodeURIComponent(rawCode.toLowerCase())}`,
+      originUrl: request.url,
       revokedAt: cert.revoked_at,
       revokeReason: cert.revoke_reason,
       attempts: Number(cert.pdf_attempts || 0),
@@ -381,6 +393,7 @@ export async function POST(request: NextRequest) {
       admissionNo: snap.admissionNo || "",
       purpose: newReq.purpose,
       verifyUrl: `${origin}/verify-certificate?code=${encodeURIComponent(rawCode)}`,
+      originUrl: request.url,
       attempts: 0,
     });
     await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "certificate.reissued", entityType: "issued_certificate", entityId: String(rpcRes.certificate_id), details: { replaces: oldCert.id, serialNo: rpcRes.serial_no } });

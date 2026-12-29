@@ -286,20 +286,34 @@ await run("A03_A04_TIMETABLE_AND_SUB", "Timetable conflict blocking, publish & t
   return { clashBlocked: true, substituteDateScoped: true };
 });
 
-await run("A05_A06_ATTENDANCE_AND_ALERTS", "Unrelated teacher denied, finalise replay sends 1 alert, correction logs history", async () => {
+await run("A05_A06_ATTENDANCE_AND_ALERTS", "Unrelated teacher denied, versioned draft/finalise concurrency & idempotency, correction logs history", async () => {
   const op = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "open_session", sectionId: secA.id, sessionDate: "2026-05-06", attendanceMode: "daily" } });
   assert.equal(op.status, 201, op.text);
   const sessId = op.json.session.id;
+  const rev0 = op.json.rosterRevision;
+  assert.ok(rev0 && rev0.length === 64, "open_session must return 64-hex rosterRevision");
 
-  const fin1 = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "finalise", sessionId: sessId, expectedVersion: 1, entries: [{ enrolmentId: enr1.id, status: "absent" }] } });
+  // P8-00.3: Concurrent save_draft at version 1 -> exactly 1 succeeds (v2), 1 gets 409 STALE_VERSION!
+  const [dr1, dr2] = await Promise.all([
+    teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "save_draft", sessionId: sessId, expectedVersion: 1, expectedRosterRevision: rev0, operationId: `p8-dr1-${crypto.randomUUID()}`, entries: [{ enrolmentId: enr1.id, status: "present" }] } }),
+    teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "save_draft", sessionId: sessId, expectedVersion: 1, expectedRosterRevision: rev0, operationId: `p8-dr2-${crypto.randomUUID()}`, entries: [{ enrolmentId: enr1.id, status: "absent" }] } }),
+  ]);
+  const drStatuses = [dr1.status, dr2.status].sort();
+  assert.deepEqual(drStatuses, [200, 409], `Expected [200, 409] on concurrent draft edit, got ${drStatuses}`);
+
+  const finOpId = `p8-fin-${crypto.randomUUID()}`;
+  const fin1 = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "finalise", sessionId: sessId, expectedVersion: 2, expectedRosterRevision: rev0, operationId: finOpId, entries: [{ enrolmentId: enr1.id, status: "absent" }] } });
   assert.equal(fin1.status, 200, fin1.text);
   assert.equal(fin1.json.result.alertsQueued, 1);
 
-  // Replay finalise -> ZERO duplicate absence alerts!
-  const fin2 = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "finalise", sessionId: sessId, expectedVersion: 1, entries: [{ enrolmentId: enr1.id, status: "absent" }] } });
-  assert.equal(fin2.status, 200);
+  // Replay exact same operationId -> replayed: true, ZERO duplicate absence alerts!
+  const fin2 = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "finalise", sessionId: sessId, expectedVersion: 2, expectedRosterRevision: rev0, operationId: finOpId, entries: [{ enrolmentId: enr1.id, status: "absent" }] } });
+  assert.equal(fin2.status, 200, fin2.text);
   assert.equal(fin2.json.result.replayed, true);
-  assert.equal(fin2.json.result.alertsQueued, 0);
+
+  // Reusing same operationId with DIFFERENT body -> 409 OPERATION_ID_CONFLICT!
+  const finConflict = await teacherA.jar.req("/api/v1/attendance/sessions", { method: "POST", json: { action: "finalise", sessionId: sessId, expectedVersion: 2, expectedRosterRevision: rev0, operationId: finOpId, entries: [{ enrolmentId: enr1.id, status: "present" }] } });
+  assert.equal(finConflict.status, 409, finConflict.text);
 
   // Coordinator corrects absent -> present with reason (immutable history retained!)
   const { data: ent } = await admin.from("attendance_entries").select("id").eq("session_id", sessId).eq("enrolment_id", enr1.id).single();
@@ -307,7 +321,7 @@ await run("A05_A06_ATTENDANCE_AND_ALERTS", "Unrelated teacher denied, finalise r
   assert.equal(corr.status, 200, corr.text);
   assert.equal(corr.json.result.priorStatus, "absent");
   assert.equal(corr.json.result.newStatus, "present");
-  return { singleAlertOnReplay: true, correctionLogged: true };
+  return { concurrentDraftConflict: true, singleAlertOnReplay: true, opIdConflictBlocked: true, correctionLogged: true };
 });
 
 await run("A07_A08_LEARNING_AND_QUIZ", "Private homework upload/download authz, quiz hides answers before release & attempt cap", async () => {

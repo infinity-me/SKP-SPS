@@ -1,0 +1,27 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["REPLACE_TEAM_ID.in.skpsps.family.staging"],
+        "components": [
+          { "/": "/home*" },
+          { "/": "/academics*" },
+          { "/": "/tasks*" },
+          { "/": "/inbox*" },
+          { "/": "/more*" }
+        ]
+      },
+      {
+        "appIDs": ["REPLACE_TEAM_ID.in.skpsps.staff.staging"],
+        "components": [
+          { "/": "/today*" },
+          { "/": "/schedule*" },
+          { "/": "/work*" },
+          { "/": "/inbox*" },
+          { "/": "/more*" }
+        ]
+      }
+    ]
+  }
+}

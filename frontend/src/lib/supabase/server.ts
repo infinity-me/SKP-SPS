@@ -1,12 +1,35 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies, headers } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 import type { Database } from "../../../../packages/database-types/src/index";
+import mobileContracts from "../../../../packages/contracts/src/mobile.js";
 import { isLoopbackHost, isRequestHttps } from "../security/https";
 import { getSupabasePublicConfig } from "./env";
 
 export { isRequestHttps };
+
+const { classifyAuthTransport } = mobileContracts;
+
+// Request-scoped WeakMap pairing stateless Bearer clients with their verified raw JWT
+// so `resolveServerIdentity()` passes it to `getUser(jwt)` and `mfa.getAuthenticatorAssuranceLevel(jwt)`
+// without ever leaking tokens across isolates or into module globals.
+const bearerTokenByClient = new WeakMap<object, string>();
+const authErrorByClient = new WeakMap<object, { status: 400 | 401; code: string; message: string }>();
+
+export function getBearerTokenForClient(client: object): string | undefined {
+  return bearerTokenByClient.get(client);
+}
+
+export function getTransportAuthErrorForClient(client: object) {
+  return authErrorByClient.get(client);
+}
+
+function hasSupabaseCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some((c) => /^sb-[a-z0-9-]+-auth-token/i.test(c.name) && Boolean(c.value));
+}
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
 
@@ -77,6 +100,49 @@ export function createSupabaseRouteClient(request: NextRequest) {
   const config = getSupabasePublicConfig();
   if (!config) return null;
 
+  const transport = classifyAuthTransport({
+    authorizationHeader: request.headers.get("authorization"),
+    hasSupabaseAuthCookie: hasSupabaseCookie(request),
+  });
+
+  // Fail closed on mixed/ambiguous (Bearer + Cookie) or malformed Authorization headers.
+  if (!transport.ok) {
+    const dummy = createClient<Database>(config.url, config.publishableKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const authError = { status: transport.status, code: transport.code, message: transport.message };
+    authErrorByClient.set(dummy, authError);
+    return {
+      supabase: dummy as SupabaseClient<Database>,
+      authMode: "bearer" as const,
+      authError,
+      applyCookies: <T extends NextResponse>(response: T): T => response,
+    };
+  }
+
+  // Native mobile Bearer transport: zero cookies, zero cross-origin CSRF bypass risk, identical RLS & MFA checks.
+  if (transport.mode === "bearer" && transport.token) {
+    const supabase = createClient<Database>(config.url, config.publishableKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      global: {
+        headers: {
+          Authorization: `Bearer ${transport.token}`,
+        },
+      },
+    });
+    bearerTokenByClient.set(supabase, transport.token);
+    return {
+      supabase: supabase as SupabaseClient<Database>,
+      authMode: "bearer" as const,
+      authError: undefined,
+      applyCookies: <T extends NextResponse>(response: T): T => response,
+    };
+  }
+
   const pendingCookies: CookieToSet[] = [];
   // Overlay map ensures follow-up calls inside the same Route Handler (e.g., signInWithPassword -> getUser,
   // mfa.verify -> resolveServerIdentity, signOut -> getUser) immediately observe updated HttpOnly cookies!
@@ -111,7 +177,7 @@ export function createSupabaseRouteClient(request: NextRequest) {
     return response;
   }
 
-  return { supabase, applyCookies };
+  return { supabase, authMode: "cookie" as const, authError: undefined, applyCookies };
 }
 
 /**

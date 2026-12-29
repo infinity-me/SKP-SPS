@@ -1,0 +1,247 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
+import { ScopedSubjectCache, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
+import { APP_CONFIG } from "../config";
+import { secureStoreAdapter } from "../storage";
+
+export interface LinkedChild {
+  studentId: string;
+  schoolId: string;
+  fullName: string;
+  admissionNo: string;
+  relationship: string;
+  scopes: string[];
+}
+
+export interface CapabilitiesState {
+  schoolId: string | null;
+  schoolName: string;
+  schoolAddress: string;
+  profileId: string | null;
+  displayName: string;
+  familyModes: string[];
+  activeRoles: string[];
+  permissions: string[];
+  featureFlags: Record<string, boolean>;
+  liveFinanceEnabled: boolean;
+  pushDeliveryEnabled: boolean;
+}
+
+interface FamilyContextValue {
+  locale: AppLocale;
+  toggleLocale: () => void;
+  ready: boolean;
+  signedIn: boolean;
+  caps: CapabilitiesState | null;
+  activeMode: "student" | "guardian" | null;
+  setActiveMode: (mode: "student" | "guardian") => void;
+  childrenList: LinkedChild[];
+  selectedStudentId: string | null;
+  selectStudent: (studentId: string | null) => void;
+  lastRefreshIso: string | null;
+  authError: string | null;
+  api: SkpApiClient;
+  cache: ScopedSubjectCache;
+  subjectGen: number;
+  signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
+  signOut: () => Promise<{ serverRevoked: boolean }>;
+  refreshIdentity: () => Promise<void>;
+  clearLocalCache: () => void;
+}
+
+const FamilyContext = createContext<FamilyContextValue | null>(null);
+
+export function FamilyProvider({ children }: { children: React.ReactNode }) {
+  const session = useMemo(
+    () =>
+      new SkpMobileSession({
+        appKind: "family",
+        store: secureStoreAdapter,
+        supabaseUrl: APP_CONFIG.supabaseUrl,
+        supabaseAnonKey: APP_CONFIG.supabasePublishableKey,
+      }),
+    []
+  );
+  const api = useMemo(
+    () => new SkpApiClient({ baseUrl: APP_CONFIG.apiBaseUrl, appVersion: APP_CONFIG.appVersion, session }),
+    [session]
+  );
+  const cache = useMemo(() => new ScopedSubjectCache(), []);
+
+  const [locale, setLocale] = useState<AppLocale>("en");
+  const [ready, setReady] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const [caps, setCaps] = useState<CapabilitiesState | null>(null);
+  const [activeMode, setActiveModeState] = useState<"student" | "guardian" | null>(null);
+  const [childrenList, setChildrenList] = useState<LinkedChild[]>([]);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [lastRefreshIso, setLastRefreshIso] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [subjectGen, setSubjectGen] = useState(0);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  const resetProtectedState = useCallback(() => {
+    abortRef.current?.abort();
+    cache.clearAll();
+    setSignedIn(false);
+    setCaps(null);
+    setActiveModeState(null);
+    setChildrenList([]);
+    setSelectedStudentId(null);
+    setLastRefreshIso(null);
+    setSubjectGen((g) => g + 1);
+  }, [cache]);
+
+  const refreshIdentity = useCallback(async () => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setAuthError(null);
+
+    const token = await session.getValidAccessToken(false);
+    if (!token) {
+      resetProtectedState();
+      setReady(true);
+      return;
+    }
+
+    const [capRes, chRes] = await Promise.all([
+      api.request<Record<string, any>>("/api/v1/mobile/capabilities", { signal: ctrl.signal }),
+      api.request<{ items?: LinkedChild[] }>("/api/v1/me/children", { signal: ctrl.signal }),
+    ]);
+    if (ctrl.signal.aborted) return;
+
+    if (!capRes.ok) {
+      if (capRes.status === 401 || capRes.status === 403) {
+        await session.signOut();
+        resetProtectedState();
+        setAuthError(capRes.message);
+      } else {
+        setAuthError(capRes.message);
+      }
+      setReady(true);
+      return;
+    }
+
+    const d = capRes.data;
+    const fModes: string[] = Array.isArray(d.familyModes) ? d.familyModes : [];
+    const nextCaps: CapabilitiesState = {
+      schoolId: d.schoolId ?? null,
+      schoolName: d.school?.schoolName || SCHOOL_IDENTITY_DEFAULT.name,
+      schoolAddress: d.school?.addressLine || SCHOOL_IDENTITY_DEFAULT.address,
+      profileId: d.profile?.id ?? null,
+      displayName: d.profile?.displayName || "Family Member",
+      familyModes: fModes,
+      activeRoles: Array.isArray(d.activeRoles) ? d.activeRoles : [],
+      permissions: Array.isArray(d.permissions) ? d.permissions : [],
+      featureFlags: d.featureFlags ?? {},
+      liveFinanceEnabled: Boolean(d.liveFinanceEnabled),
+      pushDeliveryEnabled: Boolean(d.pushDeliveryEnabled),
+    };
+    const items = chRes.ok && Array.isArray(chRes.data.items) ? chRes.data.items : [];
+    setCaps(nextCaps);
+    setChildrenList(items);
+    setSignedIn(true);
+    setLastRefreshIso(new Date().toISOString());
+
+    // Select mode strictly from server-verified grants — never trust client guesses.
+    setActiveModeState((prev) => {
+      if (prev && fModes.includes(prev)) return prev;
+      if (fModes.length === 1) return fModes[0] as "student" | "guardian";
+      if (fModes.includes("guardian") && items.length > 0 && !fModes.includes("student")) return "guardian";
+      return null;
+    });
+
+    // Preserve valid selected child; clear immediately if revoked; NEVER silently fall back to sibling[0] for multi-child!
+    setSelectedStudentId((prev) => {
+      if (prev && items.some((c) => c.studentId === prev)) return prev;
+      if (items.length === 1 && !fModes.includes("student")) return items[0].studentId;
+      return null;
+    });
+    setReady(true);
+  }, [api, resetProtectedState, session]);
+
+  useEffect(() => {
+    void refreshIdentity();
+    return () => abortRef.current?.abort();
+  }, [refreshIdentity]);
+
+  const setActiveMode = useCallback(
+    (mode: "student" | "guardian") => {
+      cache.clearAll();
+      setSubjectGen(cache.nextGeneration());
+      setSelectedStudentId(mode === "guardian" && childrenList.length === 1 ? childrenList[0].studentId : null);
+      setActiveModeState(mode);
+    },
+    [cache, childrenList]
+  );
+
+  const selectStudent = useCallback(
+    (studentId: string | null) => {
+      abortRef.current?.abort();
+      cache.clearAll();
+      setSubjectGen(cache.nextGeneration());
+      setSelectedStudentId(studentId);
+    },
+    [cache]
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      if (!APP_CONFIG.supabaseUrl || !APP_CONFIG.supabasePublishableKey) {
+        return { ok: false, message: "App authentication settings are missing for this build." };
+      }
+      const res = await session.signInWithPassword(email, password);
+      if (!res.ok) return { ok: false, message: res.message };
+      await refreshIdentity();
+      return { ok: true };
+    },
+    [refreshIdentity, session]
+  );
+
+  const signOut = useCallback(async () => {
+    const out = await session.signOut();
+    resetProtectedState();
+    return { serverRevoked: out.serverRevoked };
+  }, [resetProtectedState, session]);
+
+  const clearLocalCache = useCallback(() => {
+    cache.clearAll();
+    setSubjectGen(cache.nextGeneration());
+  }, [cache]);
+
+  return (
+    <FamilyContext.Provider
+      value={{
+        locale,
+        toggleLocale: () => setLocale((l) => (l === "en" ? "hi" : "en")),
+        ready,
+        signedIn,
+        caps,
+        activeMode,
+        setActiveMode,
+        childrenList,
+        selectedStudentId,
+        selectStudent,
+        lastRefreshIso,
+        authError,
+        api,
+        cache,
+        subjectGen,
+        signIn,
+        signOut,
+        refreshIdentity,
+        clearLocalCache,
+      }}
+    >
+      {children}
+    </FamilyContext.Provider>
+  );
+}
+
+export function useFamily() {
+  const ctx = useContext(FamilyContext);
+  if (!ctx) throw new Error("useFamily must be used inside FamilyProvider");
+  return ctx;
+}

@@ -1,0 +1,177 @@
+/**
+ * SKP School OS 2.0 — Phase 8 C4 / D30 Full Term Visible-Control Browser E2E.
+ *
+ * Seeds ONLY prerequisites (school year, term, class, section, subject, grading version,
+ * exam, paper, teacher, coordinator w/ MFA, student, guardian).
+ * Drives REAL visible controls across separate authenticated Chromium sessions:
+ *   1. Teacher opens /teacher/results, types 86 into marks input, clicks "Save Draft Marks", reloads & verifies "86".
+ *   2. Coordinator (MFA) opens /staff/exams, clicks "Lock Marks" then "Publish Reports (MFA)", reloads & confirms 86.00%.
+ *   3. Guardian opens /parent?tab=academics, confirms 86.00% report visible and downloads private PDF (200 application/pdf).
+ *   4. Guardian access revoked -> subsequent PDF download denied (403).
+ *
+ * Strictly loopback-only isolated CI/local Supabase. Zero skips when REQUIRE_LIVE_SUPABASE=true.
+ */
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+
+const require = createRequire(import.meta.url);
+const SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || "";
+const SERVICE_KEY = process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY || "";
+const APP_URL = (process.env.LOCAL_APP_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+const OUT_DIR = process.env.BROWSER_ARTIFACT_DIR || "artifacts/browser";
+const REQUIRE_LIVE = process.env.REQUIRE_LIVE_SUPABASE === "true";
+
+if (!SUPABASE_URL || !SERVICE_KEY) {
+  if (REQUIRE_LIVE) { console.error("FAIL: Missing local Supabase env vars."); process.exit(1); }
+  console.log("SKIP: Local Supabase env vars absent.");
+  process.exit(0);
+}
+if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(SUPABASE_URL) || !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(APP_URL)) {
+  console.error("SAFETY_ABORT: Refusing non-loopback target.");
+  process.exit(1);
+}
+
+let chromium;
+try { ({ chromium } = require("playwright")); } catch { ({ chromium } = require("/tmp/pw/node_modules/playwright")); }
+
+function base32Decode(str) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = str.toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+  let bits = "";
+  for (const ch of clean) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+function generateTotp(secretBase32) {
+  const key = base32Decode(secretBase32);
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  return ((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
+}
+
+const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
+
+async function makeUser(schoolId, roleCode, displayName, mfa = false) {
+  const email = `c4-${roleCode}-${crypto.randomUUID().slice(0, 8)}@test.local`;
+  const password = `C4!${crypto.randomBytes(10).toString("hex")}9`;
+  const { data: u, error: ue } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  assert.ifError(ue);
+  const { data: prof, error: pe } = await admin.from("profiles").insert({ auth_user_id: u.user.id, display_name: displayName, status: "active" }).select("id").single();
+  assert.ifError(pe);
+  const { data: role } = await admin.from("roles").select("id").eq("code", roleCode).single();
+  assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
+  return { email, password, profileId: prof.id, mfa };
+}
+
+async function loginBrowser(page, user) {
+  await page.goto(`${APP_URL}/login`, { waitUntil: "networkidle" });
+  await page.fill('input[type="email"]', user.email);
+  await page.fill('input[type="password"]', user.password);
+  await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 }), page.click('button[type="submit"]')]);
+  if (user.mfa) {
+    await page.goto(`${APP_URL}/auth/mfa`, { waitUntil: "networkidle" });
+    const startBtn = page.locator('button:has-text("Set up Authenticator"), button:has-text("Enable")').first();
+    if (await startBtn.isVisible().catch(() => false)) {
+      await startBtn.click();
+      await page.waitForSelector('code, [data-testid="totp-secret"]', { timeout: 10000 });
+    }
+    const secretText = await page.locator("code").first().innerText();
+    await page.fill('input[inputmode="numeric"], input[placeholder*="6"], input[type="text"]', generateTotp(secretText.trim()));
+    await page.locator('button:has-text("Verify"), button[type="submit"]').first().click();
+    await page.waitForTimeout(800);
+  }
+}
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+const { data: school } = await admin.from("schools").select("id").limit(1).single();
+const schoolId = school.id;
+
+const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolId, code: `C4-${crypto.randomUUID().slice(0, 4)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
+const { data: term } = await admin.from("terms").insert({ school_id: schoolId, academic_year_id: ay.id, name: "C4 Term 1", starts_on: "2026-04-01", ends_on: "2026-09-30" }).select("id").single();
+const { data: cls } = await admin.from("classes").insert({ school_id: schoolId, code: `C4C-${crypto.randomUUID().slice(0, 4)}`, name: "Class C4", sort_order: 77 }).select("id").single();
+const { data: sec } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
+const { data: subj } = await admin.from("subjects").insert({ school_id: schoolId, code: `C4S-${crypto.randomUUID().slice(0, 4)}`, name: "Science" }).select("id").single();
+const { data: gv } = await admin.from("grading_versions").insert({ school_id: schoolId, code: `C4GV-${crypto.randomUUID().slice(0, 4)}`, effective_from: "2026-04-01", rules: { bands: [{ grade: "A", min: 80 }, { grade: "B", min: 60 }, { grade: "C", min: 0 }] } }).select("id").single();
+const { data: exam } = await admin.from("examinations").insert({ school_id: schoolId, academic_year_id: ay.id, term_id: term.id, grading_version_id: gv.id, name: `C4 Exam ${crypto.randomUUID().slice(0, 4)}`, state: "marks_open" }).select("id").single();
+await admin.from("papers").insert({ school_id: schoolId, examination_id: exam.id, section_id: sec.id, subject_id: subj.id, component_code: "THEORY", component_type: "theory", max_score: 100, weight: 100 });
+
+const teacher = await makeUser(schoolId, "teacher", "C4 Teacher", false);
+const coord = await makeUser(schoolId, "academic_coordinator", "C4 Coordinator", true);
+const guardian = await makeUser(schoolId, "guardian", "C4 Guardian", false);
+
+await admin.from("teaching_assignments").insert({ school_id: schoolId, profile_id: teacher.profileId, academic_year_id: ay.id, section_id: sec.id, subject_id: subj.id, is_class_teacher: true, status: "active", valid_from: "2026-04-01" });
+const { data: stu } = await admin.from("students").insert({ school_id: schoolId, admission_no: `C4-${crypto.randomUUID().slice(0, 5)}`, full_name: "C4 Term Pupil", status: "active" }).select("id").single();
+await admin.from("enrolments").insert({ school_id: schoolId, student_id: stu.id, academic_year_id: ay.id, section_id: sec.id, status: "active", effective_from: "2026-04-01", roll_no: 1 });
+const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardian.profileId, full_name: "C4 Guardian", verification_status: "verified" }).select("id").single();
+const { data: linkRow } = await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: stu.id, relationship: "mother", scopes: ["academic"], starts_at: "2026-04-01" }).select("id").single();
+
+const browser = await chromium.launch({ headless: true });
+const report = [];
+try {
+  // 1. Teacher saves 86 via visible UI
+  const tCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const tPage = await tCtx.newPage();
+  await loginBrowser(tPage, teacher);
+  await tPage.goto(`${APP_URL}/teacher/results`, { waitUntil: "networkidle" });
+  const scoreInput = tPage.locator('input[type="number"]').first();
+  await scoreInput.waitFor({ timeout: 15000 });
+  await scoreInput.fill("86");
+  await tPage.locator('button:has-text("Save Draft Marks")').click();
+  await tPage.waitForSelector('text=Saved draft marks', { timeout: 10000 });
+  await tPage.reload({ waitUntil: "networkidle" });
+  assert.equal(await tPage.locator('input[type="number"]').first().inputValue(), "86");
+  report.push({ step: "C4-1 Teacher saves 86% draft marks in UI & persists after reload", status: "PASS" });
+  await tCtx.close();
+
+  // 2. Coordinator (MFA) locks & publishes reports via visible UI
+  const cCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const cPage = await cCtx.newPage();
+  await loginBrowser(cPage, coord);
+  await cPage.goto(`${APP_URL}/staff/exams`, { waitUntil: "networkidle" });
+  const examRow = cPage.locator(`div:has-text("${exam.name}")`).first();
+  await examRow.locator('button:has-text("Lock Marks")').first().click();
+  await cPage.waitForTimeout(700);
+  await examRow.locator('button:has-text("Publish Reports (MFA)")').first().click();
+  await cPage.waitForSelector('text=Report cards published', { timeout: 10000 });
+  await cPage.reload({ waitUntil: "networkidle" });
+  const examBody = await cPage.locator("body").innerText();
+  assert.match(examBody, /86\.00%/);
+  await cPage.screenshot({ path: path.join(OUT_DIR, "p8-c4-exams-published-1280.png"), fullPage: true });
+  report.push({ step: "C4-2 Coordinator (MFA) locks & publishes 86.00% report via UI", status: "PASS" });
+  await cCtx.close();
+
+  // 3. Guardian views 86.00% in Family UI & downloads PDF -> then revoked link returns 403!
+  const gCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const gPage = await gCtx.newPage();
+  await loginBrowser(gPage, guardian);
+  await gPage.goto(`${APP_URL}/parent?tab=academics&child=${stu.id}`, { waitUntil: "networkidle" });
+  await gPage.waitForTimeout(800);
+  const gBody = await gPage.locator("body").innerText();
+  assert.match(gBody, /86/);
+  const pdfHref = await gPage.locator('a[href*="/api/v1/reports/"][href*="/pdf"]').first().getAttribute("href");
+  assert.ok(pdfHref, "Guardian must see report PDF link");
+  const pdfResOk = await gCtx.request.get(`${APP_URL}${pdfHref}`);
+  assert.equal(pdfResOk.status(), 200);
+  assert.match(pdfResOk.headers()["content-type"] || "", /application\/pdf/);
+
+  // Revoke guardian link -> immediate 403 on PDF download!
+  await admin.from("guardian_student_links").update({ revoked_at: new Date().toISOString() }).eq("id", linkRow.id);
+  const pdfResRevoked = await gCtx.request.get(`${APP_URL}${pdfHref}`);
+  assert.equal(pdfResRevoked.status(), 403);
+  report.push({ step: "C4-3 Guardian views 86%, downloads private PDF, revoked link immediately returns 403", status: "PASS" });
+  await gCtx.close();
+} finally {
+  await browser.close();
+}
+
+fs.writeFileSync(path.join(OUT_DIR, "p8-c4-browser-report.json"), JSON.stringify({ total: report.length, passed: report.length, failed: 0, results: report }, null, 2));
+console.log(`C4 TERM BROWSER SUMMARY: total=${report.length} pass=${report.length} fail=0`);

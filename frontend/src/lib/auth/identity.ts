@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../../../../packages/database-types/src/index";
+import { getBearerTokenForClient, getTransportAuthErrorForClient } from "@/lib/supabase/server";
 import { getSchoolTodayIso } from "@/lib/school";
 import {
   isGuardianLinkActive,
@@ -28,7 +29,8 @@ export interface MfaStatus {
 
 export type IdentityResolutionResult =
   | { ok: false; status: 503; code: "AUTH_UNCONFIGURED"; message: string }
-  | { ok: false; status: 401; code: "AUTH_REQUIRED"; message: string }
+  | { ok: false; status: 400; code: string; message: string }
+  | { ok: false; status: 401; code: string; message: string }
   | { ok: false; status: 403; code: "ACCOUNT_SUSPENDED"; message: string }
   | {
       ok: true;
@@ -69,10 +71,21 @@ export async function resolveServerIdentity(
     };
   }
 
+  const transportErr = getTransportAuthErrorForClient(supabase);
+  if (transportErr) {
+    return {
+      ok: false,
+      status: transportErr.status,
+      code: transportErr.code,
+      message: transportErr.message,
+    };
+  }
+
+  const bearerToken = getBearerTokenForClient(supabase);
   const {
     data: { user },
     error: authError,
-  } = await supabase.auth.getUser();
+  } = bearerToken ? await supabase.auth.getUser(bearerToken) : await supabase.auth.getUser();
 
   if (authError || !user) {
     return {
@@ -165,7 +178,9 @@ export async function resolveServerIdentity(
   let currentLevel: string | null = null;
   let nextLevel: string | null = null;
   try {
-    const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const { data: aalData } = bearerToken
+      ? await supabase.auth.mfa.getAuthenticatorAssuranceLevel(bearerToken)
+      : await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
     currentLevel = aalData?.currentLevel ?? null;
     nextLevel = aalData?.nextLevel ?? null;
   } catch {

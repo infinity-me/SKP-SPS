@@ -62,8 +62,43 @@ export async function requireAdminApi(
 ): Promise<AdminApiContext> {
   const requestId = request.headers.get("x-request-id") || createRequestId();
   const requireAal2 = options.requireAal2 ?? true;
+  const isMutation = !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
+
+  const routeCtx = createSupabaseRouteClient(request);
+  if (!routeCtx) {
+    return {
+      ok: false,
+      response: privateJson(
+        errorEnvelope({
+          code: "AUTH_UNCONFIGURED",
+          message: "Authentication service is not configured for this environment.",
+          requestId,
+        }),
+        503,
+        requestId
+      ),
+    };
+  }
+
+  if (routeCtx.authError) {
+    return {
+      ok: false,
+      response: privateJson(
+        errorEnvelope({
+          code: routeCtx.authError.code,
+          message: routeCtx.authError.message,
+          requestId,
+        }),
+        routeCtx.authError.status,
+        requestId
+      ),
+    };
+  }
+
+  // Enforce same-origin CSRF strictly on cookie-authenticated mutations.
+  // Pure Bearer-token native API requests are immune to browser CSRF (and reject mixed cookie+Bearer above).
   const checkCsrf =
-    options.checkCsrf ?? !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
+    routeCtx.authMode === "cookie" && (options.checkCsrf ?? isMutation);
 
   if (
     checkCsrf &&
@@ -83,22 +118,6 @@ export async function requireAdminApi(
           requestId,
         }),
         403,
-        requestId
-      ),
-    };
-  }
-
-  const routeCtx = createSupabaseRouteClient(request);
-  if (!routeCtx) {
-    return {
-      ok: false,
-      response: privateJson(
-        errorEnvelope({
-          code: "AUTH_UNCONFIGURED",
-          message: "Authentication service is not configured for this environment.",
-          requestId,
-        }),
-        503,
         requestId
       ),
     };

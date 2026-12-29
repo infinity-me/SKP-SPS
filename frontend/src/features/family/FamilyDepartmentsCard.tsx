@@ -48,7 +48,7 @@ export default function FamilyDepartmentsCard({
 
   useEffect(() => {
     const ctrl = new AbortController();
-    const qs = childId ? `?childId=${encodeURIComponent(childId)}` : "";
+    const qs = childId ? `?studentId=${encodeURIComponent(childId)}` : "";
     setPayload(null);
     setReqMsg("");
     (async () => {
@@ -78,7 +78,7 @@ export default function FamilyDepartmentsCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "request_certificate",
-          childId: childId || payload?.studentId || undefined,
+          studentId: childId || payload?.studentId || undefined,
           certificateType: reqType,
           purpose: reqPurpose.trim() || "Official verification",
         }),

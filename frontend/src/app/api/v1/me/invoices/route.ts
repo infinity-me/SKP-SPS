@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
+import mobileContracts from "../../../../../../../packages/contracts/src/mobile.js";
 import financeDomain from "../../../../../../../packages/domain/src/finance.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { createSupabaseRouteClient } from "@/lib/supabase/server";
@@ -11,8 +12,41 @@ import { getSchoolTodayIso } from "@/lib/school";
 export const dynamic = "force-dynamic";
 
 const { createRequestId, errorEnvelope } = contracts;
+const { parseChildSelectionFromSearchParams, resolveSubjectSelection } = mobileContracts;
 const { computeAgeingBucket } = financeDomain;
 const { computeAuthoritativeInvoiceLedger } = opsDomain;
+
+const PAGE_SIZE = 500;
+
+async function fetchPagedRows<T>(
+  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+): Promise<{ rows: T[]; error: { message: string } | null }> {
+  const rows: T[] = [];
+  for (let page = 0; page < 40; page++) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) return { rows: [], error };
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return { rows, error: null };
+}
+
+async function fetchByIdsPaged<T>(
+  ids: string[],
+  fetchChunk: (chunkIds: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+): Promise<{ rows: T[]; error: { message: string } | null }> {
+  const all: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const res = await fetchPagedRows<T>((from, to) => fetchChunk(chunk, from, to));
+    if (res.error) return res;
+    all.push(...res.rows);
+  }
+  return { rows: all, error: null };
+}
 
 /**
  * Authenticated Family / Student fee summary (`GET /api/v1/me/invoices?studentId=<uuid>`).
@@ -82,26 +116,43 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const requestedId = request.nextUrl.searchParams.get("studentId");
+  const parsedParam = parseChildSelectionFromSearchParams(request.nextUrl.searchParams, { allowWebAlias: true });
+  if (!parsedParam.ok) {
+    return privateJson(
+      errorEnvelope({ code: parsedParam.code, message: parsedParam.message, requestId }),
+      parsedParam.status,
+      requestId,
+      routeCtx
+    );
+  }
+  const requestedId = parsedParam.studentId;
 
-  if (eligibleStudents.length === 0) {
-    if (requestedId) {
-      return privateJson(
-        errorEnvelope({
-          code: "FORBIDDEN",
-          message: "You do not have active fee-viewing access for the requested student.",
-          requestId,
-        }),
-        403,
+  const sel = resolveSubjectSelection({
+    eligibleStudents,
+    requestedStudentId: requestedId,
+    allowAutoSingle: true,
+  });
+
+  if (!sel.ok) {
+    return privateJson(
+      errorEnvelope({
+        code: "FORBIDDEN",
+        message: "You do not have active fee-viewing access for the requested student.",
         requestId,
-        routeCtx
-      );
-    }
+      }),
+      403,
+      requestId,
+      routeCtx
+    );
+  }
+
+  if (sel.status === "none") {
     return privateJson(
       {
         success: true,
         requestId,
         liveFinanceEnabled: isLiveFinanceEnabled(),
+        requiresChildSelection: false,
         students: [],
         selectedStudentId: null,
         summary: null,
@@ -115,22 +166,33 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const selected = requestedId
-    ? eligibleStudents.find((s) => s.studentId === requestedId)
-    : eligibleStudents[0];
-
-  if (!selected) {
+  // P8-00.1: Multiple eligible children without explicit selection MUST require explicit choice!
+  if (sel.status === "requires_selection") {
     return privateJson(
-      errorEnvelope({
-        code: "FORBIDDEN",
-        message: "You do not have active fee-viewing access for the requested student.",
+      {
+        success: true,
         requestId,
-      }),
-      403,
+        liveFinanceEnabled: isLiveFinanceEnabled(),
+        requiresChildSelection: true,
+        students: eligibleStudents.map((s) => ({
+          studentId: s.studentId,
+          fullName: s.fullName,
+          admissionNo: s.admissionNo,
+          relationship: s.relationship,
+        })),
+        selectedStudentId: null,
+        summary: null,
+        invoices: [],
+        claims: [],
+        receipts: [],
+      },
+      200,
       requestId,
       routeCtx
     );
   }
+
+  const selected = sel.student!;
 
   // Look up debtor account scoped strictly to selected student & school
   const { data: debtor, error: debtorErr } = await db
@@ -173,38 +235,70 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // P8-00.5: Stable paged fetches scoped strictly to authorised debtor & invoice IDs (no 1,000-row silent truncation!).
   const todayIso = getSchoolTodayIso();
-  const [invRes, payRes, allocRes, revAllocRes, creditUsageRes, instrRes] = await Promise.all([
-    db
-      .from("invoices")
-      .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description, invoice_lines(id, fee_head, description, amount_paise)")
-      .eq("school_id", selected.schoolId)
-      .eq("debtor_id", debtor.id)
-      .order("due_date", { ascending: true }),
-    db
-      .from("payments")
-      .select("id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked")
-      .eq("school_id", selected.schoolId)
-      .eq("debtor_id", debtor.id)
-      .order("posted_at", { ascending: false }),
-    db.from("payment_allocations").select("invoice_id, amount_paise, payment_id").eq("school_id", selected.schoolId),
-    db
-      .from("reversal_allocations")
-      .select("invoice_id, amount_paise, reversals!inner(posted_at)")
-      .eq("school_id", selected.schoolId),
-    db
-      .from("debtor_credit_usages")
-      .select("usage_type, invoice_id, amount_paise")
-      .eq("school_id", selected.schoolId)
-      .eq("debtor_id", debtor.id),
-    db
-      .from("payment_instructions")
-      .select("id, instruction_ref, status, expires_at, amount_paise")
-      .eq("school_id", selected.schoolId)
-      .eq("debtor_id", debtor.id),
+  const [invRes, payRes, creditUsageRes, instrRes] = await Promise.all([
+    fetchPagedRows<{
+      id: string;
+      billing_key: string;
+      academic_year_id: string;
+      due_date: string;
+      total_paise: number;
+      concession_paise: number;
+      state: string;
+      source_type: string;
+      period_label: string | null;
+      description: string | null;
+      invoice_lines?: Array<{ id: string; fee_head: string; description: string | null; amount_paise: number }>;
+    }>((from, to) =>
+      db
+        .from("invoices")
+        .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description, invoice_lines(id, fee_head, description, amount_paise)")
+        .eq("school_id", selected.schoolId)
+        .eq("debtor_id", debtor.id)
+        .order("due_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+    fetchPagedRows<{
+      id: string;
+      mode: string;
+      amount_paise: number;
+      unapplied_credit_paise: number;
+      settled_at: string | null;
+      posted_at: string | null;
+      reference_masked: string | null;
+    }>((from, to) =>
+      db
+        .from("payments")
+        .select("id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked")
+        .eq("school_id", selected.schoolId)
+        .eq("debtor_id", debtor.id)
+        .order("posted_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+    fetchPagedRows<{ usage_type: string; invoice_id: string | null; amount_paise: number }>((from, to) =>
+      db
+        .from("debtor_credit_usages")
+        .select("usage_type, invoice_id, amount_paise")
+        .eq("school_id", selected.schoolId)
+        .eq("debtor_id", debtor.id)
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+    fetchPagedRows<{ id: string; instruction_ref: string; status: string; expires_at: string; amount_paise: number }>((from, to) =>
+      db
+        .from("payment_instructions")
+        .select("id, instruction_ref, status, expires_at, amount_paise")
+        .eq("school_id", selected.schoolId)
+        .eq("debtor_id", debtor.id)
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
   ]);
 
-  if (invRes.error || payRes.error || allocRes.error || revAllocRes.error || creditUsageRes.error || instrRes.error) {
+  if (invRes.error || payRes.error || creditUsageRes.error || instrRes.error) {
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load fee records right now. Please try again.", requestId }),
       503,
@@ -213,31 +307,64 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const invoicesRaw = invRes.data ?? [];
-  const paymentsRaw = payRes.data ?? [];
-  const paymentIds = paymentsRaw.map((p: { id: string }) => p.id);
-  const instrIds = (instrRes.data ?? []).map((i: { id: string }) => i.id);
+  const invoicesRaw = invRes.rows;
+  const invoiceIds = invoicesRaw.map((i) => i.id);
+  const paymentsRaw = payRes.rows;
+  const paymentIds = paymentsRaw.map((p) => p.id);
+  const instrIds = instrRes.rows.map((i) => i.id);
 
-  const [claimsRes, receiptsRes] = await Promise.all([
+  const [allocRes, revAllocRes, claimsRes, receiptsRes] = await Promise.all([
+    invoiceIds.length > 0
+      ? fetchByIdsPaged<{ invoice_id: string; amount_paise: number; payment_id: string }>(invoiceIds, (chunk, from, to) =>
+          db
+            .from("payment_allocations")
+            .select("invoice_id, amount_paise, payment_id")
+            .eq("school_id", selected.schoolId)
+            .in("invoice_id", chunk)
+            .order("id", { ascending: true })
+            .range(from, to)
+        )
+      : Promise.resolve({ rows: [] as Array<{ invoice_id: string; amount_paise: number; payment_id: string }>, error: null }),
+    invoiceIds.length > 0
+      ? fetchByIdsPaged<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>(
+          invoiceIds,
+          (chunk, from, to) =>
+            db
+              .from("reversal_allocations")
+              .select("invoice_id, amount_paise, reversals!inner(posted_at)")
+              .eq("school_id", selected.schoolId)
+              .in("invoice_id", chunk)
+              .order("id", { ascending: true })
+              .range(from, to)
+        )
+      : Promise.resolve({ rows: [] as Array<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>, error: null }),
     instrIds.length > 0
-      ? db
-          .from("payment_claims")
-          .select("id, instruction_id, tracking_code, amount_paise, transfer_date, method, status, review_reason, clarification_note, created_at, version")
-          .eq("school_id", selected.schoolId)
-          .in("instruction_id", instrIds)
-          .order("created_at", { ascending: false })
-      : Promise.resolve({ data: [] as unknown[], error: null }),
+      ? fetchByIdsPaged<Record<string, unknown>>(instrIds, (chunk, from, to) =>
+          db
+            .from("payment_claims")
+            .select("id, instruction_id, tracking_code, amount_paise, transfer_date, method, status, review_reason, clarification_note, created_at, version")
+            .eq("school_id", selected.schoolId)
+            .in("instruction_id", chunk)
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to)
+        )
+      : Promise.resolve({ rows: [] as Array<Record<string, unknown>>, error: null }),
     paymentIds.length > 0
-      ? db
-          .from("receipts")
-          .select("id, payment_id, series, serial, issued_at, snapshot")
-          .eq("school_id", selected.schoolId)
-          .in("payment_id", paymentIds)
-          .order("issued_at", { ascending: false })
-      : Promise.resolve({ data: [] as unknown[], error: null }),
+      ? fetchByIdsPaged<Record<string, unknown>>(paymentIds, (chunk, from, to) =>
+          db
+            .from("receipts")
+            .select("id, payment_id, series, serial, issued_at, snapshot")
+            .eq("school_id", selected.schoolId)
+            .in("payment_id", chunk)
+            .order("issued_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to)
+        )
+      : Promise.resolve({ rows: [] as Array<Record<string, unknown>>, error: null }),
   ]);
 
-  if (claimsRes.error || receiptsRes.error) {
+  if (allocRes.error || revAllocRes.error || claimsRes.error || receiptsRes.error) {
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load claims or receipts right now. Please try again.", requestId }),
       503,
@@ -246,7 +373,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const normalizedRevAllocs = ((revAllocRes.data ?? []) as unknown as Array<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>).map((ra) => ({
+  const normalizedRevAllocs = revAllocRes.rows.map((ra) => ({
     invoice_id: ra.invoice_id,
     amount_paise: ra.amount_paise,
     reversal_posted_at: Array.isArray(ra.reversals) ? ra.reversals[0]?.posted_at ?? null : ra.reversals?.posted_at ?? null,
@@ -254,11 +381,11 @@ export async function GET(request: NextRequest) {
 
   const ledger = computeAuthoritativeInvoiceLedger({
     invoices: invoicesRaw,
-    allocations: (allocRes.data ?? []) as Array<{ invoice_id: string; amount_paise: number }>,
-    creditUsages: (creditUsageRes.data ?? []) as Array<{ usage_type: string; invoice_id: string | null; amount_paise: number }>,
+    allocations: allocRes.rows,
+    creditUsages: creditUsageRes.rows,
     reversalAllocations: normalizedRevAllocs,
-    payments: paymentsRaw as Array<{ unapplied_credit_paise: number }>,
-    pendingClaims: (claimsRes.data ?? []) as Array<{ status: string; amount_paise: number }>,
+    payments: paymentsRaw,
+    pendingClaims: claimsRes.rows as Array<{ status: string; amount_paise: number }>,
   });
 
   const ledgerByInv = new Map(ledger.invoices.map((li) => [li.id, li]));
@@ -319,8 +446,8 @@ export async function GET(request: NextRequest) {
         creditAvailablePaise,
       },
       invoices,
-      claims: claimsRes.data ?? [],
-      receipts: (receiptsRes.data ?? []).map((r: unknown) => {
+      claims: claimsRes.rows,
+      receipts: receiptsRes.rows.map((r: unknown) => {
         const rr = r as { id: string; series: string; serial: number; issued_at: string; snapshot: Record<string, unknown> };
         return {
           id: rr.id,

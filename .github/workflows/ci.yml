@@ -2,8 +2,9 @@ name: SKP School OS 2.0 CI
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**', 'phase5/**', 'phase6/**', 'phase7/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**', 'phase5/**', 'phase6/**', 'phase7/**', 'phase8/**']
   pull_request:
+  workflow_dispatch:
 
 jobs:
   domain-and-bot-tests:
@@ -37,6 +38,8 @@ jobs:
         run: node --test frontend/tests/phase6-comms-unit.test.mjs
       - name: Run Phase 7 C1 security, C2-C3 comms & closeout R1-R6 tests
         run: node --test frontend/tests/p7-c1-security.test.mjs frontend/tests/p7-c2-c3-comms.test.mjs frontend/tests/p7-closeout-r1-r6.test.mjs
+      - name: Run Phase 8 P8-00 shared mobile contracts & security tests
+        run: node --test frontend/tests/p8-00-contracts.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 

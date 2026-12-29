@@ -39,3 +39,16 @@ next-env.d.ts
 
 # VIDYAOne legacy software
 VIDYAOne/
+
+# Phase 8 mobile generated native projects, bundles, binaries & signing keys
+apps/*/android/
+apps/*/ios/
+apps/*/dist-android/
+apps/*/dist-ios/
+apps/*/.expo/
+artifacts/
+*.apk
+*.aab
+*.ipa
+*.jks
+*.keystore

@@ -1,0 +1,123 @@
+name: Mobile Native (Expo SDK 54 — Android APKs & iOS Simulator)
+
+on:
+  push:
+    branches: ['phase8/**', main]
+    paths:
+      - 'apps/**'
+      - 'packages/mobile-core/**'
+      - 'packages/design/**'
+      - 'packages/contracts/src/mobile.*'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/mobile/**'
+      - '.github/workflows/mobile-native.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Clean install Expo workspace
+        run: npm ci
+      - name: Unit tests (@skp/mobile-core, @skp/design, P8-00 contracts)
+        run: npm run test:mobile-core && node --test frontend/tests/p8-00-contracts.test.mjs
+      - name: Strict TypeScript checks (packages + Family + Staff)
+        run: npm run typecheck:mobile
+      - name: Export JS bundles & scan for accidentally bundled secrets
+        env:
+          EXPO_PUBLIC_APP_ENV: staging
+          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+        run: |
+          npm run export:android --workspace=skp-family-mobile
+          npm run export:android --workspace=skp-staff-mobile
+          if grep -rnE "SUPABASE_SECRET|service_role|sb_secret_|GROQ_API_KEY|GEMINI_API_KEY|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET" apps/family-mobile/dist-android apps/staff-mobile/dist-android; then
+            echo "ERROR: Secret token pattern detected in mobile bundle!"
+            exit 1
+          fi
+          echo "MOBILE_BUNDLE_SECRET_HITS=0"
+
+  android-staging-apks:
+    needs: mobile-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Expo workspace
+        run: npm ci
+      - name: Prebuild & assemble standalone release-signed (internal test key) Family & Staff APKs
+        env:
+          EXPO_PUBLIC_APP_ENV: staging
+          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+        run: |
+          mkdir -p artifacts/android
+          for APP in family-mobile staff-mobile; do
+            echo "=== Building $APP ==="
+            (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
+            (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
+            cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "artifacts/android/skp-$APP-staging-v0.1.0.apk"
+          done
+          sha256sum artifacts/android/*.apk | tee artifacts/android/SHA256SUMS.txt
+          ls -lh artifacts/android/*.apk
+      - name: Upload internal test APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-android-staging-apks
+          path: artifacts/android/
+          retention-days: 14
+
+  ios-simulator-builds:
+    needs: mobile-verify
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Expo workspace
+        run: npm ci
+      - name: Prebuild & build iOS Simulator apps (unsigned simulator target; NO TestFlight/App Store)
+        env:
+          EXPO_PUBLIC_APP_ENV: staging
+          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+        run: |
+          mkdir -p artifacts/ios
+          for APP in family-mobile staff-mobile; do
+            echo "=== Building iOS Simulator $APP ==="
+            (cd "apps/$APP" && npx expo prebuild --platform ios --clean --no-install)
+            (cd "apps/$APP/ios" && pod install)
+            WS=$(ls -d apps/$APP/ios/*.xcworkspace | head -n 1)
+            SCHEME=$(basename "$WS" .xcworkspace)
+            xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -derivedDataPath "artifacts/ios/dd-$APP" CODE_SIGNING_ALLOWED=NO build | tail -n 30
+            APP_BUNDLE=$(find "artifacts/ios/dd-$APP/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
+            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios/skp-$APP-staging-sim-v0.1.0.zip"
+          done
+          shasum -a 256 artifacts/ios/*.zip | tee artifacts/ios/SHA256SUMS.txt
+          ls -lh artifacts/ios/*.zip
+      - name: Upload iOS Simulator zip artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-ios-simulator-builds
+          path: artifacts/ios/
+          retention-days: 14

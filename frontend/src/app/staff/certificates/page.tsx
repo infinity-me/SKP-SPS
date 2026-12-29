@@ -23,6 +23,7 @@ export default function CertificatesPage() {
   const [certType, setCertType] = useState("bonafide");
   const [purpose, setPurpose] = useState("Official verification");
   const [revokeReason, setRevokeReason] = useState<Record<string, string>>({});
+  const [retryCode, setRetryCode] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,6 +64,11 @@ export default function CertificatesPage() {
       return false;
     }
     if (j.verificationCodeOnce) setOnceCode(String(j.verificationCodeOnce));
+    if (payload.action === "approve_and_issue" && j.certificate?.pdf_status === "failed") {
+      setError(t("Certificate issued. PDF preparation failed — use Retry PDF below with the shown code.", "प्रमाणपत्र जारी हुआ। PDF तैयार नहीं हुआ — नीचे दिए गए कोड से पुनः प्रयास करें।"));
+      await load();
+      return true;
+    }
     setSuccess(okMsg);
     await load();
     return true;
@@ -142,10 +148,27 @@ export default function CertificatesPage() {
                 <td className="px-4 py-3">
                   {c.pdf_status === "ready" ? (
                     <a href={`/api/v1/staff/certificates/${encodeURIComponent(c.id)}/pdf`} target="_blank" rel="noopener noreferrer" className="text-xs font-bold underline text-[#183451]">
-                      {t("Open A4 PDF", "PDF खोलें")}
+                      {c.revoked_at ? t("Open original (REVOKED)", "मूल खोलें (रद्द)") : t("Open A4 PDF", "PDF खोलें")}
                     </a>
                   ) : (
-                    <span className="text-xs text-red-700">{c.pdf_status} {c.pdf_error ? `(${c.pdf_error})` : ""}</span>
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-red-700">{t("Certificate issued. PDF preparation failed", "प्रमाणपत्र जारी। PDF तैयार नहीं हुआ")} {c.pdf_error ? `(${c.pdf_error})` : ""}</span>
+                      <div className="flex flex-wrap gap-1.5 items-center">
+                        <input
+                          value={retryCode[c.id] || ""}
+                          onChange={(e) => setRetryCode((p) => ({ ...p, [c.id]: e.target.value }))}
+                          placeholder={t("Original 48-char code", "मूल 48-अक्षर कोड")}
+                          className="min-h-[34px] w-44 rounded-lg border border-slate-300 px-2 font-mono text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void post({ action: "retry_pdf", certificateId: c.id, verificationCode: retryCode[c.id] || "" }, t("Certificate PDF ready.", "प्रमाणपत्र PDF तैयार है।")).then((ok) => ok && setRetryCode((p) => ({ ...p, [c.id]: "" })))}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-amber-600 text-white text-xs font-bold"
+                        >
+                          {t("Retry PDF", "PDF पुनः बनाएँ")}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </td>
                 <td className="px-4 py-3">

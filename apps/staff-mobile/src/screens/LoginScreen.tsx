@@ -1,0 +1,93 @@
+import React, { useState } from "react";
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { SCHOOL_IDENTITY_DEFAULT, SKP_COLORS, SKP_RADIUS, SKP_SPACING, tr } from "@skp/design";
+import { APP_CONFIG } from "../config";
+import { useStaff } from "../context/StaffContext";
+import { Badge, Banner, Card, PrimaryButton, uiStyles } from "../components/Ui";
+
+export function LoginScreen() {
+  const { locale, toggleLocale, signIn, authError } = useStaff();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const handleLogin = async () => {
+    setErr(null);
+    if (!email.trim() || !password) {
+      setErr(tr(locale, "Enter your staff email and password.", "स्टाफ़ ईमेल और पासवर्ड दर्ज करें।"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await signIn(email, password);
+      if (!res.ok) setErr(res.message || tr(locale, "Sign in failed.", "साइन इन विफल।"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView style={uiStyles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.hero}>
+          <Image source={require("../../assets/splash-icon.png")} style={styles.logo} accessibilityLabel="SKP School crest" />
+          <Text style={styles.title}>{SCHOOL_IDENTITY_DEFAULT.name}</Text>
+          <Text style={styles.subtitle}>{tr(locale, "SKP Staff — Teachers, Management & Field", "SKP स्टाफ़ — शिक्षक, प्रबंधन एवं विभाग")}</Text>
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+            {APP_CONFIG.isStaging && <Badge label="STAGING BUILD" state="pending" />}
+            <PrimaryButton tone="ghost" title={locale === "en" ? "हिन्दी" : "EN"} onPress={toggleLocale} />
+          </View>
+        </View>
+
+        <Card>
+          <Text style={uiStyles.h2}>{tr(locale, "Staff Sign In", "स्टाफ़ साइन इन")}</Text>
+          <Text style={uiStyles.muted}>
+            {tr(
+              locale,
+              "Roles, branch scope, and MFA (AAL2) are verified strictly by the school server. Local device unlock never grants privileges.",
+              "भूमिकाएँ और MFA (AAL2) सर्वर द्वारा सत्यापित होते हैं।"
+            )}
+          </Text>
+          {(err || authError) && <Banner tone="error" text={err || authError || ""} />}
+
+          <Text style={styles.label}>{tr(locale, "Email", "ईमेल")}</Text>
+          <TextInput
+            autoCapitalize="none"
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+            placeholder="staff@skpsps.in"
+            style={styles.input}
+          />
+          <Text style={styles.label}>{tr(locale, "Password", "पासवर्ड")}</Text>
+          <TextInput secureTextEntry value={password} onChangeText={setPassword} placeholder="••••••••" style={styles.input} />
+          <PrimaryButton
+            title={busy ? tr(locale, "Signing in...", "साइन इन हो रहा है...") : tr(locale, "Sign in", "साइन इन")}
+            onPress={() => void handleLogin()}
+            disabled={busy}
+          />
+        </Card>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: SKP_SPACING.lg, gap: SKP_SPACING.lg, paddingBottom: 40 },
+  hero: { alignItems: "center", paddingTop: 20, gap: 6 },
+  logo: { width: 88, height: 88, borderRadius: 44 },
+  title: { fontSize: 22, fontWeight: "800", color: SKP_COLORS.navy, textAlign: "center" },
+  subtitle: { fontSize: 14, color: SKP_COLORS.muted, textAlign: "center" },
+  label: { fontSize: 13, fontWeight: "600", color: SKP_COLORS.navy },
+  input: {
+    minHeight: SKP_SPACING.touchMin,
+    borderWidth: 1,
+    borderColor: SKP_COLORS.border,
+    borderRadius: SKP_RADIUS.md,
+    paddingHorizontal: 12,
+    fontSize: 15,
+    backgroundColor: "#FFFFFF",
+    color: SKP_COLORS.ink,
+  },
+});

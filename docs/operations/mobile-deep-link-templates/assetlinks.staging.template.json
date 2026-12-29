@@ -1,0 +1,18 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.skpsps.family.staging",
+      "sha256_cert_fingerprints": ["REPLACE_WITH_INTERNAL_SIGNING_CERT_SHA256_COLON_HEX"]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.skpsps.staff.staging",
+      "sha256_cert_fingerprints": ["REPLACE_WITH_INTERNAL_SIGNING_CERT_SHA256_COLON_HEX"]
+    }
+  }
+]

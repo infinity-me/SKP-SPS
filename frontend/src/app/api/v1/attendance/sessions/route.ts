@@ -30,6 +30,9 @@ const AttendanceActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save_draft"),
     sessionId: z.string().uuid(),
+    expectedVersion: z.number().int().positive(),
+    expectedRosterRevision: z.string().regex(/^[a-f0-9]{64}$/i),
+    operationId: z.string().trim().min(8).max(160),
     entries: z.array(
       z.object({
         enrolmentId: z.string().uuid(),
@@ -41,7 +44,9 @@ const AttendanceActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("finalise"),
     sessionId: z.string().uuid(),
-    expectedVersion: z.number().int().positive().optional(),
+    expectedVersion: z.number().int().positive(),
+    expectedRosterRevision: z.string().regex(/^[a-f0-9]{64}$/i),
+    operationId: z.string().trim().min(8).max(160),
     entries: z.array(
       z.object({
         enrolmentId: z.string().uuid(),
@@ -139,7 +144,7 @@ export async function GET(request: NextRequest) {
   let sessQ = admin.from("attendance_sessions").select("*").eq("school_id", guard.schoolId).eq("section_id", sectionId).eq("session_date", sessionDate);
   sessQ = periodParam ? sessQ.eq("period", Number(periodParam)) : sessQ.is("period", null);
 
-  const [sessR, rosterR, polR] = await Promise.all([
+  const [sessR, rosterR, polR, revR] = await Promise.all([
     sessQ.maybeSingle(),
     admin
       .from("enrolments")
@@ -151,6 +156,7 @@ export async function GET(request: NextRequest) {
       .or(`effective_to.is.null,effective_to.gte.${sessionDate}`)
       .order("roll_no", { ascending: true }),
     db.from("academic_policies").select("rules").eq("school_id", guard.schoolId).eq("kind", "attendance").eq("status", "approved").order("effective_from", { ascending: false }).limit(1).maybeSingle(),
+    admin.rpc("academics_roster_revision", { p_school_id: guard.schoolId, p_section_id: sectionId, p_session_date: sessionDate }),
   ]);
 
   const entries = sessR.data
@@ -171,6 +177,7 @@ export async function GET(request: NextRequest) {
       requestId: guard.requestId,
       sections: Array.from(secMap.values()),
       session: sessR.data ?? null,
+      rosterRevision: typeof revR.data === "string" ? revR.data : null,
       roster: rosterR.data ?? [],
       entries,
       corrections,
@@ -216,8 +223,14 @@ export async function POST(request: NextRequest) {
     let existingQ = admin.from("attendance_sessions").select("*").eq("school_id", guard.schoolId).eq("section_id", d.sectionId).eq("session_date", d.sessionDate);
     existingQ = d.period ? existingQ.eq("period", d.period) : existingQ.is("period", null);
     const { data: existing } = await existingQ.maybeSingle();
+    const { data: revData } = await admin.rpc("academics_roster_revision", {
+      p_school_id: guard.schoolId,
+      p_section_id: d.sectionId,
+      p_session_date: d.sessionDate,
+    });
+    const rosterRevision = typeof revData === "string" ? revData : null;
     if (existing) {
-      return privateJson({ success: true, requestId: guard.requestId, session: existing, existed: true }, 200, guard.requestId, guard.routeCtx);
+      return privateJson({ success: true, requestId: guard.requestId, session: existing, rosterRevision, existed: true }, 200, guard.requestId, guard.routeCtx);
     }
     const { data, error } = await admin.from("attendance_sessions").insert({
       school_id: guard.schoolId, section_id: d.sectionId, session_date: d.sessionDate,
@@ -225,38 +238,91 @@ export async function POST(request: NextRequest) {
       attendance_mode: d.attendanceMode, state: "draft",
     }).select("*").single();
     if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, session: data }, 201, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, session: data, rosterRevision }, 201, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "save_draft") {
-    const { data: sess } = await admin.from("attendance_sessions").select("*").eq("school_id", guard.schoolId).eq("id", d.sessionId).maybeSingle();
-    if (!sess) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Attendance register not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-    if (sess.state !== "draft") return privateJson(errorEnvelope({ code: "INVALID_STATE", message: "Finalised registers require a logged correction.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    if (!canCorrect) {
-      const ok = await isTeacherAuthorizedForSectionDate(admin, {
-        schoolId: guard.schoolId, teacherProfileId: actor, sectionId: sess.section_id, onDate: sess.session_date, subjectId: sess.subject_id,
-      });
-      if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to this class.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    // P8-00.3: Atomic versioned draft save — rejects stale version, roster drift & conflicting operationId!
+    const { data, error } = await db.rpc("academics_save_attendance_draft_v2", {
+      p_school_id: guard.schoolId,
+      p_session_id: d.sessionId,
+      p_expected_version: d.expectedVersion,
+      p_expected_roster_revision: d.expectedRosterRevision,
+      p_operation_id: d.operationId,
+      p_entries: d.entries,
+    });
+    if (error) {
+      const m = mapAcademicsError(error);
+      const isConflict = String(error.message || "").includes("OPERATION_ID_CONFLICT");
+      return privateJson(
+        errorEnvelope({ code: isConflict ? "OPERATION_ID_CONFLICT" : m.code, message: isConflict ? "This operation key was already used with different attendance entries." : m.message, requestId: guard.requestId }),
+        isConflict ? 409 : m.status,
+        guard.requestId,
+        guard.routeCtx
+      );
     }
-    const rows = d.entries.map((e) => ({
-      school_id: guard.schoolId, session_id: sess.id, enrolment_id: e.enrolmentId,
-      status: e.status, marked_by: actor, reason: e.reason ?? null, updated_at: new Date().toISOString(),
-    }));
-    const { error } = await admin.from("attendance_entries").upsert(rows, { onConflict: "school_id,session_id,enrolment_id" });
-    if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, savedCount: rows.length }, 200, guard.requestId, guard.routeCtx);
+    if (data && data.ok === false) {
+      return privateJson(
+        {
+          success: false,
+          code: String(data.code || "CONFLICT"),
+          message:
+            data.code === "ROSTER_CHANGED"
+              ? "The class roster changed after you opened this register. Refresh and review affected students."
+              : data.code === "STALE_VERSION"
+                ? "Another teacher updated this draft register. Refresh and review their changes before saving."
+                : "Register is no longer editable as a draft.",
+          conflict: data,
+          requestId: guard.requestId,
+        },
+        409,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    return privateJson({ success: true, requestId: guard.requestId, ...data }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "finalise") {
-    // Runs atomic authenticated RPC (checks assignment/substitute, completeness, idempotency, single absence alert!)
-    const { data, error } = await db.rpc("academics_finalise_attendance", {
+    // P8-00.3: Atomic versioned finalisation (assignment, roster, version, operationId, single absence alert!)
+    const { data, error } = await db.rpc("academics_finalise_attendance_v2", {
       p_school_id: guard.schoolId,
       p_session_id: d.sessionId,
-      p_expected_version: d.expectedVersion ?? null,
+      p_expected_version: d.expectedVersion,
+      p_expected_roster_revision: d.expectedRosterRevision,
+      p_operation_id: d.operationId,
       p_entries: d.entries,
     });
-    if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, result: data }, 200, guard.requestId, guard.routeCtx);
+    if (error) {
+      const m = mapAcademicsError(error);
+      const isConflict = String(error.message || "").includes("OPERATION_ID_CONFLICT");
+      return privateJson(
+        errorEnvelope({ code: isConflict ? "OPERATION_ID_CONFLICT" : m.code, message: isConflict ? "This operation key was already used with different attendance entries." : m.message, requestId: guard.requestId }),
+        isConflict ? 409 : m.status,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    if (data && data.ok === false) {
+      return privateJson(
+        {
+          success: false,
+          code: String(data.code || "CONFLICT"),
+          message:
+            data.code === "ROSTER_CHANGED"
+              ? "The class roster changed. Refresh and verify every pupil before finalising."
+              : data.code === "STALE_VERSION"
+                ? "Another update occurred first. Refresh and review the latest register before finalising."
+                : "This register has already been finalised.",
+          conflict: data,
+          requestId: guard.requestId,
+        },
+        409,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    return privateJson({ success: true, requestId: guard.requestId, result: data, version: data?.version, rosterRevision: data?.rosterRevision }, 200, guard.requestId, guard.routeCtx);
   }
 
   // correct finalised entry (atomic authenticated RPC + correction history + guardian alert!)

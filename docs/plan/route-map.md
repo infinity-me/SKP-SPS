@@ -203,3 +203,14 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 | Staff Self-Service Payslips | `/teacher/self` | Own released payslips only (`payroll.read_self`, `slip_released=true`) |
 | Minimal Public Certificate Verifier | `/verify-certificate` | Public; opaque-code SHA-256 lookup showing status/type/issuedOn/revokedOn ONLY (zero name/DOB/phone/ID/PDF leak) |
 | Phase 7 Closeout APIs (18 routes) | `/api/v1/staff/{flags,front-office,hr,payroll,library,transport,inventory,hostel,health,counselling,certificates,activities,complaints}`, **`GET /api/v1/staff/certificates/[id]/pdf`**, `/api/v1/staff/store` (R6 ledger-only; `DIRECT_STOCK_EDIT_REMOVED`), `/api/v1/management/academics` (incl. `?export=summary_csv`), `/api/v1/me/departments` (`requiresChildSelection` + explicit module scopes, zero raw storage keys), `/api/v1/public/verify-certificate` | Private APIs return `401 private, no-store` anon; `/api/v1/staff/certificates/[id]/pdf` streams pure-JS `pdf-lib` + vector `QRCode.create()` A4 PDF (`no-store`); legacy `staff/admissions` & `admissions/status` fixed to `application_offers` / `offered_at` (R1) |
+
+## Phase 8 Shared Mobile Contracts & Native Routes (`phase8/family-staff-mobile`)
+
+| Surface | Route / Package | Auth / Notes |
+| :--- | :--- | :--- |
+| Capabilities Endpoint | `GET /api/v1/mobile/capabilities` | Cookie or pure `Bearer` JWT (`400 AMBIGUOUS_CREDENTIALS` on mixed); returns contract `2026.12.1`, authoritative 24-role permissions, live flags, school identity, `pushDeliveryEnabled: false` |
+| Devices & Push Opt-In | `GET / POST / DELETE /api/v1/me/devices` | Cookie or pure `Bearer`; SHA-256 hashed device keys; zero real push sends |
+| Canonical Child Selection (`P8-00.1`) | `/api/v1/me/departments`, `/api/v1/me/invoices` | Canonical `studentId` (`childId` alias); duplicates/conflicts rejected `422`; multi-child returns `requiresChildSelection: true` (zero fallback to sibling `[0]`) |
+| Strict Certificate PDF (`P8-00.2`) | `GET /api/v1/staff/certificates/[id]/pdf` | Exact `"certificates"` scope only (removed `academic` fallback); Devanagari font loaded; `retry_pdf` blocks overwriting `ready` PDFs (`409`) |
+| Versioned Attendance (`P8-00.3`) | `GET / POST /api/v1/attendance/sessions` | Returns `rosterRevision`; `save_draft` & `finalise` require `expectedVersion`, `expectedRosterRevision`, `operationId` via `v2` atomic RPCs (`409` on conflict) |
+| Native Apps (Expo SDK 54) | `apps/family-mobile` (`in.skpsps.family.staging`), `apps/staff-mobile` (`in.skpsps.staff.staging`) | Pure Bearer transport, Keychain/Keystore session, `ScopedSubjectCache`, `AttendanceDraftQueue` (offline draft only; finalise online only) |

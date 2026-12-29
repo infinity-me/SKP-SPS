@@ -3,17 +3,18 @@ import contracts from "../../../../../../../../../packages/contracts/src/index.j
 import { createSupabaseRouteClient } from "@/lib/supabase/server";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { resolveAuthorizedChildren, resolveServerIdentity } from "@/lib/auth/identity";
-import { getOpsAdminClient } from "@/server/operations/db";
+import { getOpsAdminClient, isDepartmentEnabled } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
 const { createRequestId, errorEnvelope } = contracts;
 
 /**
- * R5 / D19 / D27: Authenticated private certificate PDF download stream.
+ * P8-00.2 / R5 / D19 / D27: Authenticated private certificate PDF download stream.
  * - Never exposes raw Storage URLs or bucket keys.
- * - Re-checks LIVE staff capability (`certificates.read`/`approve`/`revoke`) OR own-student OR
- *   active non-revoked guardian link with `certificates`/`academic` scope!
+ * - For guardians: requires the EXACT active `certificates` grant (NO `academic` fallback!).
+ * - Verifies department state (`certificates_enabled`) for non-staff family downloads.
+ * - Marks revoked originals clearly via `X-Certificate-Status: revoked` without overwriting historical bytes.
  */
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 
   const { data: cert } = await admin
     .from("issued_certificates")
-    .select("id, school_id, student_id, serial_no, pdf_status, pdf_object_key")
+    .select("id, school_id, student_id, serial_no, pdf_status, pdf_object_key, revoked_at")
     .eq("id", id)
     .maybeSingle();
 
@@ -51,6 +52,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 
   let isFamilyAllowed = false;
   if (!isStaff) {
+    const certEnabled = await isDepartmentEnabled(admin, cert.school_id, "certificates_enabled");
+    if (!certEnabled) {
+      return privateJson(errorEnvelope({ code: "DEPARTMENT_DISABLED", message: "Certificates are not currently active for this school.", requestId }), 403, requestId, routeCtx);
+    }
     const { data: ownStu } = await admin
       .from("students")
       .select("id")
@@ -62,12 +67,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       isFamilyAllowed = true;
     } else {
       const children = await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id);
+      // P8-00.2: STRICT `certificates` scope — `academic` alone NEVER grants certificate PDF access!
       isFamilyAllowed = children.some(
         (c) =>
           c.schoolId === cert.school_id &&
           c.studentId === cert.student_id &&
           Array.isArray(c.scopes) &&
-          (c.scopes.includes("certificates") || c.scopes.includes("academic"))
+          c.scopes.includes("certificates")
       );
     }
   }
@@ -85,13 +91,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     return privateJson(errorEnvelope({ code: "DOWNLOAD_FAILED", message: "Could not read certificate PDF from private storage.", requestId }), 502, requestId, routeCtx);
   }
   const ab = await blob.arrayBuffer();
+  const safeSerial = String(cert.serial_no || "certificate").replace(/[^a-zA-Z0-9._-]/g, "_");
   return new Response(ab, {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${String(cert.serial_no).replace(/[^A-Za-z0-9\-_]/g, "")}.pdf"`,
+      "Content-Disposition": `inline; filename="${safeSerial}${cert.revoked_at ? "_REVOKED" : ""}.pdf"`,
       "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Certificate-Status": cert.revoked_at ? "revoked" : "valid",
       "X-Robots-Tag": "noindex, nofollow",
+      "X-Request-Id": requestId,
     },
   });
 }

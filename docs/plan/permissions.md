@@ -49,6 +49,10 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
   - **R4 (Family Module Scopes):** `evaluateFamilyModuleAccess` is strictly default-DENY per explicit scope (`library`, `transport`, `certificates`, `activities`, `health_summary` — general `academic` no longer implies department access). Multiple linked children return `requiresChildSelection: true` with zero silent fallback to sibling `[0]`. `students_select_scoped` (§9) allows module-scoped guardians to resolve the linked child row without exposing out-of-scope module rows.
   - **R5 (Approval & Certificate Integrity):** `allowSelfDemo` bypass permanently removed from runtime code; `p7_decide_approval_atomic` checks active `approval_policies` (or unexpired `delegations` inheriting grantor's active policy — fail-closed `NO_APPROVAL_POLICY`), actor SoD, and optimistic `version`.
   - **R6 (Store Rights):** `/api/v1/staff/store` replaced `settings.manage` and direct `stockQty` patch (`DIRECT_STOCK_EDIT_REMOVED`) with `store.manage` / `inventory.move` / `inventory.adjust` backed by `p7_store_product_adjust_stock` & `p7_store_order_{reserve,fulfil,cancel}_v2` (`storekeeper` authorized, `admin` denied `403`).
+- **Phase 8 Mobile Contract Hardening (`P8-00.1..P8-00.4`):**
+  - **Dual Transport Guard:** Pure `Authorization: Bearer <jwt>` skips cookie CSRF checks and verifies JWT + MFA AAL level via `supabase.auth.getUser(jwt)` and `mfa.getAuthenticatorAssuranceLevel(jwt)`. Mixed Cookie + Bearer fails closed (`400 AMBIGUOUS_CREDENTIALS`); malformed tokens fail closed (`401 INVALID_BEARER_TOKEN`).
+  - **Strict Certificate Scope:** `GET /api/v1/staff/certificates/[id]/pdf` removed `|| academic` fallback — guardians must hold the explicit `"certificates"` grant and `certificates_enabled` must be active.
+  - **Canonical Role Contract:** `packages/contracts/src/mobile.js` covers all `24` authoritative DB role codes (legacy 4-role `contracts/index.js` isolated untouched).
 
 ## Phase 6 RBAC Expansion (`000024` — `22` Roles / `72` Permissions / `183` Grants)
 

@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
+import mobileContracts from "../../../../../../../packages/contracts/src/mobile.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { getOpsAdminClient, isDepartmentEnabled, requireFamilyApi } from "@/server/operations/db";
@@ -7,11 +8,13 @@ import { getOpsAdminClient, isDepartmentEnabled, requireFamilyApi } from "@/serv
 export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
+const { parseChildSelectionFromSearchParams, parseChildSelectionFromBody, resolveSubjectSelection } = mobileContracts;
 const { evaluateFamilyModuleAccess } = opsDomain;
 
 /**
- * R4 + P7-N Unified Family Department Summary Endpoint.
- * - Requires EXPLICIT `childId` when guardian has >1 eligible child (ZERO silent sibling[0] fallback!).
+ * P8-00.1 + R4 + P7-N Unified Family Department Summary Endpoint.
+ * - Canonical param: `studentId` (`childId` kept as documented alias; conflicting/malformed -> 422!).
+ * - Requires EXPLICIT selection when guardian has >1 eligible child (ZERO silent sibling[0] fallback!).
  * - Applies default-DENY action-specific scopes per module (`evaluateFamilyModuleAccess`).
  * - Returns explicit `moduleErrors` (`unavailable` vs empty `[]`).
  * - Zero clinical or counselling private notes ever exposed.
@@ -29,51 +32,62 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const requestedChildId = request.nextUrl.searchParams.get("childId");
-  let targetStudentId: string | null = null;
-  let targetSchoolId: string | null = null;
-  let isOwnStudent = false;
-  let activeScopes: string[] = [];
+  const parsedParam = parseChildSelectionFromSearchParams(request.nextUrl.searchParams, { allowWebAlias: true });
+  if (!parsedParam.ok) {
+    return privateJson(
+      errorEnvelope({ code: parsedParam.code, message: parsedParam.message, requestId: ctx.requestId }),
+      parsedParam.status,
+      ctx.requestId,
+      ctx.routeCtx
+    );
+  }
 
-  if (requestedChildId) {
-    if (ctx.ownStudent?.studentId === requestedChildId) {
-      targetStudentId = ctx.ownStudent.studentId;
-      targetSchoolId = ctx.ownStudent.schoolId;
-      isOwnStudent = true;
-    } else {
-      const match = ctx.linkedChildren.find((ch) => ch.studentId === requestedChildId);
-      if (!match) {
-        return privateJson(
-          errorEnvelope({
-            code: "CHILD_ACCESS_DENIED",
-            message: "You do not have active permission to view this child's records.",
-            requestId: ctx.requestId,
-          }),
-          403,
-          ctx.requestId,
-          ctx.routeCtx
-        );
-      }
-      targetStudentId = match.studentId;
-      targetSchoolId = match.schoolId;
-      activeScopes = Array.isArray(match.scopes) ? match.scopes : [];
+  const eligible: Array<{ studentId: string; schoolId: string; fullName: string; admissionNo: string; isOwnStudent: boolean; scopes: string[] }> = [];
+  if (ctx.ownStudent) {
+    eligible.push({
+      studentId: ctx.ownStudent.studentId,
+      schoolId: ctx.ownStudent.schoolId,
+      fullName: ctx.ownStudent.fullName,
+      admissionNo: ctx.ownStudent.admissionNo,
+      isOwnStudent: true,
+      scopes: [],
+    });
+  }
+  for (const ch of ctx.linkedChildren) {
+    if (!eligible.some((e) => e.studentId === ch.studentId)) {
+      eligible.push({
+        studentId: ch.studentId,
+        schoolId: ch.schoolId,
+        fullName: ch.fullName,
+        admissionNo: ch.admissionNo,
+        isOwnStudent: false,
+        scopes: Array.isArray(ch.scopes) ? ch.scopes : [],
+      });
     }
-  } else if (ctx.ownStudent) {
-    targetStudentId = ctx.ownStudent.studentId;
-    targetSchoolId = ctx.ownStudent.schoolId;
-    isOwnStudent = true;
-  } else if (ctx.linkedChildren.length === 1) {
-    targetStudentId = ctx.linkedChildren[0].studentId;
-    targetSchoolId = ctx.linkedChildren[0].schoolId;
-    activeScopes = Array.isArray(ctx.linkedChildren[0].scopes) ? ctx.linkedChildren[0].scopes : [];
-  } else if (ctx.linkedChildren.length > 1) {
-    // R4: Require explicit selection — NEVER silently default to sibling[0]!
+  }
+
+  const sel = resolveSubjectSelection({
+    eligibleStudents: eligible,
+    requestedStudentId: parsedParam.studentId,
+    allowAutoSingle: true,
+  });
+
+  if (!sel.ok) {
+    return privateJson(
+      errorEnvelope({ code: sel.code, message: sel.message, requestId: ctx.requestId }),
+      sel.status,
+      ctx.requestId,
+      ctx.routeCtx
+    );
+  }
+
+  if (sel.status === "requires_selection") {
     return privateJson(
       {
         success: true,
         requestId: ctx.requestId,
         requiresChildSelection: true,
-        children: ctx.linkedChildren.map((ch) => ({
+        children: eligible.map((ch) => ({
           studentId: ch.studentId,
           fullName: ch.fullName,
           admissionNo: ch.admissionNo,
@@ -88,6 +102,11 @@ export async function GET(request: NextRequest) {
       ctx.routeCtx
     );
   }
+
+  const targetStudentId = sel.student?.studentId ?? null;
+  const targetSchoolId = sel.student?.schoolId ?? null;
+  const isOwnStudent = sel.student?.isOwnStudent ?? false;
+  const activeScopes = sel.student?.scopes ?? [];
 
   if (!targetStudentId || !targetSchoolId) {
     return privateJson(
@@ -221,27 +240,37 @@ export async function POST(request: NextRequest) {
   const admin = getOpsAdminClient();
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: ctx.requestId }), 503, ctx.requestId, ctx.routeCtx);
 
-  const body = (await request.json().catch(() => null)) as { action?: string; childId?: string; certificateType?: string; purpose?: string } | null;
+  const body = (await request.json().catch(() => null)) as { action?: string; studentId?: string; childId?: string; certificateType?: string; purpose?: string } | null;
   if (body?.action !== "request_certificate") {
     return privateJson(errorEnvelope({ code: "INVALID_ACTION", message: "Unsupported request.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
   }
 
-  const reqChildId = body.childId || "";
+  const parsedBody = parseChildSelectionFromBody(body);
+  if (!parsedBody.ok) {
+    return privateJson(errorEnvelope({ code: parsedBody.code, message: parsedBody.message, requestId: ctx.requestId }), parsedBody.status, ctx.requestId, ctx.routeCtx);
+  }
+  const reqChildId = parsedBody.studentId || "";
   let targetStudentId: string | null = null;
   let targetSchoolId: string | null = null;
   let isOwn = false;
   let scopes: string[] = [];
 
-  if (ctx.ownStudent?.studentId === reqChildId || (!reqChildId && ctx.ownStudent)) {
+  if (reqChildId && ctx.ownStudent?.studentId.toLowerCase() === reqChildId) {
     targetStudentId = ctx.ownStudent.studentId;
     targetSchoolId = ctx.ownStudent.schoolId;
     isOwn = true;
-  } else {
-    const ch = ctx.linkedChildren.find((c) => c.studentId === reqChildId);
+  } else if (reqChildId) {
+    const ch = ctx.linkedChildren.find((c) => c.studentId.toLowerCase() === reqChildId);
     if (!ch) return privateJson(errorEnvelope({ code: "CHILD_ACCESS_DENIED", message: "You do not have permission for this child.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
     targetStudentId = ch.studentId;
     targetSchoolId = ch.schoolId;
     scopes = Array.isArray(ch.scopes) ? ch.scopes : [];
+  } else if (ctx.ownStudent && ctx.linkedChildren.length === 0) {
+    targetStudentId = ctx.ownStudent.studentId;
+    targetSchoolId = ctx.ownStudent.schoolId;
+    isOwn = true;
+  } else {
+    return privateJson(errorEnvelope({ code: "STUDENT_SELECTION_REQUIRED", message: "Select the student before submitting a certificate request.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
   }
 
   const certOn = await isDepartmentEnabled(admin, targetSchoolId, "certificates_enabled");

@@ -38,6 +38,7 @@ export default function FamilyFeesPage() {
   const [liveEnabled, setLiveEnabled] = useState(false);
 
   const [students, setStudents] = useState<StudentOpt[]>([]);
+  const [requiresChildSelection, setRequiresChildSelection] = useState(false);
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
   const [summary, setSummary] = useState<{ dueNowPaise: number; awaitingVerificationPaise: number; confirmedPaidPaise: number; creditAvailablePaise: number } | null>(null);
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
@@ -92,6 +93,7 @@ export default function FamilyFeesPage() {
       }
       setLiveEnabled(Boolean(data.liveFinanceEnabled));
       setStudents(data.students ?? []);
+      setRequiresChildSelection(Boolean(data.requiresChildSelection));
       setSelectedStudentId(data.selectedStudentId || "");
       setSummary(data.summary ?? null);
       setInvoices(data.invoices ?? []);
@@ -270,11 +272,18 @@ export default function FamilyFeesPage() {
               onChange={(e) => loadForStudent(e.target.value)}
               className="mt-1 min-h-[44px] w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3"
             >
+              <option value="">{t("Choose a child...", "बच्चा चुनें...")}</option>
               {students.map((s) => (
                 <option key={s.studentId} value={s.studentId}>{s.fullName} ({s.admissionNo})</option>
               ))}
             </select>
           </label>
+        )}
+
+        {!loading && !error && requiresChildSelection && (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 print:hidden">
+            {t("Select a child above to view their fee balance and receipts. No child is selected automatically.", "शुल्क विवरण व रसीद देखने के लिए ऊपर से बच्चा चुनें। कोई भी बच्चा अपने आप नहीं चुना जाता।")}
+          </div>
         )}
 
         {error && (
