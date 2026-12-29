@@ -15,6 +15,7 @@ const { isFeeHeadEligibleForPeriod, normalizeOccurrenceCode } = financeDomain;
 const PlanActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create_plan"),
+    branchId: z.string().uuid().optional().nullable(),
     academicYearId: z.string().uuid(),
     classId: z.string().uuid(),
     label: z.string().trim().min(2).max(120),
@@ -159,6 +160,7 @@ export async function POST(request: NextRequest) {
       .from("fee_plans")
       .insert({
         school_id: guard.schoolId,
+        branch_id: d.branchId ?? null,
         academic_year_id: d.academicYearId,
         class_id: d.classId,
         label: d.label,
@@ -230,7 +232,7 @@ export async function POST(request: NextRequest) {
   const { data: plan, error: fpErr } = await admin
     .from("fee_plans")
     .select(
-      "id, academic_year_id, class_id, label, status, effective_from, effective_until, fee_plan_items(fee_head, occurrence_code, frequency, billing_months, amount_paise, due_note, effective_from, effective_until)"
+      "id, branch_id, academic_year_id, class_id, applicable_group, label, status, effective_from, effective_until, fee_plan_items(fee_head, occurrence_code, frequency, billing_months, amount_paise, due_note, effective_from, effective_until)"
     )
     .eq("school_id", guard.schoolId)
     .eq("id", d.feePlanId)
@@ -253,14 +255,47 @@ export async function POST(request: NextRequest) {
   const monthStart = `${d.billingMonth}-01`;
   const monthEnd = `${d.billingMonth}-${String(new Date(Date.UTC(yr, mo, 0)).getUTCDate()).padStart(2, "0")}`;
 
-  // Fetch enrolments active during the billing month (mid-session leavers excluded cleanly!)
-  const { data: enrolments } = await admin
+  // F-E: Fetch enrolments scoped by branch (when plan specifies one) active during the billing month
+  let enrolQ = admin
     .from("enrolments")
-    .select("student_id, effective_from, effective_to, status, students(full_name, admission_no, status)")
+    .select("student_id, branch_id, effective_from, effective_to, status, students(full_name, admission_no, status)")
     .eq("school_id", guard.schoolId)
     .eq("academic_year_id", plan.academic_year_id)
     .eq("class_id", plan.class_id)
     .lte("effective_from", monthEnd);
+  if (plan.branch_id) enrolQ = enrolQ.eq("branch_id", plan.branch_id);
+  const { data: enrolments } = await enrolQ;
+
+  // F-E: Resolve optional applicable_group strictly from student_group_memberships (NEVER fall back to all pupils!)
+  const applicableGroup = (plan.applicable_group || "all").trim();
+  let groupAllowedStudents: Set<string> | null = null;
+  if (applicableGroup !== "all") {
+    let grpQ = admin
+      .from("student_group_memberships")
+      .select("student_id, effective_from, effective_to, status")
+      .eq("school_id", guard.schoolId)
+      .eq("academic_year_id", plan.academic_year_id)
+      .eq("group_code", applicableGroup);
+    if (plan.branch_id) grpQ = grpQ.eq("branch_id", plan.branch_id);
+    const { data: grpRows, error: grpErr } = await grpQ;
+    if (grpErr || !grpRows || grpRows.length === 0) {
+      return privateJson(
+        errorEnvelope({
+          code: "UNRESOLVED_APPLICABLE_GROUP",
+          message: `Optional fee group "${applicableGroup}" has no configured pupil memberships for this school year. Add eligible pupils before billing.`,
+          requestId: guard.requestId,
+        }),
+        422,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    groupAllowedStudents = new Set(
+      grpRows
+        .filter((g) => g.status === "active" && g.effective_from <= monthEnd && (!g.effective_to || g.effective_to >= monthStart))
+        .map((g) => g.student_id)
+    );
+  }
 
   const activeByStudent = new Map<string, { fullName: string; admissionNo: string; eligible: boolean; excludeReason: string | null }>();
   for (const e of (enrolments ?? []) as unknown as Array<{
@@ -286,6 +321,15 @@ export async function POST(request: NextRequest) {
         admissionNo: st?.admission_no || "",
         eligible: false,
         excludeReason: `enrolment_${e.status}`,
+      });
+      continue;
+    }
+    if (groupAllowedStudents !== null && !groupAllowedStudents.has(e.student_id)) {
+      activeByStudent.set(e.student_id, {
+        fullName: st?.full_name || "Student",
+        admissionNo: st?.admission_no || "",
+        eligible: false,
+        excludeReason: `not_in_group:${applicableGroup}`,
       });
       continue;
     }

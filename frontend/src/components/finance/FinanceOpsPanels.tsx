@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import { Printer } from "lucide-react";
 import { useOfficeLocale } from "@/components/office/LocaleContext";
-import { formatINR } from "@/lib/finance/format";
+import { formatINR, parseInrInputToPaise } from "@/lib/finance/format";
 
 export interface OpsSelectors {
   academicYears: Array<{ id: string; code: string; is_active: boolean }>;
@@ -52,7 +52,7 @@ export interface OpsFullPayload {
     unmatchedCreditsCount: number;
     budgetVariance: Array<{ id: string; budget_head: string; label: string; allocated_paise: number; paid_paise: number; remaining_paise: number }>;
   };
-  cashSessions: Array<{ id: string; session_date: string; opening_paise: number; expected_closing_paise: number; counted_closing_paise: number | null; variance_paise: number | null; variance_note: string | null; status: string }>;
+  cashSessions: Array<{ id: string; session_date: string; opening_paise: number; expected_closing_paise: number; counted_closing_paise: number | null; variance_paise: number | null; variance_note: string | null; status: string; version?: number }>;
   cashBankDeposits: Array<{ id: string; deposit_date: string; amount_paise: number; bank_slip_ref_masked: string; status: string; note: string | null }>;
   openingBalances: Array<{ id: string; effective_date: string; opening_cash_paise: number; opening_bank_paise: number; reason: string; status: string }>;
   cheques: Array<{ id: string; cheque_number_masked: string; bank_name: string; cheque_date: string; amount_paise: number; status: string; receipt_id: string | null; bounce_reason: string | null }>;
@@ -77,12 +77,6 @@ function debtorLabel(d: OpsSelectors["debtors"][number]): string {
   return st ? `${st.full_name} (${st.admission_no})` : "Student account";
 }
 
-function toPaise(rupeesStr: string): number {
-  const n = Number(rupeesStr);
-  if (!Number.isFinite(n) || n < 0) return -1;
-  return Math.round(n * 100);
-}
-
 /**
  * C3: Complete task-focused school office finance screens using ONLY human-readable selectors.
  * ZERO UUID inputs, ZERO JSON inputs, ZERO SQL date expressions.
@@ -90,17 +84,18 @@ function toPaise(rupeesStr: string): number {
 export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
   const { t } = useOfficeLocale();
   const [section, setSection] = useState<"cash" | "cheques" | "corrections" | "refunds" | "expenses" | "periods">("cash");
+  const [localError, setLocalError] = useState<string>("");
 
-  // Cash counter state
+  // Cash counter state (F-A: per-session count & handover state, never shared or silently defaulted to 0!)
   const [openFloat, setOpenFloat] = useState("0");
   const [cashSessId, setCashSessId] = useState("");
   const [cashDebtorId, setCashDebtorId] = useState("");
   const [cashInvId, setCashInvId] = useState("");
   const [cashAmt, setCashAmt] = useState("");
   const [cashNote, setCashNote] = useState("");
-  const [countAmt, setCountAmt] = useState("");
-  const [countNote, setCountNote] = useState("");
-  const [handoverAmt, setHandoverAmt] = useState("");
+  const [countAmtBySession, setCountAmtBySession] = useState<Record<string, string>>({});
+  const [countNoteBySession, setCountNoteBySession] = useState<Record<string, string>>({});
+  const [handoverAmtBySession, setHandoverAmtBySession] = useState<Record<string, string>>({});
   const [depDate, setDepDate] = useState(ops.asOfDateIst);
   const [depAmt, setDepAmt] = useState("");
   const [depSlip, setDepSlip] = useState("");
@@ -176,17 +171,32 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
     { id: "periods", label: t("Day / month close", "दिन / माह बंद") },
   ] as const;
 
+  const requireAmountPaise = (raw: string, label: string, allowZero = true): number | null => {
+    const parsed = parseInrInputToPaise(raw);
+    if (parsed === null || (!allowZero && parsed <= 0)) {
+      setLocalError(
+        t(
+          `Enter a valid ${label} (up to 2 decimal places${allowZero ? "; enter 0 explicitly if zero" : ", greater than 0"}).`,
+          `सही ${label} दर्ज करें (अधिकतम 2 दशमलव स्थान)।`
+        )
+      );
+      return null;
+    }
+    setLocalError("");
+    return parsed;
+  };
+
   const submitOpenCash = async (e: FormEvent) => {
     e.preventDefault();
-    const p = toPaise(openFloat);
-    if (p < 0) return;
+    const p = requireAmountPaise(openFloat, t("opening float", "प्रारंभिक नकद"), true);
+    if (p === null) return;
     await onAction({ action: "open_cash_session", openingPaise: p }, t("Cash counter opened.", "नकद काउंटर खुला।"));
   };
 
   const submitCounterCash = async (e: FormEvent) => {
     e.preventDefault();
-    const amt = toPaise(cashAmt);
-    if (!cashSessId || !cashDebtorId || !cashInvId || amt <= 0) return;
+    const amt = requireAmountPaise(cashAmt, t("cash amount", "नकद राशि"), false);
+    if (!cashSessId || !cashDebtorId || !cashInvId || amt === null) return;
     await onAction(
       {
         action: "record_counter_cash",
@@ -203,8 +213,8 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
   const submitCheque = async (e: FormEvent) => {
     e.preventDefault();
-    const amt = toPaise(chqAmt);
-    if (!chqDebtorId || !chqInvId || amt <= 0) return;
+    const amt = requireAmountPaise(chqAmt, t("cheque amount", "चेक राशि"), false);
+    if (!chqDebtorId || !chqInvId || amt === null) return;
     await onAction(
       {
         action: "record_cheque",
@@ -221,8 +231,8 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
   const submitReversal = async (e: FormEvent) => {
     e.preventDefault();
-    const amt = toPaise(revAmt);
-    if (!revPayId || !revInvId || amt <= 0) return;
+    const amt = requireAmountPaise(revAmt, t("reversal amount", "उलटाव राशि"), false);
+    if (!revPayId || !revInvId || amt === null) return;
     await onAction(
       { action: "request_reversal", paymentId: revPayId, reason: revReason, allocations: [{ invoiceId: revInvId, amountPaise: amt }] },
       t("Reversal request submitted for independent approval.", "उलटाव अनुरोध भेजा गया।")
@@ -231,8 +241,8 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
   const submitRefund = async (e: FormEvent) => {
     e.preventDefault();
-    const amt = toPaise(rfAmt);
-    if (!rfPayId || amt <= 0) return;
+    const amt = requireAmountPaise(rfAmt, t("refund amount", "रिफ़ंड राशि"), false);
+    if (!rfPayId || amt === null) return;
     await onAction(
       { action: "request_refund", paymentId: rfPayId, amountPaise: amt, reason: rfReason, unappliedCreditOnly: true },
       t("Refund requested. A second person must approve and a third must confirm bank debit.", "रिफ़ंड अनुरोध दर्ज हुआ।")
@@ -241,8 +251,8 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
   const submitApplyCredit = async (e: FormEvent) => {
     e.preventDefault();
-    const amt = toPaise(crAmt);
-    if (!selectedCrPay || !crInvId || amt <= 0) return;
+    const amt = requireAmountPaise(crAmt, t("credit amount", "क्रेडिट राशि"), false);
+    if (!selectedCrPay || !crInvId || amt === null) return;
     await onAction(
       {
         action: "apply_credit",
@@ -258,7 +268,11 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
   const submitClosePeriod = async (e: FormEvent) => {
     e.preventDefault();
-    const counted = cpCashApplicable && cpCountedCash.trim() !== "" ? toPaise(cpCountedCash) : null;
+    let counted: number | null = null;
+    if (cpCashApplicable) {
+      counted = requireAmountPaise(cpCountedCash, t("counted cash", "गिना हुआ नकद"), true);
+      if (counted === null) return;
+    }
     await onAction(
       {
         action: "close_period",
@@ -293,6 +307,12 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
           </button>
         ))}
       </div>
+
+      {localError && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-900">
+          {localError}
+        </div>
+      )}
 
       {section === "cash" && (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -338,15 +358,15 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
                 </div>
                 {s.status === "open" && (
                   <div className="flex flex-wrap gap-2">
-                    <input type="number" step="0.01" min="0" value={countAmt} onChange={(e) => setCountAmt(e.target.value)} placeholder={t("Counted ₹", "गिनती ₹")} className="min-h-[34px] w-28 rounded border border-slate-300 bg-white px-2" />
-                    <input value={countNote} onChange={(e) => setCountNote(e.target.value)} placeholder={t("Explanation if different", "अंतर का कारण")} className="min-h-[34px] flex-1 rounded border border-slate-300 bg-white px-2" />
-                    <button type="button" onClick={() => onAction({ action: "close_cash_session", cashSessionId: s.id, countedClosingPaise: toPaise(countAmt), varianceNote: countNote || undefined }, t("Counter count recorded; awaiting handover.", "गणना दर्ज हुई; हैंडओवर प्रतीक्षित।"))} className="min-h-[34px] rounded bg-[#183451] px-3 font-semibold text-white">{t("Record count", "गिनती दर्ज करें")}</button>
+                    <input type="text" inputMode="decimal" value={countAmtBySession[s.id] ?? ""} onChange={(e) => setCountAmtBySession((p) => ({ ...p, [s.id]: e.target.value }))} placeholder={t("Counted ₹", "गिनती ₹")} aria-label={t(`Counted cash for ${s.session_date}`, `गिनती ${s.session_date}`)} className="min-h-[34px] w-28 rounded border border-slate-300 bg-white px-2" />
+                    <input value={countNoteBySession[s.id] ?? ""} onChange={(e) => setCountNoteBySession((p) => ({ ...p, [s.id]: e.target.value }))} placeholder={t("Explanation if different", "अंतर का कारण")} className="min-h-[34px] flex-1 rounded border border-slate-300 bg-white px-2" />
+                    <button type="button" onClick={() => { const p = requireAmountPaise(countAmtBySession[s.id] ?? "", t("counted cash", "गिना हुआ नकद"), true); if (p === null) return; onAction({ action: "close_cash_session", cashSessionId: s.id, countedClosingPaise: p, varianceNote: countNoteBySession[s.id] || undefined }, t("Counter count recorded; awaiting handover.", "गणना दर्ज हुई; हैंडओवर प्रतीक्षित।")); }} className="min-h-[34px] rounded bg-[#183451] px-3 font-semibold text-white">{t("Record count", "गिनती दर्ज करें")}</button>
                   </div>
                 )}
                 {s.status === "handover_pending" && (
                   <div className="flex flex-wrap gap-2">
-                    <input type="number" step="0.01" min="0" value={handoverAmt} onChange={(e) => setHandoverAmt(e.target.value)} placeholder={t("Received ₹", "प्राप्त ₹")} className="min-h-[34px] w-28 rounded border border-slate-300 bg-white px-2" />
-                    <button type="button" onClick={() => onAction({ action: "acknowledge_handover", cashSessionId: s.id, amountPaise: toPaise(handoverAmt) }, t("Cash handover acknowledged.", "हैंडओवर की पुष्टि हुई।"))} className="min-h-[34px] rounded bg-emerald-700 px-3 font-semibold text-white">{t("Acknowledge handover (2nd person)", "हैंडओवर स्वीकार करें")}</button>
+                    <input type="text" inputMode="decimal" value={handoverAmtBySession[s.id] ?? ""} onChange={(e) => setHandoverAmtBySession((p) => ({ ...p, [s.id]: e.target.value }))} placeholder={t("Received ₹", "प्राप्त ₹")} aria-label={t(`Received cash for ${s.session_date}`, `प्राप्त ${s.session_date}`)} className="min-h-[34px] w-28 rounded border border-slate-300 bg-white px-2" />
+                    <button type="button" onClick={() => { const p = requireAmountPaise(handoverAmtBySession[s.id] ?? "", t("received cash", "प्राप्त नकद"), true); if (p === null) return; onAction({ action: "acknowledge_handover", cashSessionId: s.id, expectedVersion: s.version, amountPaise: p }, t("Cash handover acknowledged.", "हैंडओवर की पुष्टि हुई।")); }} className="min-h-[34px] rounded bg-emerald-700 px-3 font-semibold text-white">{t("Acknowledge handover (2nd person)", "हैंडओवर स्वीकार करें")}</button>
                   </div>
                 )}
               </div>
@@ -355,7 +375,9 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await onAction({ action: "record_cash_deposit", depositDate: depDate, amountPaise: toPaise(depAmt), bankSlipRef: depSlip }, t("Bank deposit slip recorded (custody transfer only).", "बैंक जमा पर्ची दर्ज हुई।"));
+                const p = requireAmountPaise(depAmt, t("deposit amount", "जमा राशि"), false);
+                if (p === null) return;
+                await onAction({ action: "record_cash_deposit", depositDate: depDate, amountPaise: p, bankSlipRef: depSlip }, t("Bank deposit slip recorded (custody transfer only).", "बैंक जमा पर्ची दर्ज हुई।"));
               }}
               className="border-t border-slate-200 pt-3 flex flex-wrap gap-2 items-end"
             >
@@ -522,7 +544,7 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
       {section === "expenses" && (
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
-            <form onSubmit={async (e) => { e.preventDefault(); await onAction({ action: "upsert_budget", academicYearId: budAyId, budgetHead: budHead, label: budLabel, allocatedPaise: toPaise(budAmt) }, t("Budget saved.", "बजट सहेजा गया।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); const p = requireAmountPaise(budAmt, t("budget amount", "बजट राशि"), true); if (p === null) return; await onAction({ action: "upsert_budget", academicYearId: budAyId, budgetHead: budHead, label: budLabel, allocatedPaise: p }, t("Budget saved.", "बजट सहेजा गया।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <h3 className="font-bold text-[#183451]">{t("Save budget allocation", "बजट आवंटन सहेजें")}</h3>
               <select required value={budAyId} onChange={(e) => setBudAyId(e.target.value)} className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
                 <option value="">{t("Choose school year", "वर्ष चुनें")}</option>
@@ -536,7 +558,7 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
               <button type="submit" className="min-h-[40px] rounded-lg bg-[#183451] px-4 text-xs font-semibold text-white">{t("Save budget", "बजट सहेजें")}</button>
             </form>
 
-            <form onSubmit={async (e) => { e.preventDefault(); await onAction({ action: "create_voucher", budgetHead: vchHead, payeeName: vchPayee, description: vchDesc, amountPaise: toPaise(vchAmt), expenseDate: vchDate }, t("Draft voucher created.", "वाउचर ड्राफ़्ट बना।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); const p = requireAmountPaise(vchAmt, t("voucher amount", "वाउचर राशि"), false); if (p === null) return; await onAction({ action: "create_voucher", budgetHead: vchHead, payeeName: vchPayee, description: vchDesc, amountPaise: p, expenseDate: vchDate }, t("Draft voucher created.", "वाउचर ड्राफ़्ट बना।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <h3 className="font-bold text-[#183451]">{t("Create expense voucher (record only)", "व्यय वाउचर बनाएँ")}</h3>
               <div className="grid grid-cols-2 gap-2">
                 <input required value={vchHead} onChange={(e) => setVchHead(e.target.value)} placeholder={t("Budget head", "बजट शीर्षक")} className="min-h-[40px] rounded-lg border border-slate-300 px-3 text-sm" />
@@ -576,7 +598,7 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
 
       {section === "periods" && (
         <div className="space-y-4">
-          <form onSubmit={async (e) => { e.preventDefault(); await onAction({ action: "propose_opening_balance", effectiveDate: obDate, openingCashPaise: toPaise(obCash), openingBankPaise: toPaise(obBank), reason: obReason }, t("Opening balance draft saved for approval.", "प्रारंभिक शेष प्रस्ताव सहेजा गया।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <form onSubmit={async (e) => { e.preventDefault(); const oc = requireAmountPaise(obCash, t("opening cash", "प्रारंभिक नकद"), true); if (oc === null) return; const ob = requireAmountPaise(obBank, t("opening bank", "प्रारंभिक बैंक"), true); if (ob === null) return; await onAction({ action: "propose_opening_balance", effectiveDate: obDate, openingCashPaise: oc, openingBankPaise: ob, reason: obReason }, t("Opening balance draft saved for approval.", "प्रारंभिक शेष प्रस्ताव सहेजा गया।")); }} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
             <h3 className="font-bold text-[#183451]">{t("Initial opening balances (requires 2nd-person approval)", "प्रारंभिक शेष")}</h3>
             <div className="grid gap-2 sm:grid-cols-4">
               <input type="date" required value={obDate} onChange={(e) => setObDate(e.target.value)} className="min-h-[40px] rounded border border-slate-300 px-2 text-sm" />
@@ -594,6 +616,14 @@ export function FinanceOpsPanels({ ops, onAction, onPrintReceiptId }: Props) {
               </div>
             ))}
           </form>
+
+          {Array.isArray(ops.report.summary.unclosedPriorDates) && (ops.report.summary.unclosedPriorDates as string[]).length > 0 && (
+            <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+              <strong>{t("Earlier unclosed day(s) carried forward:", "पूर्ववर्ती अनबंद दिन आगे लाए गए:")}</strong>{" "}
+              {(ops.report.summary.unclosedPriorDates as string[]).join(", ")}.{" "}
+              {t("Close those dates first before finalizing this day/month close.", "इस अवधि को बंद करने से पहले इन तिथियों को बंद करें।")}
+            </div>
+          )}
 
           <form onSubmit={submitClosePeriod} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
             <h3 className="font-bold text-[#183451]">{t("Authoritative day / month close (computed by database)", "दिन / माह बंद करें")}</h3>

@@ -851,6 +851,140 @@ await runScenario("C1_TWO_DAY_EXACT", "Exact C1 two-day cash/bank separation (�
   return { d1ExpectedCash: 90000, d2OpenCash: 90000, d2Net: 25000, combinedGross: 230000, combinedNet: 225000, combinedFunds: 235000, istBoundaryOk: true, custodyDepositZeroIncome: true, bulkCsvLines: 56 };
 });
 
+await runScenario("F_CORRECTIONS_FULL", "F-B concurrent handover, F-C unclosed prior-day carry-forward, F-D policy-only excess credit, F-E scoped group billing, F-F 1,100-line CSV", async () => {
+  const { data: fSchool } = await admin.from("schools").insert({ name: "SKP F-Fix Test", slug: `f-fix-${crypto.randomUUID().slice(0, 6)}` }).select("id").single();
+  const fId = fSchool.id;
+  await admin.from("school_settings_private").insert({
+    school_id: fId, short_name: "FF", domain: "ff.local", timezone: "Asia/Kolkata", currency: "INR",
+    allow_unapplied_credit: false, excess_credit_policy_approved: false,
+  });
+  const fAcct = await createUserWithRole({ schoolId: fId, roleCodes: ["accountant"], displayName: "F Acct" });
+  const fPrin = await createUserWithRole({ schoolId: fId, roleCodes: ["principal"], displayName: "F Prin" });
+  const fCash = await createUserWithRole({ schoolId: fId, roleCodes: ["cashier"], displayName: "F Cash" });
+
+  // F-B: Concurrent handover acknowledgements -> 1 success, 1 conflict, 1 cash_handovers row!
+  const csRes = await fCash.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "open_cash_session", openingPaise: 10000 } });
+  assert.equal(csRes.status, 201, csRes.text);
+  const clsSess = await fCash.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_cash_session", cashSessionId: csRes.json.session.id, countedClosingPaise: 10000 } });
+  assert.equal(clsSess.status, 200, clsSess.text);
+  const [ho1, ho2] = await Promise.all([
+    fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: clsSess.json.session.version, amountPaise: 10000, note: "ho1" } }),
+    fPrin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: clsSess.json.session.version, amountPaise: 10000, note: "ho2" } }),
+  ]);
+  const hoStatuses = [ho1.status, ho2.status].sort((a, b) => a - b);
+  assert.deepEqual(hoStatuses, [200, 409], `Expected one 200 and one 409 on concurrent handover, got ${hoStatuses}`);
+  const { count: hoCount } = await admin.from("cash_handovers").select("id", { count: "exact", head: true }).eq("school_id", fId).eq("cash_session_id", csRes.json.session.id);
+  assert.equal(hoCount, 1, "Must persist exactly one cash_handovers row!");
+
+  // F-C: Day 1 closed ₹900 -> Day 2 ₹300 OPEN -> Day 3 shows ₹1,200 opening + blocks close!
+  const fAy = (await admin.from("academic_years").insert({ school_id: fId, code: "2026-27", starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single()).data;
+  const fCls = (await admin.from("classes").insert({ school_id: fId, code: "F-V", name: "Class V", sort_order: 1 }).select("id").single()).data;
+  const fSec = (await admin.from("sections").insert({ school_id: fId, class_id: fCls.id, name: "A", capacity: 40 }).select("id").single()).data;
+  const obP = await fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "propose_opening_balance", effectiveDate: "2026-08-01", openingCashPaise: 90000, openingBankPaise: 0, reason: "F-C open" } });
+  await fPrin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "approve_opening_balance", openingBalanceId: obP.json.openingBalance.id } });
+  assert.equal((await fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: "2026-08-01", periodEnd: "2026-08-01", periodType: "day", cashCountApplicable: true, countedClosingPaise: 90000, note: "D1 closed" } })).status, 200);
+
+  // Create 30 students (used for F-D + F-E)
+  const stuRows = [];
+  for (let i = 1; i <= 30; i++) {
+    stuRows.push({ school_id: fId, admission_no: `FE-${String(i).padStart(3, "0")}`, full_name: `Pupil ${i}`, dob: "2016-05-01", status: "active" });
+  }
+  const { data: fStudents } = await admin.from("students").insert(stuRows).select("id, admission_no");
+  await admin.from("enrolments").insert(fStudents.map((s, idx) => ({
+    school_id: fId, student_id: s.id, academic_year_id: fAy.id, class_id: fCls.id, section_id: fSec.id, roll_no: idx + 1, effective_from: "2026-04-01", status: "active",
+  })));
+  const fDebtor = (await admin.from("debtor_accounts").insert({ school_id: fId, student_id: fStudents[0].id }).select("id").single()).data;
+
+  // Day 2 cash ₹300 left OPEN
+  await admin.from("payments").insert({ school_id: fId, debtor_id: fDebtor.id, mode: "cash", amount_paise: 30000, unapplied_credit_paise: 0, settled_at: "2026-08-02", posted_at: "2026-08-02T06:00:00Z", posted_by: fCash.profileId, reference_masked: "CASH" });
+  const d3Sum = await fAcct.jar.req("/api/v1/finance/operations?periodStart=2026-08-03&periodEnd=2026-08-03");
+  assert.equal(d3Sum.json.report.trialDay.openingCashPaise, 120000, "Day 3 must carry forward Day 2 ₹300 -> ₹1,200 opening!");
+  assert.ok((d3Sum.json.report.summary.unclosedPriorDates || []).includes("2026-08-02"));
+  const d3Block = await fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_period", periodStart: "2026-08-03", periodEnd: "2026-08-03", periodType: "day", cashCountApplicable: true, countedClosingPaise: 120000 } });
+  assert.equal(d3Block.status, 422);
+  assert.equal(d3Block.json.code, "UNRESOLVED_PRIOR_PERIOD");
+
+  // F-D: Disabled overpayment policy rejects even if reviewer sends allowUnappliedCredit: true!
+  const cs2 = await fCash.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "open_cash_session", openingPaise: 0 } });
+  const planNoCredit = await fAcct.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "create_plan", academicYearId: fAy.id, classId: fCls.id, label: "No Credit Plan", allowUnappliedCredit: false, items: [{ feeHead: "Exam", occurrenceCode: "FD_NO", frequency: "one_time", amountPaise: 50000 }] },
+  });
+  await fAcct.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: planNoCredit.json.plan.id, decision: "submit" } });
+  await fPrin.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: planNoCredit.json.plan.id, decision: "approve" } });
+  const invNoCredit = (await admin.from("invoices").insert({ school_id: fId, debtor_id: fDebtor.id, academic_year_id: fAy.id, fee_plan_id: planNoCredit.json.plan.id, source_type: "fee_plan", period_label: "FD-Test", due_date: "2026-08-10", total_paise: 50000, concession_paise: 0, state: "open" }).select("id").single()).data;
+  const blockedOver = await fCash.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "record_counter_cash", cashSessionId: cs2.json.session.id, debtorId: fDebtor.id, amountPaise: 55000, allocations: [{ invoiceId: invNoCredit.id, amountPaise: 50000 }], allowUnappliedCredit: true, idempotencyKey: "fd-block-0001" },
+  });
+  assert.equal(blockedOver.status, 422);
+  assert.equal(blockedOver.json.code, "OVERPAYMENT_POLICY_DISABLED");
+
+  // Approved plan WITH allow_unapplied_credit accepts ₹550 (₹500 allocated + ₹50 credit!)
+  await admin.from("fee_plans").update({ allow_unapplied_credit: true }).eq("id", planNoCredit.json.plan.id);
+  const okOver = await fCash.jar.req("/api/v1/finance/operations", {
+    method: "POST",
+    json: { action: "record_counter_cash", cashSessionId: cs2.json.session.id, debtorId: fDebtor.id, amountPaise: 55000, allocations: [{ invoiceId: invNoCredit.id, amountPaise: 50000 }], allowUnappliedCredit: false, idempotencyKey: "fd-allow-0001" },
+  });
+  assert.equal(okOver.status, 200, okOver.text);
+  assert.equal(okOver.json.result.unappliedCreditPaise, 5000);
+
+  // F-E: Group-scoped billing (2 transport pupils out of 30) + unresolved group returns 422!
+  await admin.from("student_group_memberships").insert([
+    { school_id: fId, academic_year_id: fAy.id, student_id: fStudents[0].id, group_code: "transport_zone_a", effective_from: "2026-04-01", status: "active" },
+    { school_id: fId, academic_year_id: fAy.id, student_id: fStudents[1].id, group_code: "transport_zone_a", effective_from: "2026-04-01", status: "active" },
+  ]);
+  const tPlan = await fAcct.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "create_plan", academicYearId: fAy.id, classId: fCls.id, applicableGroup: "transport_zone_a", label: "Transport Zone A", items: [{ feeHead: "Bus Fee", occurrenceCode: "BUS_A", frequency: "monthly", amountPaise: 60000 }] },
+  });
+  await fAcct.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: tPlan.json.plan.id, decision: "submit" } });
+  await fPrin.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: tPlan.json.plan.id, decision: "approve" } });
+  const tIssue = await fAcct.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "issue_billing", feePlanId: tPlan.json.plan.id, billingMonth: "2026-08", periodLabel: "Aug Bus", dueDate: "2026-08-15", batchKey: "FE-BUS-1" },
+  });
+  assert.equal(tIssue.status, 200, tIssue.text);
+  assert.equal(tIssue.json.billedCount, 2, "Must bill ONLY 2 group members out of 30!");
+
+  const uPlan = await fAcct.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "create_plan", academicYearId: fAy.id, classId: fCls.id, applicableGroup: "hostel_girls", label: "Unresolved Group", items: [{ feeHead: "Hostel", occurrenceCode: "HSTL_1", frequency: "monthly", amountPaise: 80000 }] },
+  });
+  await fAcct.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: uPlan.json.plan.id, decision: "submit" } });
+  await fPrin.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: uPlan.json.plan.id, decision: "approve" } });
+  const uFail = await fAcct.jar.req("/api/v1/finance/plans", {
+    method: "POST",
+    json: { action: "preview_billing", feePlanId: uPlan.json.plan.id, billingMonth: "2026-08", periodLabel: "Aug Hostel", dueDate: "2026-08-15" },
+  });
+  assert.equal(uFail.status, 422, uFail.text);
+  assert.equal(uFail.json.code, "UNRESOLVED_APPLICABLE_GROUP");
+
+  // F-F: 1,100 journal lines (550 entries x 2 lines) -> 1,101 CSV rows beyond 500 & 1000 caps!
+  const jeBatch = [];
+  for (let i = 0; i < 550; i++) {
+    jeBatch.push({
+      school_id: fId, entry_ref: `FF-${String(i).padStart(4, "0")}`, source_type: "adjustment",
+      source_id: crypto.randomUUID(), posted_date: "2026-08-20", memo: `Big ${i}`, posted_by: fAcct.profileId,
+    });
+  }
+  const { data: jeInserted, error: jeBErr } = await admin.from("journal_entries").insert(jeBatch).select("id");
+  assert.ifError(jeBErr);
+  const jlBatch = [];
+  for (const j of jeInserted) {
+    jlBatch.push({ school_id: fId, journal_entry_id: j.id, account_code: "BANK_CLEARING", debit_paise: 100, credit_paise: 0 });
+    jlBatch.push({ school_id: fId, journal_entry_id: j.id, account_code: "ACCOUNTS_RECEIVABLE", debit_paise: 0, credit_paise: 100 });
+  }
+  const { error: jlBErr } = await admin.from("journal_lines").insert(jlBatch);
+  assert.ifError(jlBErr);
+  const bigCsv = await fAcct.jar.req("/api/v1/finance/operations?export=journal_csv&periodStart=2026-08-20&periodEnd=2026-08-20");
+  assert.equal(bigCsv.status, 200);
+  const bigRows = bigCsv.text.replace(/^\uFEFF/, "").trim().split(/\r?\n/).length;
+  assert.equal(bigRows, 1101, `Expected 1 header + 1,100 lines beyond 1,000 cap, got ${bigRows}`);
+
+  return { hoStatuses, d3OpeningPaise: 120000, fdBlocked: true, fdAllowedCredit: 5000, feBilledCount: 2, bigCsvRows: bigRows };
+});
+
 fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
 const passed = results.filter((r) => r.status === "PASS").length;
 const failed = results.filter((r) => r.status === "FAIL").length;

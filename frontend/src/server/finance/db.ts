@@ -223,7 +223,7 @@ export function mapFinanceRpcError(error: { message?: string; code?: string } | 
       message: "This record changed in the meantime or conflicts with an earlier request. Refresh and review.",
     };
   }
-  if (msg.includes("BANK_CREDIT_ALREADY_POSTED") || error?.code === "23505") {
+  if (msg.includes("BANK_CREDIT_ALREADY_POSTED") || msg.includes("HANDOVER_ALREADY_ACKNOWLEDGED") || error?.code === "23505") {
     return {
       status: 409,
       code: "DUPLICATE_ENTRY",
@@ -251,11 +251,18 @@ export function mapFinanceRpcError(error: { message?: string; code?: string } | 
   if (msg.includes("OVER_ADJUSTMENT_EXCEEDS_INVOICE_TOTAL")) {
     return { status: 422, code: "OVER_ADJUSTMENT_EXCEEDS_INVOICE_TOTAL", message: "Adjustment cannot exceed the original invoice total." };
   }
-  if (msg.includes("OVERPAYMENT_POLICY_REQUIRED")) {
+  if (msg.includes("UNRESOLVED_PRIOR_PERIOD")) {
     return {
       status: 422,
-      code: "OVERPAYMENT_POLICY_REQUIRED",
-      message: "The bank credit exceeds the selected dues. Enable the approved unapplied-credit policy or resolve the excess first.",
+      code: "UNRESOLVED_PRIOR_PERIOD",
+      message: "Earlier unclosed day(s) have financial activity. Close those earlier days first so carry-forward totals stay reliable.",
+    };
+  }
+  if (msg.includes("OVERPAYMENT_POLICY_REQUIRED") || msg.includes("OVERPAYMENT_POLICY_DISABLED")) {
+    return {
+      status: 422,
+      code: "OVERPAYMENT_POLICY_DISABLED",
+      message: "This payment exceeds the selected dues, and no approved excess-credit policy allows unapplied credit for these bills.",
     };
   }
   if (msg.includes("REFERENCE_CONFIRMATION_REQUIRED")) {

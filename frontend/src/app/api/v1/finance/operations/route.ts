@@ -38,6 +38,7 @@ const OpsSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("acknowledge_handover"),
     cashSessionId: z.string().uuid(),
+    expectedVersion: z.number().int().positive().optional(),
     amountPaise: z.number().int().nonnegative(),
     note: z.string().trim().max(300).optional(),
   }),
@@ -178,6 +179,7 @@ export async function GET(request: NextRequest) {
   const periodStart = request.nextUrl.searchParams.get("periodStart") || todayIso;
   const periodEnd = request.nextUrl.searchParams.get("periodEnd") || periodStart;
   const academicYearId = request.nextUrl.searchParams.get("academicYearId") || null;
+  const branchId = request.nextUrl.searchParams.get("branchId") || null;
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart) || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd) || periodEnd < periodStart) {
     return privateJson(
@@ -292,7 +294,7 @@ export async function GET(request: NextRequest) {
       p_school_id: guard.schoolId,
       p_period_start: periodStart,
       p_period_end: periodEnd,
-      p_branch_id: null,
+      p_branch_id: branchId,
       p_academic_year_id: academicYearId,
     }),
     db
@@ -309,7 +311,7 @@ export async function GET(request: NextRequest) {
       .limit(50),
     db
       .from("cash_sessions")
-      .select("id, session_date, cashier_profile_id, opening_paise, expected_closing_paise, counted_closing_paise, variance_paise, variance_note, status, handover_received_by")
+      .select("id, session_date, cashier_profile_id, opening_paise, expected_closing_paise, counted_closing_paise, variance_paise, variance_note, status, handover_received_by, version")
       .eq("school_id", guard.schoolId)
       .order("opened_at", { ascending: false })
       .limit(30),
@@ -782,30 +784,31 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "acknowledge_handover") {
-    const { data: sess } = await admin
-      .from("cash_sessions")
-      .select("id, cashier_profile_id, counted_closing_paise, status")
-      .eq("school_id", guard.schoolId)
-      .eq("id", d.cashSessionId)
-      .maybeSingle();
-    if (!sess || sess.status !== "handover_pending") {
-      return privateJson(errorEnvelope({ code: "INVALID_SESSION", message: "Cash session is not awaiting handover.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    }
-    if (sess.cashier_profile_id === actor) {
-      return privateJson(errorEnvelope({ code: "SELF_APPROVAL_PROHIBITED", message: "Another staff member must acknowledge cash handover.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
-    }
-    const disc = d.amountPaise - Number(sess.counted_closing_paise ?? 0);
-    await admin.from("cash_handovers").insert({
-      school_id: guard.schoolId,
-      cash_session_id: sess.id,
-      handed_over_by: sess.cashier_profile_id,
-      received_by: actor,
-      amount_paise: d.amountPaise,
-      discrepancy_paise: disc,
-      note: d.note || null,
+    const { data, error } = await db.rpc("finance_acknowledge_cash_handover", {
+      p_school_id: guard.schoolId,
+      p_cash_session_id: d.cashSessionId,
+      p_expected_version: d.expectedVersion ?? null,
+      p_amount_paise: d.amountPaise,
+      p_note: d.note || null,
     });
-    await admin.from("cash_sessions").update({ status: "closed", handover_received_by: actor, handover_received_at: new Date().toISOString() }).eq("id", sess.id);
-    return privateJson({ success: true, requestId: guard.requestId, discrepancyPaise: disc, status: "closed" }, 200, guard.requestId, guard.routeCtx);
+    if (error) {
+      const m = mapFinanceRpcError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    const r = (data ?? {}) as { discrepancyPaise?: number; status?: string; handoverId?: string; version?: number };
+    return privateJson(
+      {
+        success: true,
+        requestId: guard.requestId,
+        handoverId: r.handoverId,
+        discrepancyPaise: r.discrepancyPaise ?? 0,
+        status: r.status ?? "closed",
+        version: r.version,
+      },
+      200,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
 
   if (d.action === "record_cheque") {

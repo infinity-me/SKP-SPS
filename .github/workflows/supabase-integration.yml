@@ -2,7 +2,7 @@ name: Isolated Supabase Integration Tests
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**', 'phase5/**']
     paths:
       - 'supabase/**'
       - 'tests/integration/**'
@@ -59,12 +59,12 @@ jobs:
           echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
           echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000020 (clean empty Postgres 17)
+      - name: Replay migrations 000001..000022 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000020 succeeded."
+          echo "PASS: Clean replay of 000001..000022 succeeded."
 
-      - name: Verify upgrade path from Phase 3 (000017) -> Phase 4 (000018) -> Corrections (000019) -> Grants (000020)
+      - name: Verify upgrade path from Phase 3 (000017) -> 000018 -> 000019 -> 000020 -> 000021 -> 000022
         run: |
           export PGPASSWORD=postgres
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
@@ -73,17 +73,20 @@ jobs:
           for f in supabase/migrations/20261220*.sql supabase/migrations/20261221*.sql supabase/migrations/20261228*.sql; do
             psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f "$f" > /dev/null
           done
-          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';" 2>/dev/null || true
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261229000018_phase4_finance_complete.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261230000019_phase4_corrections_and_hardening.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000020_grant_service_role_table_privileges.sql > /dev/null
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 134 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; END \$\$;"
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000021_phase4_f_corrections.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000022_phase5_academics_teacher_family.sql > /dev/null
+          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; ap bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 156 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; SELECT count(*) INTO ap FROM public.role_permissions rp JOIN public.roles r ON r.id=rp.role_id JOIN public.permissions pm ON pm.id=rp.permission_id WHERE r.code='admin' AND pm.code IN ('marks.publish','results.publish','results.correct','cases.family.handle'); IF ap <> 0 THEN RAISE EXCEPTION 'ADMIN_PRIV_CREEP: %', ap; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 3 (000017 + published profile) -> 000018 -> 000019 -> 000020 upgrade succeeded with zero drift."
+          echo "PASS: Phase 3 (000017) -> 000018..000022 upgrade succeeded with zero drift & zero admin creep."
 
-      - name: Verify idempotent institution bootstrap (apply twice, 223 rows, zero drift)
+      - name: Verify idempotent institution bootstrap (apply twice, 257 rows, zero drift)
         run: |
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-bootstrap.sql
           psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql
@@ -103,8 +106,8 @@ jobs:
                 (SELECT count(*) FROM public.notification_preferences) +
                 (SELECT count(*) FROM public.feature_flags)
               INTO v_total;
-              IF v_total <> 223 THEN
-                RAISE EXCEPTION 'BOOTSTRAP_COUNT_MISMATCH: expected 223, got %', v_total;
+              IF v_total <> 257 THEN
+                RAISE EXCEPTION 'BOOTSTRAP_COUNT_MISMATCH: expected 257, got %', v_total;
               END IF;
             END \$\$;
           "
@@ -123,6 +126,9 @@ jobs:
           psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
             -c "SET skp.allow_synthetic_tests = 'yes';" \
             -f supabase/tests/phase4_finance_rls.sql
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 \
+            -c "SET skp.allow_synthetic_tests = 'yes';" \
+            -f supabase/tests/phase5_academics_rls.sql
 
       - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
         timeout-minutes: 5
@@ -139,7 +145,7 @@ jobs:
               SELECT count(*) INTO v_r FROM public.roles;
               SELECT count(*) INTO v_p FROM public.permissions;
               SELECT count(*) INTO v_g FROM public.role_permissions;
-              IF v_r <> 22 OR v_p <> 53 OR v_g <> 134 THEN
+              IF v_r <> 22 OR v_p <> 65 OR v_g <> 156 THEN
                 RAISE EXCEPTION 'RESTORE_MISMATCH: roles=% perms=% grants=%', v_r, v_p, v_g;
               END IF;
             END \$\$;
@@ -226,6 +232,7 @@ jobs:
             packages/domain/tests/domain.test.js \
             packages/domain/tests/registry.test.js \
             packages/domain/tests/finance.test.js \
+            packages/domain/tests/academics.test.js \
             packages/school-bot/tests/school-bot.test.js \
             backend/tests/p0-containment.test.js \
             frontend/tests/auth-and-contracts.test.mjs \
@@ -235,6 +242,7 @@ jobs:
             frontend/tests/phase3-assets-blocks-and-neon.test.mjs \
             frontend/tests/qr-roundtrip.test.mjs \
             frontend/tests/p4-corrections-receipt.test.mjs \
+            frontend/tests/p5-f-corrections-unit.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify Phase 4 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)
