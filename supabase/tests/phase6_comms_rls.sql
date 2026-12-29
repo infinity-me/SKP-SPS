@@ -54,12 +54,12 @@ BEGIN
     RAISE EXCEPTION 'FAIL: duplicate permissive SELECT policy per role remains on pages/page_revisions';
   END IF;
 
-  -- 4. Bootstrap RBAC catalogue = 22 roles / 72 perms / 183 grants
+  -- 4. Bootstrap RBAC catalogue = 24 roles / 117 perms / 303 grants
   SELECT count(*) INTO v_roles FROM public.roles;
   SELECT count(*) INTO v_perms FROM public.permissions;
   SELECT count(*) INTO v_grants FROM public.role_permissions;
-  IF v_roles > 0 AND (v_roles <> 22 OR v_perms <> 72 OR v_grants <> 183) THEN
-    RAISE EXCEPTION 'FAIL: expected 22/72/183, got %/%/%', v_roles, v_perms, v_grants;
+  IF v_roles > 0 AND (v_roles <> 24 OR v_perms <> 117 OR v_grants <> 303) THEN
+    RAISE EXCEPTION 'FAIL: expected 24/117/303, got %/%/%', v_roles, v_perms, v_grants;
   END IF;
 
   -- 5. Zero admin privilege creep (NO bot.approve / comms.approve / academic publish / grievance powers!)
@@ -123,7 +123,7 @@ BEGIN
     RAISE EXCEPTION 'FAIL: comms_claim_outbox_batch exposed to anon/authenticated!';
   END IF;
 
-  RAISE NOTICE 'P6_PASS [1]: Structural, duplicate-index, policy hygiene, RBAC 22/72/183, append-only & RPC lockdown verified.';
+  RAISE NOTICE 'P6_PASS [1]: Structural, duplicate-index, policy hygiene, RBAC 24/117/303, append-only & RPC lockdown verified.';
 END $$;
 
 -- ── Actor-level RLS check: revoked guardian cannot read student-scoped inbox_messages
