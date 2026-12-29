@@ -179,17 +179,17 @@ export default function ChatWidget() {
   };
 
   return (
-    <div className="fixed bottom-3 right-3 lg:bottom-6 lg:right-6 z-[999] print:hidden">
+    <div className="fixed bottom-3 right-3 lg:bottom-6 lg:right-6 z-[9999] print:hidden">
       <AnimatePresence>
         {isOpen && (
           <motion.div
             role="dialog"
             aria-label="SKP School Assistant"
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ type: "spring", damping: 25, stiffness: 300 }}
-            className="absolute bottom-16 right-0 w-[calc(100vw-1.5rem)] max-w-[390px] h-[min(540px,calc(100dvh-6rem))] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            className="absolute bottom-14 right-0 lg:bottom-16 w-[calc(100vw-1.5rem)] max-w-[390px] h-[min(520px,calc(100dvh-6rem))] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
           >
             <div className="p-3.5 bg-primary text-white flex items-center justify-between gap-2 flex-shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">

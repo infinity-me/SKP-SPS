@@ -71,6 +71,7 @@ export async function POST(request: NextRequest) {
       originHeader: request.headers.get("origin"),
       refererHeader: request.headers.get("referer"),
       appOriginEnv: process.env.NEXT_PUBLIC_APP_ORIGIN,
+      hostHeader: request.headers.get("host"),
     })
   ) {
     return NextResponse.json(

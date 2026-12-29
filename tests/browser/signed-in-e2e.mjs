@@ -210,6 +210,7 @@ try {
     await launcher.waitFor({ timeout: 10000 });
     await launcher.click();
     await page.waitForSelector('[role="dialog"]', { timeout: 5000 });
+    await page.waitForTimeout(350);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     assert.equal(overflow, false, "Horizontal overflow at 320px with ChatWidget open!");
     await page.screenshot({ path: path.join(OUT_DIR, "m21-chatwidget-320.png") });

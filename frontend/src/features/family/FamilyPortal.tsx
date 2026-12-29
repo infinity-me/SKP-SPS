@@ -552,7 +552,7 @@ export default function FamilyPortal({ mode }: { mode: "student" | "guardian" })
     { id: "academics", label: t("Academics", "पढ़ाई"), icon: BookOpen },
     { id: "tasks", label: t("Tasks", "अवकाश व PTM"), icon: CheckSquare },
     { id: "fees", label: t("Fees", "शुल्क"), icon: CreditCard },
-    { id: "help", label: t("Inbox & Help", "इनबॉक्स व मदद"), icon: HelpCircle, badge: unreadCount },
+    { id: "help", label: t("Inbox", "इनबॉक्स"), icon: HelpCircle, badge: unreadCount },
   ];
 
   return (

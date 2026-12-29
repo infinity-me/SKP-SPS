@@ -148,7 +148,7 @@ export default function CommunicationsDeskPage() {
           </div>
         </div>
 
-        <nav aria-label="Communications tabs" className="flex gap-1.5 overflow-x-auto pb-1">
+        <nav aria-label="Communications tabs" className="flex flex-wrap gap-1.5 pb-1">
           {tabs.map((item) => {
             const Icon = item.icon;
             return (

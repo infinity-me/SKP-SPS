@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import OfficeShell from "@/components/office/OfficeShell";
 import { Bot, AlertCircle, CheckCircle2, Play, History, BarChart3 } from "lucide-react";
 
 const INPUT = "min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -115,8 +114,7 @@ export default function CmsAssistantPage() {
   };
 
   return (
-    <OfficeShell>
-      <div className="space-y-6 pb-12">
+    <div className="space-y-6 pb-12">
         <div>
           <h1 className="text-2xl font-heading font-black text-[#183451] flex items-center gap-2">
             <Bot size={22} aria-hidden="true" /> School Assistant Editor
@@ -344,6 +342,5 @@ export default function CmsAssistantPage() {
           </section>
         </div>
       </div>
-    </OfficeShell>
   );
 }

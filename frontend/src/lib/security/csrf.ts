@@ -9,9 +9,16 @@ export function isSameOriginRequest(params: {
   originHeader: string | null;
   refererHeader: string | null;
   appOriginEnv?: string | null;
+  hostHeader?: string | null;
 }): boolean {
-  const reqOrigin = new URL(params.requestUrl).origin;
-  const allowed = new Set<string>([reqOrigin]);
+  const reqUrl = new URL(params.requestUrl);
+  const allowed = new Set<string>([reqUrl.origin]);
+
+  // Next.js `next start -H 127.0.0.1 -p <altPort>` may keep the build-time origin in `request.url`
+  // while serving on the loopback Host header. Only trust loopback host equivalence locally.
+  if (params.hostHeader && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(params.hostHeader)) {
+    allowed.add(`${reqUrl.protocol}//${params.hostHeader}`);
+  }
 
   if (params.appOriginEnv) {
     try {
