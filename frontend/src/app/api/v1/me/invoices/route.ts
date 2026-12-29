@@ -16,11 +16,11 @@ const { parseChildSelectionFromSearchParams, resolveSubjectSelection } = mobileC
 const { computeAgeingBucket } = financeDomain;
 const { computeAuthoritativeInvoiceLedger } = opsDomain;
 
-const PAGE_SIZE = 500;
+const PAGE_SIZE = 200;
 
 async function fetchPagedRows<T>(
-  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
-): Promise<{ rows: T[]; error: { message: string } | null }> {
+  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>
+): Promise<{ rows: T[]; error: { message: string; code?: string } | null }> {
   const rows: T[] = [];
   for (let page = 0; page < 40; page++) {
     const from = page * PAGE_SIZE;
@@ -36,8 +36,8 @@ async function fetchPagedRows<T>(
 
 async function fetchByIdsPaged<T>(
   ids: string[],
-  fetchChunk: (chunkIds: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
-): Promise<{ rows: T[]; error: { message: string } | null }> {
+  fetchChunk: (chunkIds: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>
+): Promise<{ rows: T[]; error: { message: string; code?: string } | null }> {
   const all: T[] = [];
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
@@ -249,11 +249,10 @@ export async function GET(request: NextRequest) {
       source_type: string;
       period_label: string | null;
       description: string | null;
-      invoice_lines?: Array<{ id: string; fee_head: string; description: string | null; amount_paise: number }>;
     }>((from, to) =>
       db
         .from("invoices")
-        .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description, invoice_lines(id, fee_head, description, amount_paise)")
+        .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description")
         .eq("school_id", selected.schoolId)
         .eq("debtor_id", debtor.id)
         .order("due_date", { ascending: true })
@@ -299,6 +298,13 @@ export async function GET(request: NextRequest) {
   ]);
 
   if (invRes.error || payRes.error || creditUsageRes.error || instrRes.error) {
+    console.error("[me/invoices] base query failed", {
+      requestId,
+      invoices: invRes.error?.code ?? (invRes.error ? "ERR" : null),
+      payments: payRes.error?.code ?? (payRes.error ? "ERR" : null),
+      credits: creditUsageRes.error?.code ?? (creditUsageRes.error ? "ERR" : null),
+      instructions: instrRes.error?.code ?? (instrRes.error ? "ERR" : null),
+    });
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load fee records right now. Please try again.", requestId }),
       503,
@@ -313,7 +319,20 @@ export async function GET(request: NextRequest) {
   const paymentIds = paymentsRaw.map((p) => p.id);
   const instrIds = instrRes.rows.map((i) => i.id);
 
-  const [allocRes, revAllocRes, claimsRes, receiptsRes] = await Promise.all([
+  const [linesRes, allocRes, revAllocRes, claimsRes, receiptsRes] = await Promise.all([
+    invoiceIds.length > 0
+      ? fetchByIdsPaged<{ id: string; invoice_id: string; fee_head: string; description: string | null; amount_paise: number }>(
+          invoiceIds,
+          (chunk, from, to) =>
+            db
+              .from("invoice_lines")
+              .select("id, invoice_id, fee_head, description, amount_paise")
+              .eq("school_id", selected.schoolId)
+              .in("invoice_id", chunk)
+              .order("id", { ascending: true })
+              .range(from, to)
+        )
+      : Promise.resolve({ rows: [] as Array<{ id: string; invoice_id: string; fee_head: string; description: string | null; amount_paise: number }>, error: null }),
     invoiceIds.length > 0
       ? fetchByIdsPaged<{ invoice_id: string; amount_paise: number; payment_id: string }>(invoiceIds, (chunk, from, to) =>
           db
@@ -364,13 +383,28 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ rows: [] as Array<Record<string, unknown>>, error: null }),
   ]);
 
-  if (allocRes.error || revAllocRes.error || claimsRes.error || receiptsRes.error) {
+  if (linesRes.error || allocRes.error || revAllocRes.error || claimsRes.error || receiptsRes.error) {
+    console.error("[me/invoices] detail query failed", {
+      requestId,
+      lines: linesRes.error?.code ?? (linesRes.error ? "ERR" : null),
+      allocations: allocRes.error?.code ?? (allocRes.error ? "ERR" : null),
+      reversals: revAllocRes.error?.code ?? (revAllocRes.error ? "ERR" : null),
+      claims: claimsRes.error?.code ?? (claimsRes.error ? "ERR" : null),
+      receipts: receiptsRes.error?.code ?? (receiptsRes.error ? "ERR" : null),
+    });
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load claims or receipts right now. Please try again.", requestId }),
       503,
       requestId,
       routeCtx
     );
+  }
+
+  const linesByInvoice = new Map<string, Array<{ id: string; fee_head: string; description: string | null; amount_paise: number }>>();
+  for (const line of linesRes.rows) {
+    const bucket = linesByInvoice.get(line.invoice_id) ?? [];
+    bucket.push({ id: line.id, fee_head: line.fee_head, description: line.description, amount_paise: line.amount_paise });
+    linesByInvoice.set(line.invoice_id, bucket);
   }
 
   const normalizedRevAllocs = revAllocRes.rows.map((ra) => ({
@@ -400,7 +434,6 @@ export async function GET(request: NextRequest) {
     source_type: string;
     period_label: string | null;
     description: string | null;
-    invoice_lines?: Array<{ id: string; fee_head: string; description: string | null; amount_paise: number }>;
   }) => {
     const li = ledgerByInv.get(inv.id);
     const netCharge = li?.effectiveChargePaise ?? Math.max(0, Number(inv.total_paise) - Number(inv.concession_paise ?? 0));
@@ -421,7 +454,7 @@ export async function GET(request: NextRequest) {
       state: inv.state,
       overdue: inv.state !== "void" && balance > 0 && inv.due_date < todayIso,
       ageingBucket: inv.state !== "void" && balance > 0 ? computeAgeingBucket(inv.due_date, todayIso) : "current",
-      lines: inv.invoice_lines ?? [],
+      lines: linesByInvoice.get(inv.id) ?? [],
     };
   });
 
