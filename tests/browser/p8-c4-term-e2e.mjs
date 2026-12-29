@@ -118,7 +118,16 @@ const { data: sec, error: secErr } = await admin.from("sections").insert({ schoo
 assert.ifError(secErr);
 const { data: subj, error: subjErr } = await admin.from("subjects").insert({ school_id: schoolId, code: `C4S-${crypto.randomUUID().slice(0, 4)}`, name: "Science" }).select("id").single();
 assert.ifError(subjErr);
-const { data: gv, error: gvErr } = await admin.from("grading_versions").insert({ school_id: schoolId, code: `C4GV-${crypto.randomUUID().slice(0, 4)}`, effective_from: "2026-04-01", rules: { bands: [{ grade: "A", min: 80 }, { grade: "B", min: 60 }, { grade: "C", min: 0 }] } }).select("id").single();
+const { data: gv, error: gvErr } = await admin.from("grading_versions").insert({
+  school_id: schoolId,
+  code: `C4GV-${crypto.randomUUID().slice(0, 4)}`,
+  effective_from: "2026-04-01",
+  rules: {
+    absentCountsAsZero: true,
+    roundingDecimals: 2,
+    gradeBands: [{ grade: "A", minPercent: 80 }, { grade: "B", minPercent: 60 }, { grade: "C", minPercent: 0 }],
+  },
+}).select("id").single();
 assert.ifError(gvErr);
 const { data: exam, error: exErr } = await admin.from("examinations").insert({ school_id: schoolId, academic_year_id: ay.id, term_id: term.id, grading_version_id: gv.id, name: `C4 Exam ${crypto.randomUUID().slice(0, 4)}`, state: "marks_open" }).select("id, name").single();
 assert.ifError(exErr);
@@ -137,18 +146,34 @@ const { data: linkRow } = await admin.from("guardian_student_links").insert({ sc
 const browser = await chromium.launch({ headless: true });
 const report = [];
 try {
-  // 1. Teacher saves 86 via visible UI
+  // 1. Teacher saves 86 via visible UI (blank rows start as "missing" — select "scored" first!)
   const tCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const tPage = await tCtx.newPage();
   await loginBrowser(tPage, teacher);
   await tPage.goto(`${APP_URL}/teacher/results`, { waitUntil: "networkidle" });
-  const scoreInput = tPage.locator('input[type="number"]').first();
-  await scoreInput.waitFor({ timeout: 15000 });
+  const paperSelect = tPage.locator("#paper-select");
+  await paperSelect.waitFor({ timeout: 15000 });
+  const c4OptionVal = await paperSelect.locator("option").evaluateAll((opts) => {
+    const hit = opts.find((o) => (o.textContent || "").includes("Class C4"));
+    return hit ? hit.getAttribute("value") : null;
+  });
+  assert.ok(c4OptionVal, "Teacher must see Class C4 Science paper in #paper-select");
+  await paperSelect.selectOption(c4OptionVal);
+  const c4Row = tPage.locator("tbody tr", { hasText: "C4 Term Pupil" }).first();
+  await c4Row.waitFor({ timeout: 15000 });
+  const statusSelect = c4Row.locator('select[id^="status-"]');
+  await statusSelect.selectOption("scored");
+  const scoreInput = c4Row.locator('input[id^="score-"]');
   await scoreInput.fill("86");
   await tPage.locator('button:has-text("Save Draft Marks")').click();
   await tPage.waitForSelector('text=Saved draft marks', { timeout: 10000 });
   await tPage.reload({ waitUntil: "networkidle" });
-  assert.equal(await tPage.locator('input[type="number"]').first().inputValue(), "86");
+  await tPage.locator("#paper-select").selectOption(c4OptionVal);
+  const c4RowAfter = tPage.locator("tbody tr", { hasText: "C4 Term Pupil" }).first();
+  await c4RowAfter.waitFor({ timeout: 15000 });
+  assert.equal(await c4RowAfter.locator('select[id^="status-"]').inputValue(), "scored");
+  assert.equal(await c4RowAfter.locator('input[id^="score-"]').inputValue(), "86");
+  await tPage.screenshot({ path: path.join(OUT_DIR, "p8-c4-teacher-marks-1280.png"), fullPage: true });
   report.push({ step: "C4-1 Teacher saves 86% draft marks in UI & persists after reload", status: "PASS" });
   await tCtx.close();
 

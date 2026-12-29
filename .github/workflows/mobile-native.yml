@@ -38,6 +38,8 @@ jobs:
         env:
           EXPO_PUBLIC_APP_ENV: staging
           EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           npm run export:android --workspace=skp-family-mobile
           npm run export:android --workspace=skp-staff-mobile
@@ -68,6 +70,8 @@ jobs:
         env:
           EXPO_PUBLIC_APP_ENV: staging
           EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           mkdir -p artifacts/android
           for APP in family-mobile staff-mobile; do
@@ -101,6 +105,8 @@ jobs:
         env:
           EXPO_PUBLIC_APP_ENV: staging
           EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           mkdir -p artifacts/ios
           for APP in family-mobile staff-mobile; do
@@ -109,8 +115,9 @@ jobs:
             (cd "apps/$APP/ios" && pod install)
             WS=$(ls -d apps/$APP/ios/*.xcworkspace | head -n 1)
             SCHEME=$(basename "$WS" .xcworkspace)
-            xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -derivedDataPath "artifacts/ios/dd-$APP" CODE_SIGNING_ALLOWED=NO build | tail -n 30
-            APP_BUNDLE=$(find "artifacts/ios/dd-$APP/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
+            DD_DIR="$RUNNER_TEMP/dd-$APP"
+            xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -derivedDataPath "$DD_DIR" CODE_SIGNING_ALLOWED=NO build | tail -n 30
+            APP_BUNDLE=$(find "$DD_DIR/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
             ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios/skp-$APP-staging-sim-v0.1.0.zip"
           done
           shasum -a 256 artifacts/ios/*.zip | tee artifacts/ios/SHA256SUMS.txt
@@ -119,5 +126,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: skp-ios-simulator-builds
-          path: artifacts/ios/
+          path: |
+            artifacts/ios/*.zip
+            artifacts/ios/SHA256SUMS.txt
           retention-days: 14
