@@ -118,17 +118,17 @@ export default function InventoryPage() {
       onRetry={() => void load()}
     >
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_location", name: locName }, t("Store room added.", "भंडार जोड़ा गया।")).then((ok) => ok && setLocName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center">
-          <input required value={locName} onChange={(e) => setLocName(e.target.value)} placeholder={t("New store location", "नया भंडार स्थान")} className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
-          <button type="submit" className="min-h-[42px] px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_location", name: locName }, t("Store room added.", "भंडार जोड़ा गया।")).then((ok) => ok && setLocName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center min-w-0">
+          <input required value={locName} onChange={(e) => setLocName(e.target.value)} placeholder={t("New store location", "नया भंडार स्थान")} className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
+          <button type="submit" className="min-h-[42px] shrink-0 px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
         </form>
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_supplier", name: supName }, t("Supplier added.", "विक्रेता जोड़ा गया।")).then((ok) => ok && setSupName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center">
-          <input required value={supName} onChange={(e) => setSupName(e.target.value)} placeholder={t("New supplier name", "नया विक्रेता")} className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
-          <button type="submit" className="min-h-[42px] px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_supplier", name: supName }, t("Supplier added.", "विक्रेता जोड़ा गया।")).then((ok) => ok && setSupName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center min-w-0">
+          <input required value={supName} onChange={(e) => setSupName(e.target.value)} placeholder={t("New supplier name", "नया विक्रेता")} className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
+          <button type="submit" className="min-h-[42px] shrink-0 px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
         </form>
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_item", name: itName, itemKind: "consumable" }, t("Item added.", "वस्तु जोड़ी गई।")).then((ok) => ok && setItName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center">
-          <input required value={itName} onChange={(e) => setItName(e.target.value)} placeholder={t("New item name", "नई वस्तु")} className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
-          <button type="submit" className="min-h-[42px] px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_item", name: itName, itemKind: "consumable" }, t("Item added.", "वस्तु जोड़ी गई।")).then((ok) => ok && setItName("")); }} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-2 items-center min-w-0">
+          <input required value={itName} onChange={(e) => setItName(e.target.value)} placeholder={t("New item name", "नई वस्तु")} className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm" />
+          <button type="submit" className="min-h-[42px] shrink-0 px-3 rounded-xl bg-[#183451] text-white text-xs font-bold">{t("Add", "जोड़ें")}</button>
         </form>
       </div>
 

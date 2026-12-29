@@ -1,6 +1,19 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-29 — Phase 7 Department Staff Portals, Management & `C1`–`C5`)
+## Latest Deployed Version (2026-12-29 — Phase 7 Closeout `R1`–`R6`, Migration `000027`, Full Dept UIs)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`ddf8f63c-c2a9-4476-b3c8-68de68e73cdb`** (`phase7/acceptance-closeout`, CI-verified `ef437ec` + synced `484,313`-byte DB types + `staff/inventory/page.tsx` button layout fix + `p7-closeout-e2e.mjs` `principal` role fix; **`44 ms` startup**, `255` assets — `21` uploaded / `218` reused, **`6210.94 KiB` / `1720.93 KiB` gzip**, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy (`cf workers secrets list --worker skp-school-os-staging`). Do **NOT** pass `--force` on `cf deploy` and do **NOT** run `cf workers versions list`.
+- **Rollback Version IDs:** **`bb266767-5fed-4c8a-814d-a0f0fbde79e2` (Phase 7 initial)**, `f8aaf026-8e73-4ee0-ac1f-5e6caeea9681` (Phase 6), `aa5c2a91-65b3-4a1c-a06e-8d63afecccec` (Phase 5), `e6dafc54-a409-4fef-b663-fdfba99a21b3` (Phase 4 `C1`–`C5`)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`38` migration entries** (`phase7_closeout_hardening` `000027` applied — **`205/205`** public RLS ON, `p7_closeout_rpc_sr=8`, `p7_closeout_rpc_bad=0`, **`24/117/303`**, **`19` flags**, `admin_creep=0`, **`0` performance warnings**, `health: []`, `students=0, invoices=0, payments=0, auth_users=1, audit_events=35`; preserved owner's pre-existing `hr_enabled=true` & `transport_enabled=true`, remaining **11** dept flags strictly `false`).
+- **Remote `--phase7 --expect-live-finance-off` Verifier:**
+  - Run #1 (immediately post-deploy): `192/193` (1 transient 30s timeout on `GET /contact`; cold `/api/v1/health` `2,957 ms`, warm `1,223 ms` / `1,210 ms`).
+  - Run #2 (full rerun): **`193/193 PASS`** (cold `/api/v1/health`: **`1,660 ms`**; warm1: **`430 ms`**; warm2: **`424 ms`**; `GET /contact`: `200`, `647 ms`).
+  - Additional anonymous guard checks: `CERT_PDF_ANON` (`/api/v1/staff/certificates/.../pdf`), `STORE_ANON` (`/api/v1/staff/store`), and `MGMT_CSV_ANON` (`/api/v1/management/academics?export=summary_csv`) all returned **`401 private, no-store`**.
+- **CI Evidence:** [`52566681559`](https://github.com/infinity-me/SKP-SPS/actions/runs/52566681559) (`4/4`) & [`52566681574`](https://github.com/infinity-me/SKP-SPS/actions/runs/52566681574) (**`30/30` steps GREEN** on `ef437ec`: `13/13` Phase 7 Closeout E2E, `6/6` smoke browser, `12/12` dept closeout browser; final CI re-run follows commit of types + inventory button polish + `p7-closeout-e2e.mjs` + docs).
+
+## Previous Deployed Version (2026-12-29 — Phase 7 Department Staff Portals, Management & `C1`–`C5`)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`bb266767-5fed-4c8a-814d-a0f0fbde79e2`** (`phase7/staff-portals-management`, `097c5f8` + live-schema fixes in `management/academics/route.ts` & `000026` + synced `481,255`-byte DB types; **`71 ms` startup**, `255` assets — `50` uploaded / `189` reused, **`6050.90 KiB` / `1688.53 KiB` gzip**, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`, **all 13 department flags `false`**)

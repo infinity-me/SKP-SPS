@@ -223,7 +223,7 @@ try {
     ["DEPT-09 Counselling owner-only UI", "counsellor", true, "/staff/counselling", "p7c-counselling-1280.png"],
     ["DEPT-10 Certificates UI", "principal", true, "/staff/certificates", "p7c-certificates-1280.png"],
     ["DEPT-11 Activities & Alumni UI", "principal", true, "/staff/activities", "p7c-activities-1280.png"],
-    ["DEPT-12 Complaints UI", "director", true, "/staff/complaints", "p7c-complaints-1280.png"],
+    ["DEPT-12 Complaints UI", "principal", true, "/staff/complaints", "p7c-complaints-1280.png"],
   ];
 
   for (const [label, role, mfa, route, png] of pagesToVerify) {

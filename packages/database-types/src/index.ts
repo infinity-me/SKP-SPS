@@ -5293,6 +5293,8 @@ export type Database = {
           updated_at: string
           updated_by: string | null
           version: number
+          wind_down_reason: string | null
+          wind_down_started_at: string | null
         }
         ComputedFields: never
         Insert: {
@@ -5305,6 +5307,8 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           version?: number
+          wind_down_reason?: string | null
+          wind_down_started_at?: string | null
         }
         Update: {
           created_at?: string
@@ -5316,6 +5320,8 @@ export type Database = {
           updated_at?: string
           updated_by?: string | null
           version?: number
+          wind_down_reason?: string | null
+          wind_down_started_at?: string | null
         }
         Relationships: [
           {
@@ -7108,8 +7114,11 @@ export type Database = {
           id: string
           issued_by: string
           issued_on: string
+          pdf_attempts: number
+          pdf_error: string | null
           pdf_object_key: string | null
           pdf_status: string
+          pdf_updated_at: string | null
           replaces_certificate_id: string | null
           request_id: string
           revoke_reason: string | null
@@ -7119,6 +7128,7 @@ export type Database = {
           serial_no: string
           snapshot_json: NonNullable<Json>
           student_id: string
+          template_snapshot: NonNullable<Json>
           verification_code_hash: string
         }
         ComputedFields: never
@@ -7128,8 +7138,11 @@ export type Database = {
           id?: string
           issued_by: string
           issued_on: string
+          pdf_attempts?: number
+          pdf_error?: string | null
           pdf_object_key?: string | null
           pdf_status?: string
+          pdf_updated_at?: string | null
           replaces_certificate_id?: string | null
           request_id: string
           revoke_reason?: string | null
@@ -7139,6 +7152,7 @@ export type Database = {
           serial_no: string
           snapshot_json?: NonNullable<Json>
           student_id: string
+          template_snapshot?: NonNullable<Json>
           verification_code_hash: string
         }
         Update: {
@@ -7147,8 +7161,11 @@ export type Database = {
           id?: string
           issued_by?: string
           issued_on?: string
+          pdf_attempts?: number
+          pdf_error?: string | null
           pdf_object_key?: string | null
           pdf_status?: string
+          pdf_updated_at?: string | null
           replaces_certificate_id?: string | null
           request_id?: string
           revoke_reason?: string | null
@@ -7158,6 +7175,7 @@ export type Database = {
           serial_no?: string
           snapshot_json?: NonNullable<Json>
           student_id?: string
+          template_snapshot?: NonNullable<Json>
           verification_code_hash?: string
         }
         Relationships: [
@@ -15460,6 +15478,30 @@ export type Database = {
         Args: { p_school_id: string; p_student_id: string }
         Returns: Json
       }
+      p7_complete_staff_exit_atomic: {
+        Args: {
+          p_actor_id: string
+          p_allow_with_open_obligations?: boolean
+          p_effective_on: string
+          p_employee_id: string
+          p_exit_note?: string
+          p_school_id: string
+          p_staff_membership_ids: string[]
+        }
+        Returns: Json
+      }
+      p7_decide_approval_atomic: {
+        Args: {
+          p_actor_id: string
+          p_actor_roles: string[]
+          p_approval_id: string
+          p_decision: string
+          p_expected_version: number
+          p_note?: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       p7_issue_certificate_atomic: {
         Args: {
           p_actor_id: string
@@ -15501,6 +15543,36 @@ export type Database = {
         }
         Returns: Json
       }
+      p7_store_order_cancel_v2: {
+        Args: {
+          p_actor_id: string
+          p_location_id?: string
+          p_order_id: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      p7_store_order_fulfil_v2: {
+        Args: {
+          p_actor_id: string
+          p_location_id?: string
+          p_order_id: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      p7_store_order_reserve_v2: {
+        Args: {
+          p_idempotency_key: string
+          p_items: Json
+          p_location_id?: string
+          p_note: string
+          p_order_ref: string
+          p_profile_id: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       p7_store_order_return_v2: {
         Args: {
           p_actor_id: string
@@ -15512,6 +15584,43 @@ export type Database = {
           p_school_id: string
         }
         Returns: Json
+      }
+      p7_store_product_adjust_stock: {
+        Args: {
+          p_actor_id: string
+          p_delta: number
+          p_expected_version: number
+          p_location_id: string
+          p_movement_type: string
+          p_product_id: string
+          p_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      p7_toggle_department_flag: {
+        Args: {
+          p_actor_id?: string
+          p_enabled: boolean
+          p_expected_version: number
+          p_key: string
+          p_reason?: string
+          p_school_id: string
+          p_wind_down?: boolean
+        }
+        Returns: Json
+      }
+      p7_write_audit_event: {
+        Args: {
+          p_action: string
+          p_actor_profile_id: string
+          p_entity_id: string
+          p_entity_type: string
+          p_reason?: string
+          p_redacted_diff?: Json
+          p_school_id: string
+        }
+        Returns: undefined
       }
       publish_page_revision: {
         Args: {
