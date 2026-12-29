@@ -876,6 +876,7 @@ await runScenario("F_CORRECTIONS_FULL", "F-B concurrent handover, F-C unclosed p
     allow_unapplied_credit: false, excess_credit_policy_approved: false,
   });
   const fAcct = await createUserWithRole({ schoolId: fId, roleCodes: ["accountant"], displayName: "F Acct" });
+  const fAcct2 = await createUserWithRole({ schoolId: fId, roleCodes: ["accountant"], displayName: "F Acct 2" });
   const fPrin = await createUserWithRole({ schoolId: fId, roleCodes: ["principal"], displayName: "F Prin" });
   const fCash = await createUserWithRole({ schoolId: fId, roleCodes: ["cashier"], displayName: "F Cash" });
 
@@ -887,7 +888,7 @@ await runScenario("F_CORRECTIONS_FULL", "F-B concurrent handover, F-C unclosed p
   const { data: hoSessRow } = await admin.from("cash_sessions").select("version").eq("id", csRes.json.session.id).single();
   const [ho1, ho2] = await Promise.all([
     fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: hoSessRow.version, amountPaise: 10000, note: "ho1" } }),
-    fPrin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: hoSessRow.version, amountPaise: 10000, note: "ho2" } }),
+    fAcct2.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: hoSessRow.version, amountPaise: 10000, note: "ho2" } }),
   ]);
   const hoStatuses = [ho1.status, ho2.status].sort((a, b) => a - b);
   assert.deepEqual(hoStatuses, [200, 409], `Expected one 200 and one 409 on concurrent handover, got ${hoStatuses}`);
