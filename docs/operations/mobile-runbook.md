@@ -1,6 +1,10 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-29 · **Branch:** `phase8/family-staff-mobile` (from `fc45a47e1b0e2d7733f3a1b55b644f9c89920cfc`)
+**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (code SHA `ba64e9b1fca4da9c67ac1bdec37ef0771a17f9e4`, mobile CI `52583153568` on `773035c`, Android 16 emulator tested on `52577976686` / `9d6dc20`)
+
+> **Windows build note:** Local `gradlew assembleRelease` on Windows can fail inside `createBundleReleaseJsAndAssets` (`Unable to resolve module ./index.js` when workspace root contains spaces). Use the Linux CI workflow [`.github/workflows/mobile-native.yml`](../../.github/workflows/mobile-native.yml) (`52583153568` succeeded `3/3`, uploading ~63 MB APKs + ~34 MB iOS Simulator zips after moving `-derivedDataPath` to `$RUNNER_TEMP/dd-$APP`).
+> **Public build-time variables:** Set optional GitHub repository **Variables** (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — public values only, never secrets) before rebuilding APKs intended for live staging sign-in. Current CI APKs omit them intentionally and show `"App authentication settings are missing for this build."` until configured.
+> **Android 16 cold-start verified:** Both APKs installed side-by-side on `skp_test_api36` (`sdk_gphone64_x86_64`, API 36, `1080x2400 @ 420dpi`, zero Metro), cold-started (`4,365ms` Family / `6,275ms` Staff, `0` crash bytes), rendered crisp Devanagari after tapping `हिन्दी`, restarted cleanly (`4,050ms`), and uninstalled cleanly. Full matrix & SHA-256 checksums: [`phase8-device-acceptance-matrix.md`](phase8-device-acceptance-matrix.md).
 
 ## 1. Products & Provisional Staging Identifiers
 
