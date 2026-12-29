@@ -912,7 +912,8 @@ await runScenario("F_CORRECTIONS_FULL", "F-B concurrent handover, F-C unclosed p
   });
   await fAcct.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: planNoCredit.json.plan.id, decision: "submit" } });
   await fPrin.jar.req("/api/v1/finance/plans", { method: "POST", json: { action: "decide_plan", feePlanId: planNoCredit.json.plan.id, decision: "approve" } });
-  const invNoCredit = (await admin.from("invoices").insert({ school_id: fId, debtor_id: fDebtor.id, academic_year_id: fAy.id, fee_plan_id: planNoCredit.json.plan.id, source_type: "fee_plan", period_label: "FD-Test", due_date: "2026-08-10", total_paise: 50000, concession_paise: 0, state: "open" }).select("id").single()).data;
+  const invNoCredit = (await admin.from("invoices").insert({ school_id: fId, debtor_id: fDebtor.id, academic_year_id: fAy.id, fee_plan_id: planNoCredit.json.plan.id, billing_key: "FD-TEST-001", source_type: "plan", period_label: "FD-Test", due_date: "2026-08-10", total_paise: 50000, concession_paise: 0, state: "open" }).select("id").single()).data;
+  assert.ok(invNoCredit?.id, "invNoCredit must insert cleanly");
   const blockedOver = await fCash.jar.req("/api/v1/finance/operations", {
     method: "POST",
     json: { action: "record_counter_cash", cashSessionId: cs2.json.session.id, debtorId: fDebtor.id, amountPaise: 55000, allocations: [{ invoiceId: invNoCredit.id, amountPaise: 50000 }], allowUnappliedCredit: true, idempotencyKey: "fd-block-0001" },

@@ -9,9 +9,9 @@ const require = createRequire(import.meta.url);
  *
  * - Strictly separate from synthetic `supabase/seed.sql`!
  * - Default mode is `--dry-run`: writes ZERO database changes and prints exact records.
- * - Verifies exact expected total: 223 configuration records
- *   (1 school + 1 branch + 1 private settings + 1 public draft + 22 roles + 53 permissions
- *    + 134 role_permissions + 4 notification defaults + 6 feature flags = 223).
+ * - Verifies exact expected total: 257 configuration records
+ *   (1 school + 1 branch + 1 private settings + 1 public draft + 22 roles + 65 permissions
+ *    + 156 role_permissions + 4 notification defaults + 6 feature flags = 257).
  * - Supports `--compare-file=<snapshot.json>` to detect existing matching records,
  *   conflicting configuration, partial prior applications, and permission drift
  *   instead of blindly relying on `ON CONFLICT DO NOTHING`.
@@ -29,7 +29,7 @@ const {
   ROLE_PERMISSIONS,
 } = require('../../packages/domain/src/permissions.js');
 
-const EXPECTED_TOTAL_RECORDS = 223;
+const EXPECTED_TOTAL_RECORDS = 257;
 
 const CONFIRMED_INSTITUTION = Object.freeze({
   slug: 'skp-sainik-public-school',

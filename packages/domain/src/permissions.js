@@ -100,6 +100,20 @@ const PERMISSION_CATALOG = Object.freeze([
   { code: 'health.notes.write', description: 'Record restricted medical visit notes' },
   { code: 'counselling.read', description: 'Read restricted counselling notes (no general admin override)' },
   { code: 'counselling.write', description: 'Record restricted counselling notes' },
+
+  // Phase 5: Academics, Timetable, Learning, Family Actions & Report Reissue
+  { code: 'academics.timetable.manage', description: 'Configure rooms, period grids, drafts, approvals and publish timetables' },
+  { code: 'academics.substitute.manage', description: 'Review teacher leave and publish time-scoped lesson substitutions' },
+  { code: 'learning.manage', description: 'Manage lesson topics, plans, assignments, feedback, questions and practice quizzes' },
+  { code: 'learning.submit', description: 'Submit own homework and practice quiz attempts' },
+  { code: 'family.leave.request', description: 'Submit or withdraw leave requests for self or permitted linked child' },
+  { code: 'family.leave.review', description: 'Review and decide student leave requests' },
+  { code: 'family.consent.respond', description: 'Respond to published activity consent forms for permitted linked child' },
+  { code: 'family.ptm.manage', description: 'Publish PTM slots and view scheduled bookings' },
+  { code: 'family.ptm.book', description: 'Book, reschedule, or cancel PTM slots for permitted linked child' },
+  { code: 'cases.family.submit', description: 'Submit help, feedback, attendance correction, or confidential grievance' },
+  { code: 'cases.family.handle', description: 'Review and respond to assigned family cases and confidential grievances' },
+  { code: 'reports.reissue', description: 'Approve and reissue corrected published report card revisions' },
 ]);
 
 /**
@@ -134,6 +148,8 @@ const ROLE_PERMISSIONS = Object.freeze({
     'cms.review', 'cms.publish',
     'audit.read', 'reports.management',
     'hr.read',
+    'academics.timetable.manage', 'academics.substitute.manage',
+    'family.leave.review', 'family.ptm.manage', 'cases.family.handle', 'reports.reissue',
   ],
   director: [
     'students.read', 'records.read_all',
@@ -167,17 +183,22 @@ const ROLE_PERMISSIONS = Object.freeze({
     'attendance.read', 'attendance.correct',
     'results.read', 'results.review', 'results.publish', 'results.correct', 'marks.publish',
     'reports.management',
+    'academics.timetable.manage', 'academics.substitute.manage',
+    'learning.manage', 'family.leave.review', 'family.ptm.manage', 'reports.reissue',
   ],
   teacher: [
     'students.read',
     'attendance.read', 'attendance.mark', 'attendance.finalise',
     'results.read', 'results.enter',
+    'learning.manage', 'family.leave.review', 'family.ptm.manage',
   ],
   student: [
     'students.read_own', 'attendance.read', 'results.read',
+    'learning.submit', 'family.leave.request', 'cases.family.submit',
   ],
   guardian: [
     'students.read_linked', 'attendance.read', 'results.read', 'fees.read',
+    'family.leave.request', 'family.consent.respond', 'family.ptm.book', 'cases.family.submit',
   ],
   hr: [
     'hr.read', 'hr.manage', 'audit.read', 'reports.management',
@@ -227,6 +248,8 @@ const MFA_REQUIRED_PERMISSIONS = Object.freeze(new Set([
   'results.publish',
   'results.correct',
   'marks.publish',
+  'reports.reissue',
+  'cases.family.handle',
   'settings.manage',
   'roles.assign',
   'permissions.grant',
