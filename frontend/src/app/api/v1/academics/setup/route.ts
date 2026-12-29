@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
         ? db.from("period_slots").select("id, academic_year_id, day_of_week, slot_order, label, kind, starts_at, ends_at").eq("school_id", guard.schoolId).eq("academic_year_id", yearId).order("day_of_week").order("slot_order")
         : db.from("period_slots").select("id, academic_year_id, day_of_week, slot_order, label, kind, starts_at, ends_at").eq("school_id", guard.schoolId).order("day_of_week").order("slot_order"),
       db.from("subject_offerings").select("id, academic_year_id, class_id, subject_id, weekly_periods, requires_lab, is_elective, elective_group").eq("school_id", guard.schoolId),
-      db.from("teaching_assignments").select("id, academic_year_id, section_id, subject_id, teacher_profile_id, valid_from, valid_to, is_class_mentor, status").eq("school_id", guard.schoolId),
+      db.from("teaching_assignments").select("id, academic_year_id, section_id, subject_id, profile_id, valid_from, valid_to, is_class_teacher, status").eq("school_id", guard.schoolId),
       db.from("memberships").select("profile_id, roles!inner(code), profiles!inner(display_name)").eq("school_id", guard.schoolId).eq("status", "active").in("roles.code", ["teacher", "academic_coordinator", "principal"]),
       db.from("teacher_leave_requests").select("id, teacher_profile_id, starts_on, ends_on, reason, status, decision_note, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(50),
       db.from("substitutions").select("id, timetable_entry_id, leave_request_id, substitute_profile_id, substitute_date, status, reason").eq("school_id", guard.schoolId).order("substitute_date", { ascending: false }).limit(50),
@@ -275,7 +275,7 @@ export async function POST(request: NextRequest) {
     if (d.action === "create_teaching_assignment") {
       const { data, error } = await admin.from("teaching_assignments").insert({
         school_id: guard.schoolId, academic_year_id: d.academicYearId, section_id: d.sectionId, subject_id: d.subjectId,
-        teacher_profile_id: d.teacherProfileId, valid_from: d.validFrom, valid_to: d.validTo ?? null, is_class_mentor: d.isClassMentor, status: "active",
+        profile_id: d.teacherProfileId, valid_from: d.validFrom, valid_to: d.validTo ?? null, is_class_teacher: d.isClassMentor, status: "active",
       }).select("*").single();
       if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
       return privateJson({ success: true, requestId: guard.requestId, assignment: data }, 201, guard.requestId, guard.routeCtx);

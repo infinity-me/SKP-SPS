@@ -87,7 +87,7 @@ export async function GET(request: NextRequest) {
           .from("teaching_assignments")
           .select("section_id, subject_id, sections(id, name, classes(id, name))")
           .eq("school_id", guard.schoolId)
-          .eq("teacher_profile_id", actor)
+          .eq("profile_id", actor)
           .eq("status", "active")
           .lte("valid_from", sessionDate)
           .or(`valid_to.is.null,valid_to.gte.${sessionDate}`),

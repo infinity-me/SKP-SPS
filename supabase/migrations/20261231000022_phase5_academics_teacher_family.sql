@@ -165,11 +165,7 @@ CREATE INDEX IF NOT EXISTS idx_ta_teacher ON public.teacher_availability (school
 CREATE INDEX IF NOT EXISTS idx_ta_slot ON public.teacher_availability (school_id, period_slot_id);
 CREATE INDEX IF NOT EXISTS idx_ta_ay ON public.teacher_availability (school_id, academic_year_id);
 
-ALTER TABLE public.teaching_assignments
-  ADD COLUMN IF NOT EXISTS valid_from date NOT NULL DEFAULT DATE '2020-01-01',
-  ADD COLUMN IF NOT EXISTS valid_to date,
-  ADD COLUMN IF NOT EXISTS is_class_mentor boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'ended'));
+-- teaching_assignments already carries profile_id, is_class_teacher, is_substitute, valid_from, valid_to, status from 000009!
 
 -- ─── P5-C: Timetable Versions, Entries, Teacher Leave & Substitutions ────────
 
@@ -305,7 +301,7 @@ AS $$
     SELECT 1 FROM public.teaching_assignments ta
     WHERE ta.school_id = p_school_id
       AND ta.section_id = p_section_id
-      AND ta.teacher_profile_id = app_private.current_profile_id()
+      AND ta.profile_id = app_private.current_profile_id()
       AND ta.status = 'active'
       AND (p_subject_id IS NULL OR ta.subject_id = p_subject_id)
       AND ta.valid_from <= p_on_date

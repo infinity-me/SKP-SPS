@@ -198,7 +198,7 @@ export async function isTeacherAuthorizedForSectionDate(
     .select("id")
     .eq("school_id", params.schoolId)
     .eq("section_id", params.sectionId)
-    .eq("teacher_profile_id", params.teacherProfileId)
+    .eq("profile_id", params.teacherProfileId)
     .eq("status", "active")
     .lte("valid_from", onDate)
     .or(`valid_to.is.null,valid_to.gte.${onDate}`);

@@ -11,7 +11,7 @@ interface SetupState {
   policies: Array<{ id: string; kind: string; code: string; label: string; status: string; effective_from: string }>;
   rooms: Array<{ id: string; code: string; name: string; kind: string; capacity: number }>;
   periodSlots: Array<{ id: string; day_of_week: number; slot_order: number; label: string; kind: string; starts_at: string; ends_at: string }>;
-  teachingAssignments: Array<{ id: string; section_id: string; subject_id: string; teacher_profile_id: string; valid_from: string; status: string }>;
+  teachingAssignments: Array<{ id: string; section_id: string; subject_id: string; profile_id: string; valid_from: string; status: string }>;
   teachers: Array<{ profileId: string; displayName: string; role: string }>;
   teacherLeaves: Array<{ id: string; teacher_profile_id: string; starts_on: string; ends_on: string; reason: string; status: string }>;
 }

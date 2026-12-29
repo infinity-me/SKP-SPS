@@ -148,7 +148,7 @@ export async function POST(request: NextRequest) {
     const [slotsR, roomsR, assignR, offersR, availR, existingR, secsR] = await Promise.all([
       admin.from("period_slots").select("id, day_of_week, slot_order, kind").eq("school_id", guard.schoolId).eq("academic_year_id", ver.academic_year_id).eq("kind", "period"),
       admin.from("rooms").select("id, kind, capacity").eq("school_id", guard.schoolId).eq("status", "active"),
-      admin.from("teaching_assignments").select("section_id, subject_id, teacher_profile_id").eq("school_id", guard.schoolId).eq("academic_year_id", ver.academic_year_id).eq("status", "active").in("section_id", d.sectionIds),
+      admin.from("teaching_assignments").select("section_id, subject_id, profile_id").eq("school_id", guard.schoolId).eq("academic_year_id", ver.academic_year_id).eq("status", "active").in("section_id", d.sectionIds),
       admin.from("subject_offerings").select("class_id, subject_id, weekly_periods, requires_lab").eq("school_id", guard.schoolId).eq("academic_year_id", ver.academic_year_id),
       admin.from("teacher_availability").select("teacher_profile_id, period_slot_id, is_available").eq("school_id", guard.schoolId).eq("academic_year_id", ver.academic_year_id).eq("is_available", false),
       admin.from("timetable_entries").select("section_id, subject_id, teacher_profile_id, room_id, day_of_week, period_slot_id").eq("school_id", guard.schoolId).eq("version_id", ver.id).eq("status", "active"),
@@ -161,12 +161,12 @@ export async function POST(request: NextRequest) {
       offerMap.set(`${o.class_id}:${o.subject_id}`, { weekly_periods: o.weekly_periods, requires_lab: o.requires_lab });
     }
 
-    const requirements = ((assignR.data ?? []) as Array<{ section_id: string; subject_id: string; teacher_profile_id: string }>).map((a) => {
+    const requirements = ((assignR.data ?? []) as Array<{ section_id: string; subject_id: string; profile_id: string }>).map((a) => {
       const off = offerMap.get(`${secClass.get(a.section_id)}:${a.subject_id}`);
       return {
         sectionId: a.section_id,
         subjectId: a.subject_id,
-        teacherProfileId: a.teacher_profile_id,
+        teacherProfileId: a.profile_id,
         weeklyPeriods: off?.weekly_periods ?? 0,
         requiresLab: off?.requires_lab ?? false,
       };
