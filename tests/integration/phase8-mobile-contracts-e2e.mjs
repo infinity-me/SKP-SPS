@@ -9,8 +9,32 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
-import { authenticator } from "./totp-helper.mjs";
+import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+
+function base32Decode(str) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = String(str).toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+  let bits = "";
+  for (const ch of clean) {
+    const val = alphabet.indexOf(ch);
+    if (val === -1) throw new Error("Invalid base32 char");
+    bits += val.toString(2).padStart(5, "0");
+  }
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+
+function generateTotp(secretBase32) {
+  const key = base32Decode(secretBase32);
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  return ((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
+}
 
 const BASE = (process.env.TEST_APP_ORIGIN || "http://127.0.0.1:3000").replace(/\/$/, "");
 const SB_URL = process.env.LOCAL_SUPABASE_URL;
@@ -72,7 +96,7 @@ async function makeBearerUser(schoolId, roleCode, name, enrollMfa = false) {
   if (enrollMfa) {
     const { data: enr, error: ee } = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "P8 Test" });
     assert.ifError(ee);
-    const code = authenticator.generate(enr.totp.secret);
+    const code = generateTotp(enr.totp.secret);
     const { data: ch, error: ce } = await client.auth.mfa.challenge({ factorId: enr.id });
     assert.ifError(ce);
     const { data: ver, error: ve } = await client.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code });
