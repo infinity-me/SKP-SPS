@@ -76,12 +76,12 @@ BEGIN
     RAISE EXCEPTION 'FAIL: btree_gist schema expected extensions, got %', v_btree_schema;
   END IF;
 
-  -- Verify bootstrap catalogue when pre-loaded by CI (22 roles / 53 perms / 134 grants)
+  -- Verify bootstrap catalogue when pre-loaded by CI (22 roles / 65 perms / 156 grants)
   SELECT count(*) INTO v_roles FROM public.roles;
   SELECT count(*) INTO v_perms FROM public.permissions;
   SELECT count(*) INTO v_grants FROM public.role_permissions;
-  IF v_roles > 0 AND (v_roles <> 22 OR v_perms <> 53 OR v_grants <> 134) THEN
-    RAISE EXCEPTION 'FAIL: catalogue mismatch roles=% perms=% grants=% (expected 22/53/134)', v_roles, v_perms, v_grants;
+  IF v_roles > 0 AND (v_roles <> 22 OR v_perms <> 65 OR v_grants <> 156) THEN
+    RAISE EXCEPTION 'FAIL: catalogue mismatch roles=% perms=% grants=% (expected 22/65/156)', v_roles, v_perms, v_grants;
   END IF;
 
   RAISE NOTICE 'PASS [1]: Structural, privilege, RPC lockdown, and catalogue checks passed.';
