@@ -58,9 +58,13 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
   - `accountant`/`cashier` default post-login redirect targets `/staff/finance`. Staging keeps `ENABLE_LIVE_FINANCE` **OFF** (`POST /api/v1/payment-instructions` & `POST /api/v1/payment-claims` return `403`).
   - Refunds enforce **3 distinct people** (`requested_by`, `approved_by`, `debit_confirmed_by`). Payment destinations and reversals enforce `created_by <> approved_by` across all roles.
 
-### Complete Effective Role × Permission Matrix (22 Roles, 53 Permissions, 134 Grants)
+### Complete Effective Role × Permission Matrix (22 Roles, 65 Permissions, 156 Grants — Post-`000022`)
 
-Source of truth: [`packages/domain/src/permissions.js`](../../packages/domain/src/permissions.js) (enforced in `frontend/tests/p15-security-and-rbac.test.mjs`).
+> **Phase 5 Additions (`000022` — +12 permissions, +22 grants, zero auto-grant to `admin`):** `academics.timetable.manage`, `academics.substitute.manage`, `learning.manage`, `learning.submit`, `family.leave.request`, `family.leave.review`, `family.consent.respond`, `family.ptm.manage`, `family.ptm.book`, `cases.family.submit`, `cases.family.handle`, `reports.reissue`. Assigned strictly to `academic_coordinator` (+6), `principal` (+6 incl. `cases.family.handle`), `teacher` (+3), `student` (+3), and `guardian` (+4). Verified `admin_creep=0` on hosted `pbabwsihoffmlujgykdp` and `22/65/156` (`257` bootstrap rows) in CI.
+>
+> **Post-Login Redirects Updated:** `guardian` → `/parent`, `academic_coordinator` → `/staff/exams`, `principal`/`director` → `/management`. `quiz_questions` is staff-only (`learning.manage`) so students cannot read answer keys via PostgREST. `family_cases` & `family_case_messages` restrict confidential grievances strictly to opener, assigned handler, or `cases.family.handle`.
+
+Source of truth: [`packages/domain/src/permissions.js`](../../packages/domain/src/permissions.js) (enforced in `frontend/tests/p15-security-and-rbac.test.mjs`). Below is the Phase 1–4 base table (134 grants) plus the 22 Phase 5 grants noted above:
 
 | Role Code | Count | Granted Permission Codes |
 | :--- | :---: | :--- |
@@ -87,7 +91,7 @@ Source of truth: [`packages/domain/src/permissions.js`](../../packages/domain/sr
 | `cms_editor` | 1 | `cms.edit` |
 | `cms_publisher` | 3 | `cms.edit`, `cms.review`, `cms.publish` |
 
-*(Wait: exact `principal` grant count is `20` — `sum = 22+4+20+13+13+5+3+7+10+6+3+4+4+2+3+3+3+3+1+1+1+3 = 134`! Let's fix the `19` typo in the same moment or right after checking!)*
+*(Exact base sum = `22+4+20+13+13+5+3+7+10+6+3+4+4+2+3+3+3+3+1+1+1+3 = 134`, plus `+22` Phase 5 grants = **`156`** total.)*
 
 ## P0 Containment Applied to Legacy Express Backend
 

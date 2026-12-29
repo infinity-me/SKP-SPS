@@ -1,6 +1,17 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-29 — Phase 4 Corrections & Acceptance `C1`–`C5`)
+## Latest Deployed Version (2026-12-29 — Phase 5 Academics, Teacher & Family + `F-A`–`F-F`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`aa5c2a91-65b3-4a1c-a06e-8d63afecccec`** (`phase5/academics-teacher-family`, CI verified `e6eea16` + synced `307,714`-byte DB types; **`32 ms` startup**, `234` assets, `74` uploaded incl. `/fonts/NotoSansDevanagari-Regular.ttf`, `5538.38 KiB` / `1594.37 KiB` gzip, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy (`cf workers secrets list --worker skp-school-os-staging`). Do **NOT** pass `--force` on `cf deploy`.
+- **Rollback Version IDs:** `e6dafc54-a409-4fef-b663-fdfba99a21b3` (Phase 4 `C1`–`C5` + zoom fix), `72fd9d84-7fd7-4349-9b08-7197b6a0f997`, `358c2609-54e1-48c6-8c56-6afefee1ce49`, `7ea50d2b-dbd6-4461-9ec6-264e674bd403`
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`29` migration entries** (`000021` + `000022` applied as `20261229103730`..`20261229104020`; `128/128` public RLS ON, `22/65/156`, `0` admin creep, `academic-files` private, `p5_sr_delete=0`, `append_only_sr_update=0`, `rpc_bad_grants=0`, `health` `0` issues)
+- **Remote `--phase5 --expect-live-finance-off` Verifier:** **`150/150 PASS`** (Cold `/api/v1/health`: **`2,371 ms`**; Warm1: **`1,152 ms`**; Warm2: **`1,126 ms`**; `/fonts/NotoSansDevanagari-Regular.ttf`: `200`; all 11 Phase 5 APIs: `401 private, no-store`; all 11 Phase 5 SSR pages: `307 private, no-store`; anon receipt: `403 private, no-store`; live-finance-off POSTs: `403 private, no-store`)
+- **Chrome CDP (`Chrome/159.0.8154.113`):** **`13/13 PASS`** (`/`, `/login` at `320/390/768/1440px`, `/pay-fees` EN/HI + `720x450@2x` 200% zoom, Hindi reload persistence, and real-browser redirects for `/teacher`, `/parent`, `/staff/exams`, `/management`; `overflow=false`, `brokenImgs=0`, `me401=0`, `httpErr=0`, `consoleErr=0`, `exc=0`, `liveQr=false`, `fabOverlap=false`)
+- **CI Evidence:** [`52501870134`](https://github.com/infinity-me/SKP-SPS/actions/runs/52501870134) (`4/4`) & [`52501870119`](https://github.com/infinity-me/SKP-SPS/actions/runs/52501870119) (ALL steps **100% GREEN** on `e6eea16`: `24/24` Auth, `18/18` Registry, `8/8` P3, `9/9` P4, `7/7` P5 `A01`–`A18`, `81/81` unit, `148/148` + `150/150` preview)
+
+## Previous Deployed Version (2026-12-29 — Phase 4 Corrections & Acceptance `C1`–`C5`)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`e6dafc54-a409-4fef-b663-fdfba99a21b3`** (`d969264` + 200%-zoom `ChatWidget`/`/pay-fees` gutter fix + synced `238,269`-byte DB types; `48 ms` startup, `215` assets, `4047.75 KiB` / `1011.61 KiB` gzip, `CLIENT_ASSET_SECRET_HITS=0`, `domains: []`, `ENABLE_LIVE_FINANCE` **OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)

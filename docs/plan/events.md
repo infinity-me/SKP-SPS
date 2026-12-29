@@ -62,3 +62,12 @@ All side-effect notifications are written atomically inside the business databas
 - Added `app_private.audit_finance_table_change()` triggers on `opening_balances`, `cash_bank_deposits`, and `close_period_revisions`.
 - `public.close_period_revisions` records append-only `closed`, `reopened`, `reclosed`, `discrepancy_attempt`, and `recount` snapshots (shortage attempts commit a revision row even when closure returns HTTP `422`).
 - `public.finance_apply_invoice_adjustment` emits `finance.invoice.adjusted` (w/ `creditNoteExcessPaise` when applicable); `POST /api/v1/payment-instructions/[id]/reveal-bank` writes redacted reveal audit metadata (never full account numbers).
+
+## Phase 4 `F-B` & Phase 5 Academic / Family Events (`000021` + `000022`)
+
+- `finance.cash_handover.acknowledged`: logged atomically inside `finance_acknowledge_cash_handover()` with discrepancy paise.
+- `academics.attendance.finalised`: writes deterministic `notification_outbox` (`app_private.deterministic_uuid('att.absent:' || session_id || ':' || enrolment_id)`) + single `inbox_messages` alert strictly to active `academic`-scoped guardians (idempotent replay emits `0` duplicate alerts).
+- `academics.attendance.corrected`: appends to immutable `attendance_corrections` and notifies active `academic`-scoped guardians.
+- `academics.exam.published`: emits deterministic `results.released` outbox/inbox notifications to student and active `academic`-scoped guardians (`report_snapshots` rev 1 frozen).
+- `academics.report.reissued`: retains rev 1 (`superseded`), inserts rev 2 (`is_current = true`), and audits both IDs + new percentage.
+- `ptm.booked`: `family_book_ptm_slot()` notifies both guardian and teacher atomically on single winning booking.

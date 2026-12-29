@@ -180,3 +180,13 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 | `POST /api/v1/finance/claims/[id]/decision` | `fees.verify` + `aal2` + SoD | Atomic `finance_post_verified_claim` posting / clarification / rejection |
 | `GET / POST /api/v1/finance/operations` | `fees.*` / `reports.management` + `aal2` on writes | Authoritative `finance_period_summary`, `finance_close_period_v2` / `finance_reopen_period_v2`, `opening_balances` maker-checker, `cash_bank_deposits`, `finance_record_vendor_payment`, cheques, credits, refunds, vouchers, budgets, ageing/variance, paginated full `journal_lines` CSV (`?export=journal_csv`) |
 | `POST /api/v1/finance/payments/[id]/reversals` | `fees.reverse` + `aal2` + SoD | Propose & independently approve invoice-scoped `reversal_allocations` |
+
+## Phase 5 Academics, Teacher, Exam, Management & ONE Family Routes (`frontend/`, branch `phase5/academics-teacher-family`)
+
+| Surface | Route | Auth / Notes |
+| :--- | :--- | :--- |
+| Teacher Portal (9 routes) | `/teacher`, `/teacher/{schedule,students,attendance,learning,results,analytics,notice,self}` | Protected SSR (`307 /login` anon); live `teaching_assignments` & published substitutions |
+| ONE Combined Family Portal | `/student`, `/parent`, `/student/results` | Shared `FamilyPortal.tsx` (5 tabs, EN/HI toggle, sibling switcher w/ `AbortController` + request token + cache purge; separate student & guardian identities/permissions); `/student/results` serves real frozen snapshots & PDF downloads |
+| Exam Coordinator & Principal | `/staff/exams`, `/management` | Role-gated (`academic_coordinator→/staff/exams`, `principal`/`director→/management`); AAL2-gated exam publish/reissue & management summaries |
+| Admin Academic Setup | `/admin/academics` | Mounts `AcademicSetupPanel.tsx` (terms, policies, rooms, period grid, subject offerings) |
+| Phase 5 APIs (13 routes) | `/api/v1/{academics/setup,timetables,me/timetable,attendance/sessions,learning,exams,me/reports,reports/[id],reports/[id]/pdf,family,me/student/overview,me/children/[id]/overview,management/academics}` | All return `401 private, no-store` anon; `/reports/[id]/pdf` streams pure-JS `pdf-lib` + `NotoSansDevanagari-Regular.ttf` A4 PDF |
