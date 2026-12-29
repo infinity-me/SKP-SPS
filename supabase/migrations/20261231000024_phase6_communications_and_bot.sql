@@ -91,7 +91,6 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS idx_ba_created_by ON public.bot_answers (created_by) WHERE created_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ba_reviewed_by ON public.bot_answers (reviewed_by) WHERE reviewed_by IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_ba_approved_by ON public.bot_answers (approved_by) WHERE approved_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ba_superseded_by ON public.bot_answers (superseded_by_id) WHERE superseded_by_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ba_lookup ON public.bot_answers (school_id, status, locale, intent_key);
 
@@ -237,6 +236,7 @@ CREATE TABLE IF NOT EXISTS public.notification_consents (
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_nc_profile ON public.notification_consents (school_id, profile_id, channel, purpose, recorded_at DESC) WHERE profile_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_nc_profile_fk ON public.notification_consents (profile_id) WHERE profile_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_nc_hash ON public.notification_consents (school_id, contact_hash, channel, recorded_at DESC) WHERE contact_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_nc_recorded_by ON public.notification_consents (recorded_by) WHERE recorded_by IS NOT NULL;
 
