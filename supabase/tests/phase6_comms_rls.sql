@@ -127,6 +127,7 @@ BEGIN
 END $$;
 
 -- ── Actor-level RLS check: revoked guardian cannot read student-scoped inbox_messages
+BEGIN;
 DO $$
 DECLARE
   v_school uuid := gen_random_uuid();
@@ -164,3 +165,4 @@ BEGIN
 
   RAISE NOTICE 'P6_PASS [2]: Revoked guardian blocked from student-scoped inbox_messages under direct DB RLS.';
 END $$;
+ROLLBACK;
