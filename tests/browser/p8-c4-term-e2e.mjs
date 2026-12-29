@@ -78,16 +78,29 @@ async function loginBrowser(page, user) {
   await page.fill('input[type="password"]', user.password);
   await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 }), page.click('button[type="submit"]')]);
   if (user.mfa) {
-    await page.goto(`${APP_URL}/auth/mfa`, { waitUntil: "networkidle" });
-    const startBtn = page.locator('button:has-text("Set up Authenticator"), button:has-text("Enable")').first();
-    if (await startBtn.isVisible().catch(() => false)) {
-      await startBtn.click();
-      await page.waitForSelector('code, [data-testid="totp-secret"]', { timeout: 10000 });
-    }
-    const secretText = await page.locator("code").first().innerText();
-    await page.fill('input[inputmode="numeric"], input[placeholder*="6"], input[type="text"]', generateTotp(secretText.trim()));
-    await page.locator('button:has-text("Verify"), button[type="submit"]').first().click();
-    await page.waitForTimeout(800);
+    const enrollRes = await page.evaluate(async (name) => {
+      const r = await fetch("/api/v1/auth/mfa/enroll", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ friendlyName: name }),
+      });
+      return { ok: r.ok, json: await r.json().catch(() => null) };
+    }, "C4 Browser MFA");
+    assert.ok(enrollRes.ok, "C4 MFA enroll failed");
+    const secret = enrollRes.json?.secret || enrollRes.json?.totp?.secret;
+    const factorId = enrollRes.json?.factorId || enrollRes.json?.id;
+    const code = generateTotp(secret);
+    const verOk = await page.evaluate(async ({ fId, c }) => {
+      const r = await fetch("/api/v1/auth/mfa/verify", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ factorId: fId, code: c }),
+      });
+      return r.ok;
+    }, { fId: factorId, c: code });
+    assert.ok(verOk, "C4 MFA verify failed");
   }
 }
 
@@ -95,14 +108,21 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 const { data: school } = await admin.from("schools").select("id").limit(1).single();
 const schoolId = school.id;
 
-const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolId, code: `C4-${crypto.randomUUID().slice(0, 4)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
-const { data: term } = await admin.from("terms").insert({ school_id: schoolId, academic_year_id: ay.id, name: "C4 Term 1", starts_on: "2026-04-01", ends_on: "2026-09-30" }).select("id").single();
-const { data: cls } = await admin.from("classes").insert({ school_id: schoolId, code: `C4C-${crypto.randomUUID().slice(0, 4)}`, name: "Class C4", sort_order: 77 }).select("id").single();
-const { data: sec } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
-const { data: subj } = await admin.from("subjects").insert({ school_id: schoolId, code: `C4S-${crypto.randomUUID().slice(0, 4)}`, name: "Science" }).select("id").single();
-const { data: gv } = await admin.from("grading_versions").insert({ school_id: schoolId, code: `C4GV-${crypto.randomUUID().slice(0, 4)}`, effective_from: "2026-04-01", rules: { bands: [{ grade: "A", min: 80 }, { grade: "B", min: 60 }, { grade: "C", min: 0 }] } }).select("id").single();
-const { data: exam } = await admin.from("examinations").insert({ school_id: schoolId, academic_year_id: ay.id, term_id: term.id, grading_version_id: gv.id, name: `C4 Exam ${crypto.randomUUID().slice(0, 4)}`, state: "marks_open" }).select("id").single();
-await admin.from("papers").insert({ school_id: schoolId, examination_id: exam.id, section_id: sec.id, subject_id: subj.id, component_code: "THEORY", component_type: "theory", max_score: 100, weight: 100 });
+const { data: ay, error: ayErr } = await admin.from("academic_years").insert({ school_id: schoolId, code: `C4-${crypto.randomUUID().slice(0, 4)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayErr);
+const { data: term, error: termErr } = await admin.from("terms").insert({ school_id: schoolId, academic_year_id: ay.id, name: "C4 Term 1", starts_on: "2026-04-01", ends_on: "2026-09-30" }).select("id").single();
+assert.ifError(termErr);
+const { data: cls, error: clsErr } = await admin.from("classes").insert({ school_id: schoolId, code: `C4C-${crypto.randomUUID().slice(0, 4)}`, name: "Class C4", sort_order: 77 }).select("id").single();
+assert.ifError(clsErr);
+const { data: sec, error: secErr } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
+assert.ifError(secErr);
+const { data: subj, error: subjErr } = await admin.from("subjects").insert({ school_id: schoolId, code: `C4S-${crypto.randomUUID().slice(0, 4)}`, name: "Science" }).select("id").single();
+assert.ifError(subjErr);
+const { data: gv, error: gvErr } = await admin.from("grading_versions").insert({ school_id: schoolId, code: `C4GV-${crypto.randomUUID().slice(0, 4)}`, effective_from: "2026-04-01", rules: { bands: [{ grade: "A", min: 80 }, { grade: "B", min: 60 }, { grade: "C", min: 0 }] } }).select("id").single();
+assert.ifError(gvErr);
+const { data: exam, error: exErr } = await admin.from("examinations").insert({ school_id: schoolId, academic_year_id: ay.id, term_id: term.id, grading_version_id: gv.id, name: `C4 Exam ${crypto.randomUUID().slice(0, 4)}`, state: "marks_open" }).select("id, name").single();
+assert.ifError(exErr);
+assert.ifError((await admin.from("papers").insert({ school_id: schoolId, examination_id: exam.id, section_id: sec.id, subject_id: subj.id, component_code: "THEORY", component_type: "theory", max_score: 100, weight: 100 })).error);
 
 const teacher = await makeUser(schoolId, "teacher", "C4 Teacher", false);
 const coord = await makeUser(schoolId, "academic_coordinator", "C4 Coordinator", true);
@@ -137,10 +157,10 @@ try {
   const cPage = await cCtx.newPage();
   await loginBrowser(cPage, coord);
   await cPage.goto(`${APP_URL}/staff/exams`, { waitUntil: "networkidle" });
-  const examRow = cPage.locator(`div:has-text("${exam.name}")`).first();
-  await examRow.locator('button:has-text("Lock Marks")').first().click();
-  await cPage.waitForTimeout(700);
-  await examRow.locator('button:has-text("Publish Reports (MFA)")').first().click();
+  const examRow = cPage.locator('section:has-text("4. Examination Status") div.rounded-xl').filter({ hasText: exam.name }).first();
+  await examRow.locator('button:has-text("Lock Marks")').click();
+  await cPage.waitForSelector('text=locked for publication', { timeout: 10000 });
+  await examRow.locator('button:has-text("Publish Reports (MFA)")').click();
   await cPage.waitForSelector('text=Report cards published', { timeout: 10000 });
   await cPage.reload({ waitUntil: "networkidle" });
   const examBody = await cPage.locator("body").innerText();
