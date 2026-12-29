@@ -1,6 +1,17 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-29 — Phase 6 Communications, School Assistant & `U1`–`U6` UI)
+## Latest Deployed Version (2026-12-29 — Phase 7 Department Staff Portals, Management & `C1`–`C5`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`bb266767-5fed-4c8a-814d-a0f0fbde79e2`** (`phase7/staff-portals-management`, `097c5f8` + live-schema fixes in `management/academics/route.ts` & `000026` + synced `481,255`-byte DB types; **`71 ms` startup**, `255` assets — `50` uploaded / `189` reused, **`6050.90 KiB` / `1688.53 KiB` gzip**, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`, **all 13 department flags `false`**)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy (`cf workers secrets list --worker skp-school-os-staging`). Do **NOT** pass `--force` on `cf deploy`.
+- **Rollback Version IDs:** **`f8aaf026-8e73-4ee0-ac1f-5e6caeea9681` (Phase 6)**, `aa5c2a91-65b3-4a1c-a06e-8d63afecccec` (Phase 5), `e6dafc54-a409-4fef-b663-fdfba99a21b3` (Phase 4 `C1`–`C5`)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`37` migration entries** (`phase7_rbac_flags_and_departments`, `phase7_hostel_health_certs_activities_approvals_rpcs`, `phase7_rbac_roles_perms_and_flags`, `phase7_rbac_grants`; **`205/205`** public RLS ON, **`24/117/303`**, **`19` flags / `0` dept flags ON**, `admin_creep=0`, `p7_anon_any=0`, `p7_sr_delete=0`, `p7_append_upd=0`, `p7_auth_unexpected=0`, `p7_rpc_bad=0`, **`4` private buckets**, **`0` performance warnings**, `health: []`, `unused_index: 558 INFO`, `students=0, invoices=0, payments=0, auth_users=1, academic_years=1, classes=2, audit_events=31`).
+- **Pre-Deploy Schema Bug Fixes Caught:** Removed non-existent `.eq("status","posted")` on `payments`, fixed `refunds.status='refunded'`, `payment_claims.status IN ('submitted','reviewing','clarification')`, `invoices.state IN ('open','partial')` (both `management/academics/route.ts` and `000026` `p7_check_student_obligations`), and `admission_applications` → `applications`.
+- **Remote `--phase7 --expect-live-finance-off` Verifier:** **`193/193 PASS`** (Cold `/api/v1/health`: **`3,515 ms`**; Warm1: **`2,097 ms`**; Warm2: **`1,216 ms`**; all 14 Phase 7 private APIs `401 private, no-store`; all 13 Phase 7 SSR pages `307 private, no-store`; `/verify-certificate` `200` + invalid/unknown code `404 no-store`; unconfigured webhook/outbox `503 no-store`; live-finance-off & anon receipt `403 private, no-store`).
+- **CI Evidence:** [`52540048000`](https://github.com/infinity-me/SKP-SPS/actions/runs/52540048000) (`4/4`) & [`52540048040`](https://github.com/infinity-me/SKP-SPS/actions/runs/52540048040) (`26/26` steps GREEN on `097c5f8` — final CI re-run follows commit of `management/academics/route.ts` + `000026` + synced DB types).
+
+## Previous Deployed Version (2026-12-29 — Phase 6 Communications, School Assistant & `U1`–`U6` UI)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`f8aaf026-8e73-4ee0-ac1f-5e6caeea9681`** (`phase6/communications-school-bot`, CI verified `d59d4d8` + synced `338,433`-byte DB types; **`47 ms` startup**, `240` assets, `5711.50 KiB` / `1632.73 KiB` gzip, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)

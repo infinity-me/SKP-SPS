@@ -121,10 +121,10 @@ export async function GET(request: NextRequest) {
     }),
     fetchAllPaged<{ status: string }>((from, to) =>
       admin
-        .from("admission_applications")
+        .from("applications")
         .select("status")
         .eq("school_id", guard.schoolId)
-        .in("status", ["submitted", "under_review", "shortlisted", "offered", "waitlisted", "accepted", "enrolled"])
+        .in("status", ["submitted", "under_review", "correction_requested", "assessment", "offered", "waitlisted", "accepted", "payment_pending", "enrolled"])
         .range(from, to)
     ),
     admin.from("examinations").select("id, name, state, published_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(20),
@@ -199,11 +199,11 @@ export async function GET(request: NextRequest) {
   let financeSummary: Record<string, unknown> = { status: "restricted" };
   if (canSeeFinance) {
     const [payP, revP, refP, claimsR, invP, budP, poP] = await Promise.all([
-      fetchAllPaged<{ amount_paise: number }>((from, to) => admin.from("payments").select("amount_paise").eq("school_id", guard.schoolId).eq("status", "posted").range(from, to)),
+      fetchAllPaged<{ amount_paise: number }>((from, to) => admin.from("payments").select("amount_paise").eq("school_id", guard.schoolId).range(from, to)),
       fetchAllPaged<{ amount_paise: number }>((from, to) => admin.from("reversals").select("amount_paise").eq("school_id", guard.schoolId).eq("status", "posted").range(from, to)),
-      fetchAllPaged<{ amount_paise: number }>((from, to) => admin.from("refunds").select("amount_paise").eq("school_id", guard.schoolId).eq("status", "posted").range(from, to)),
-      admin.from("payment_claims").select("id", { count: "exact", head: true }).eq("school_id", guard.schoolId).in("status", ["submitted", "under_review"]),
-      fetchAllPaged<{ total_paise: number; concession_paise: number; state: string }>((from, to) => admin.from("invoices").select("total_paise, concession_paise, state").eq("school_id", guard.schoolId).in("state", ["issued", "partial", "overdue"]).range(from, to)),
+      fetchAllPaged<{ amount_paise: number }>((from, to) => admin.from("refunds").select("amount_paise").eq("school_id", guard.schoolId).eq("status", "refunded").range(from, to)),
+      admin.from("payment_claims").select("id", { count: "exact", head: true }).eq("school_id", guard.schoolId).in("status", ["submitted", "reviewing", "clarification"]),
+      fetchAllPaged<{ total_paise: number; concession_paise: number; state: string }>((from, to) => admin.from("invoices").select("total_paise, concession_paise, state").eq("school_id", guard.schoolId).in("state", ["open", "partial"]).range(from, to)),
       admin.from("budgets").select("allocated_paise").eq("school_id", guard.schoolId).limit(500),
       admin.from("purchase_orders").select("committed_paise, recognised_paise, released_commitment_paise").eq("school_id", guard.schoolId).neq("status", "cancelled").limit(500),
     ]);
@@ -221,7 +221,7 @@ export async function GET(request: NextRequest) {
       releasedCommitmentPaise: (poP.data ?? []).reduce((a: number, p: { released_commitment_paise: number }) => a + Number(p.released_commitment_paise || 0), 0),
     });
     financeSummary = {
-      status: payP.error || invP.error ? "unavailable" : "ok",
+      status: payP.error || revP.error || refP.error || invP.error || budP.error || poP.error ? "unavailable" : "ok",
       pendingClaimsCount: claimsR.count ?? 0,
       ...net,
       budget,
@@ -260,7 +260,7 @@ export async function GET(request: NextRequest) {
         truncated: enrolmentsP.truncated,
         source: "enrolments (active, effective <= cutoff)",
       },
-      admissionsConversion: { ...admissionsConversion, source: "admission_applications" },
+      admissionsConversion: { ...admissionsConversion, source: "applications" },
       registerCoverage: { ...coverage, isHoliday, source: "attendance_sessions & calendar_events", truncated: sessionsP.truncated },
       attendanceToday: { ...attendanceToday, source: "attendance_entries (finalised/corrected)", truncated: entriesP.truncated },
       missingRegisters,

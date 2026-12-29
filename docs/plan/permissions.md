@@ -35,6 +35,16 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
 4. **No Broad Admin Override for Sensitive Notes:** Health and counselling notes sit in dedicated restricted tables outside general analytics.
 5. **Guardian Scopes Are Independent:** Academic access ≠ financial access ≠ consent/decision-maker access. Expired or revoked links immediately fail policy checks.
 
+## Phase 7 RBAC Expansion (`000025`/`000026` + delta — `24` Roles / `117` Permissions / `303` Grants)
+
+- **+2 new roles:** `storekeeper` (stock movements, stationery orders, asset custody — zero purchase approval) and `procurement_officer` (requisitions, POs, goods receipt matching — zero self-approval).
+- **+45 new granular permissions (`72 → 117`), +120 grants (`183 → 303`), `46` AAL2-gated permissions, `0` admin creep** (verified live on hosted `pbabwsihoffmlujgykdp` via `admin_creep=0`).
+- **Strict isolation (zero admin/principal/HR/teacher override):**
+  - `health_visits`: direct-DB RLS `health_visits_select_nurse_only` (`health.notes.read` + `has_aal2()`). Emergency contacts stay in separate `student_emergency_contacts` (`health.emergency.read`).
+  - `counselling_cases`: direct-DB RLS `counselling_cases_select_counsellor_only` (`counselling.read` + `owner_profile_id = current_profile_id()` + `has_aal2()`).
+  - `payroll_run_items`: direct-DB RLS `payroll_items_select_self_or_finance` (released own slip OR `payroll.{review,approve,release}` + `has_aal2()`).
+- **SoD constraints in Postgres & APIs:** `payroll_runs` (`prepared_by <> reviewed_by`, `prepared_by <> released_by`), `purchase_requisitions` (`approved_by <> requested_by`), `purchase_orders` (`approved_by <> created_by`), `approval_requests` (`decided_by <> requester_profile_id`), `finance_charge_intents` (`approved_by <> proposed_by`). All **7 Phase 7 RPCs** are locked strictly to `service_role` (`p7_rpc_bad=0`).
+
 ## Phase 6 RBAC Expansion (`000024` — `22` Roles / `72` Permissions / `183` Grants)
 
 - Added 7 granular capabilities: `bot.draft`, `bot.approve` (MFA), `comms.author`, `comms.approve` (MFA), `comms.delivery.read`, `comms.preferences.manage` (MFA), `handoffs.manage`.

@@ -712,7 +712,7 @@ BEGIN
   JOIN public.debtor_accounts d ON d.id = i.debtor_id
   WHERE i.school_id = p_school_id
     AND d.student_id = p_student_id
-    AND i.state IN ('issued','partial','overdue');
+    AND i.state IN ('open','partial');
 
   RETURN jsonb_build_object(
     'open_loans', v_loans,

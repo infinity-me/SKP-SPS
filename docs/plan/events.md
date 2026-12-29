@@ -78,3 +78,10 @@ All side-effect notifications are written atomically inside the business databas
 - `academics.exam.published`: emits deterministic `results.released` outbox/inbox notifications to student and active `academic`-scoped guardians (`report_snapshots` rev 1 frozen).
 - `academics.report.reissued`: retains rev 1 (`superseded`), inserts rev 2 (`is_current = true`), and audits both IDs + new percentage.
 - `ptm.booked`: `family_book_ptm_slot()` notifies both guardian and teacher atomically on single winning booking.
+
+## Phase 7 Operations, Audit & Department Events (`000025` + `000026` — 2026-12-29)
+
+- Append-only operational ledgers (zero `UPDATE`/`DELETE` grants for `service_role`, `anon`, or `authenticated`): `transport_trip_events`, `transport_location_pings` (gated strictly OFF via `transport_location_enabled`), `stock_movements`, `asset_custody_events`, `hostel_roll_calls` (gated strictly OFF via `hostel_enabled`), `restricted_access_logs` (records `health`/`counselling`/`payroll`/`pickup`/`complaint` views & writes without note text), `idempotency_keys`.
+- `department_flag.updated`: logged on every `/api/v1/staff/flags` toggle (requires `settings.manage` + AAL2; surfaces active open obligations before wind-down).
+- `approval.{approved,rejected,returned}`: logged on every `/api/v1/management/academics` decision (enforces `requester_profile_id <> actor_profile_id` across all roles, policy limit, and optimistic `version`).
+- `C2`/`C3` outbound comms adapters (`smtp-adapter.ts`, `whatsapp-sender.ts`, `transport-factory.ts`) remain strictly fail-closed while `ENABLE_EXTERNAL_DELIVERY !== 'true'`; post-DATA-dot timeout and `AbortError` map strictly to `unconfirmed_outcome` (never silent resend or fake `sent`).

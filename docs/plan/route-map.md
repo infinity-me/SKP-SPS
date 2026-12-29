@@ -192,3 +192,14 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 | Exam Coordinator & Principal | `/staff/exams`, `/management` | Role-gated (`academic_coordinator→/staff/exams`, `principal`/`director→/management`); AAL2-gated exam publish/reissue & management summaries |
 | Admin Academic Setup | `/admin/academics` | Mounts `AcademicSetupPanel.tsx` (terms, policies, rooms, period grid, subject offerings) |
 | Phase 5 APIs (13 routes) | `/api/v1/{academics/setup,timetables,me/timetable,attendance/sessions,learning,exams,me/reports,reports/[id],reports/[id]/pdf,family,me/student/overview,me/children/[id]/overview,management/academics}` | All return `401 private, no-store` anon; `/reports/[id]/pdf` streams pure-JS `pdf-lib` + `NotoSansDevanagari-Regular.ttf` A4 PDF |
+
+## Phase 7 Department Portals, Management & Activation Controls (`frontend/`, branch `phase7/staff-portals-management`)
+
+| Surface | Route | Flag / Auth / Notes |
+| :--- | :--- | :--- |
+| Executive Management | `/management` | Always active (scoped); `reports.management`/`approvals.decide` + AAL2; full paginated queries (`fetchAllPaged`), policy-aware registers, honest `Unavailable`/`0.00%`/`Not recorded` states |
+| Module Activation Controls | `/staff/departments` | Always active; `settings.manage` + AAL2 to toggle all 13 default-OFF department flags w/ active obligation wind-down check |
+| Department Workspaces (12 canonical + 2 redirects) | `/staff/{front-office,hr,payroll,library,transport,inventory,hostel,health,counselling,certificates,activities,complaints}` (`/staff/security` → `/staff/front-office`, `/staff/purchasing` → `/staff/inventory`) | Protected SSR (`307 /login` anon); gated OFF by default (`hostel_enabled=false`, `transport_location_enabled=false`); `OfficeShell` strict capability nav |
+| Staff Self-Service Payslips | `/teacher/self` | Own released payslips only (`payroll.read_self`, `slip_released=true`) |
+| Minimal Public Certificate Verifier | `/verify-certificate` | Public; opaque-code SHA-256 lookup showing status/type/issuedOn/revokedOn ONLY (zero name/DOB/phone/ID/PDF leak) |
+| Phase 7 APIs (16 routes) | `/api/v1/staff/{flags,front-office,hr,payroll,library,transport,inventory,hostel,health,counselling,certificates,activities,complaints}`, `/api/v1/management/academics`, `/api/v1/me/departments`, `/api/v1/public/verify-certificate` | Private APIs return `401 private, no-store` anon; public verify returns minimal projection only; `store/orders` capability-hardened |
