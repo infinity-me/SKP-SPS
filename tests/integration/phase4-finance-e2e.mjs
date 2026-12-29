@@ -398,14 +398,31 @@ await runScenario("WORKED_EXAMPLE", "Exact 13-FINANCE.md worked example (₹1,20
   });
   assert.equal(cr2.status, 201, cr2.text);
 
-  // Repeat WITHOUT excess-credit policy -> MUST REJECT!
+  // Repeat WITHOUT excess-credit policy (even with reviewer checkbox true!) -> MUST REJECT (F-D)!
   const rejNoPol = await accountant.jar.req(`/api/v1/finance/claims/${clm2.json.claim.id}/decision`, {
     method: "POST",
-    json: { action: "verify", matchedCreditId: cr2.json.credit.id, expectedVersion: 1, reason: "Trying without credit policy", allowUnappliedCredit: false },
+    json: { action: "verify", matchedCreditId: cr2.json.credit.id, expectedVersion: 1, reason: "Trying without credit policy", allowUnappliedCredit: true },
   });
   assert.equal(rejNoPol.status, 422, rejNoPol.text);
+  assert.equal(rejNoPol.json.code, "OVERPAYMENT_POLICY_DISABLED");
 
-  // Now WITH approved excess-credit policy -> succeeds with ₹50 unapplied credit!
+  // Approve school excess-credit policy in DB -> succeeds with ₹50 unapplied credit!
+  const { error: sspErr } = await admin.from("school_settings_private").upsert(
+    {
+      school_id: schoolId,
+      short_name: "P4",
+      domain: "p4.local",
+      timezone: "Asia/Kolkata",
+      currency: "INR",
+      allow_unapplied_credit: true,
+      excess_credit_policy_approved: true,
+      excess_credit_policy_approved_by: director.profileId,
+      excess_credit_policy_approved_at: new Date().toISOString(),
+    },
+    { onConflict: "school_id" }
+  );
+  assert.ifError(sspErr);
+
   const ok2 = await accountant.jar.req(`/api/v1/finance/claims/${clm2.json.claim.id}/decision`, {
     method: "POST",
     json: { action: "verify", matchedCreditId: cr2.json.credit.id, expectedVersion: 1, reason: "Approved excess credit policy", allowUnappliedCredit: true, idempotencyKey: "we-ver2-a" },
@@ -867,9 +884,10 @@ await runScenario("F_CORRECTIONS_FULL", "F-B concurrent handover, F-C unclosed p
   assert.equal(csRes.status, 201, csRes.text);
   const clsSess = await fCash.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "close_cash_session", cashSessionId: csRes.json.session.id, countedClosingPaise: 10000 } });
   assert.equal(clsSess.status, 200, clsSess.text);
+  const { data: hoSessRow } = await admin.from("cash_sessions").select("version").eq("id", csRes.json.session.id).single();
   const [ho1, ho2] = await Promise.all([
-    fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: clsSess.json.session.version, amountPaise: 10000, note: "ho1" } }),
-    fPrin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: clsSess.json.session.version, amountPaise: 10000, note: "ho2" } }),
+    fAcct.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: hoSessRow.version, amountPaise: 10000, note: "ho1" } }),
+    fPrin.jar.req("/api/v1/finance/operations", { method: "POST", json: { action: "acknowledge_handover", cashSessionId: csRes.json.session.id, expectedVersion: hoSessRow.version, amountPaise: 10000, note: "ho2" } }),
   ]);
   const hoStatuses = [ho1.status, ho2.status].sort((a, b) => a - b);
   assert.deepEqual(hoStatuses, [200, 409], `Expected one 200 and one 409 on concurrent handover, got ${hoStatuses}`);
