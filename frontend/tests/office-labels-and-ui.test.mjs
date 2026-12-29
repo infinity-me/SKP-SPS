@@ -27,7 +27,8 @@ test("all 22 roles have plain-language English & Hindi names and summaries (no r
   }
 });
 
-test("all 65 permissions have plain-language English & Hindi labels grouped by task", () => {
+test("all 72 permissions have plain-language English & Hindi labels grouped by task", () => {
+  assert.equal(PERMISSION_CATALOG.length, 72);
   for (const perm of PERMISSION_CATALOG) {
     const entry = PERMISSION_LABELS[perm.code];
     assert.ok(entry, `Missing PERMISSION_LABELS entry for ${perm.code}`);

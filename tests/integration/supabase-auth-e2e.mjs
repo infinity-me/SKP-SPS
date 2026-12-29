@@ -403,7 +403,7 @@ async function main() {
     assert(subj.res.status === 201, 'Subject create failed');
 
     const roles = await appReq('/api/v1/admin/roles', { jar: adminJar });
-    assert(roles.res.status === 200 && roles.json?.roleCount === 22 && roles.json?.permissionCount === 65 && roles.json?.grantCount === 156, 'Live DB role matrix mismatch');
+    assert(roles.res.status === 200 && roles.json?.roleCount === 22 && roles.json?.permissionCount === 72 && roles.json?.grantCount === 183, 'Live DB role matrix mismatch');
 
     const ov2 = await appReq('/api/v1/admin/overview', { jar: adminJar });
     assert(ov2.json.checklist.completedCount > ov1.json.checklist.completedCount, 'Checklist did not advance from real DB rows');

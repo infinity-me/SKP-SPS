@@ -25,6 +25,8 @@ import {
   CalendarDays,
   Landmark,
   ReceiptIndianRupee,
+  MessageSquare,
+  Bot,
 } from "lucide-react";
 import { OfficeLocaleProvider, useOfficeLocale } from "./LocaleContext";
 import { NAV_LABELS, pickText, roleDisplayName } from "@/lib/i18n/school-labels";
@@ -117,6 +119,8 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
   const canSeeActivity = hasAny(["audit.read"]);
   const canSeeSettings = hasAny(["settings.manage"]);
   const canSeeCms = hasAny(["cms.edit", "cms.review", "cms.publish"]);
+  const canSeeAssistant = hasAny(["bot.draft", "bot.approve", "cms.edit", "cms.publish"]);
+  const canSeeComms = hasAny(["comms.author", "comms.approve", "comms.delivery.read", "comms.preferences.manage", "handoffs.manage"]);
   const canSeeAdmissions = hasAny(["admission.review", "admission.decide", "admission.enrol"]);
   const canSeeHr = hasAny(["hr.read", "hr.manage"]);
   const canSeeFinance = hasAny([
@@ -319,13 +323,49 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
           )}
 
           {canSeeCms && (
+            <div className="space-y-1">
+              <Link
+                href="/cms/pages"
+                onClick={() => setSidebarOpen(false)}
+                className={navLinkClass(pathname.startsWith("/cms") && !pathname.startsWith("/cms/assistant"))}
+              >
+                <Globe size={18} aria-hidden="true" />
+                <span>{t("Website", "वेबसाइट")}</span>
+              </Link>
+              {canSeeAssistant && (
+                <div className="ml-5 border-l border-slate-200 pl-3 space-y-0.5">
+                  <Link
+                    href="/cms/assistant"
+                    onClick={() => setSidebarOpen(false)}
+                    className={subLinkClass(pathname.startsWith("/cms/assistant"))}
+                  >
+                    <Bot size={15} aria-hidden="true" />
+                    <span>{t("Assistant answers", "सहायक उत्तर")}</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!canSeeCms && canSeeAssistant && (
             <Link
-              href="/cms/pages"
+              href="/cms/assistant"
               onClick={() => setSidebarOpen(false)}
-              className={navLinkClass(pathname.startsWith("/cms"))}
+              className={navLinkClass(pathname.startsWith("/cms/assistant"))}
             >
-              <Globe size={18} aria-hidden="true" />
-              <span>{t("Website", "वेबसाइट")}</span>
+              <Bot size={18} aria-hidden="true" />
+              <span>{t("Assistant answers", "सहायक उत्तर")}</span>
+            </Link>
+          )}
+
+          {canSeeComms && (
+            <Link
+              href="/staff/communications"
+              onClick={() => setSidebarOpen(false)}
+              className={navLinkClass(pathname.startsWith("/staff/communications"))}
+            >
+              <MessageSquare size={18} aria-hidden="true" />
+              <span>{t("Messages & inbox", "संदेश व इनबॉक्स")}</span>
             </Link>
           )}
 

@@ -202,38 +202,50 @@ export async function fetchPublishedCalendar(
 
 export async function fetchPublishedFeeStructuresForBot(
   supabase: SupabaseClient<Database> | null
-): Promise<Array<{ className: string; feeType: string; amount: number }>> {
+): Promise<Array<{ className: string; feeType: string; amountPaise: number; amount: number; frequency: string; sessionLabel: string | null; isOptional: boolean }>> {
   if (!supabase) return [];
 
   try {
     const today = getSchoolTodayIso();
     const { data: plans, error: planErr } = await supabase
       .from("fee_plans")
-      .select("id, label")
+      .select("id, label, academic_year_id, effective_from, effective_until, academic_years(code)")
       .eq("status", "published")
       .or(`effective_from.is.null,effective_from.lte.${today}`)
       .or(`effective_until.is.null,effective_until.gte.${today}`)
-      .limit(30);
+      .limit(50);
 
     if (planErr || !plans || plans.length === 0) return [];
 
     const planIds = plans.map((p) => p.id);
-    const labelById = new Map(plans.map((p) => [p.id, p.label]));
+    const metaById = new Map(
+      (plans as Array<{ id: string; label: string; academic_years?: { code?: string } | Array<{ code?: string }> | null }>).map((p) => {
+        const ay = Array.isArray(p.academic_years) ? p.academic_years[0] : p.academic_years;
+        return [p.id, { label: p.label, sessionLabel: ay?.code ?? null }];
+      })
+    );
 
     const { data: items, error: itemErr } = await supabase
       .from("fee_plan_items")
       .select("fee_plan_id, fee_head, frequency, amount_paise")
       .in("fee_plan_id", planIds)
       .order("sort_order", { ascending: true })
-      .limit(100);
+      .limit(200);
 
     if (itemErr || !items) return [];
 
-    return items.map((item) => ({
-      className: labelById.get(item.fee_plan_id) ?? "General",
-      feeType: `${item.fee_head} (${item.frequency})`,
-      amount: Math.round(item.amount_paise / 100),
-    }));
+    return items.map((item) => {
+      const meta = metaById.get(item.fee_plan_id);
+      return {
+        className: meta?.label ?? "General",
+        feeType: item.fee_head,
+        frequency: item.frequency,
+        sessionLabel: meta?.sessionLabel ?? null,
+        isOptional: false,
+        amountPaise: item.amount_paise,
+        amount: item.amount_paise / 100,
+      };
+    });
   } catch {
     return [];
   }
@@ -246,7 +258,7 @@ export async function fetchApprovedBotRules(supabase: SupabaseClient<Database> |
     const today = getSchoolTodayIso();
     const { data, error } = await supabase
       .from("bot_answers")
-      .select("id, trigger_phrases, answer_text, action_link, priority, effective_from, effective_until, updated_at")
+      .select("id, intent_key, locale, trigger_phrases, answer_text, action_link, priority, effective_from, effective_until, updated_at")
       .eq("status", "approved")
       .or(`effective_from.is.null,effective_from.lte.${today}`)
       .or(`effective_until.is.null,effective_until.gte.${today}`)
@@ -257,6 +269,8 @@ export async function fetchApprovedBotRules(supabase: SupabaseClient<Database> |
 
     const rules: Array<{
       id: string;
+      intentKey: string | null;
+      locale: string;
       trigger: string;
       response: string;
       actionLink: string | null;
@@ -273,6 +287,8 @@ export async function fetchApprovedBotRules(supabase: SupabaseClient<Database> |
         if (!phrase || !phrase.trim()) continue;
         rules.push({
           id: row.id,
+          intentKey: row.intent_key ?? null,
+          locale: row.locale || "all",
           trigger: phrase,
           response: row.answer_text,
           actionLink: row.action_link,

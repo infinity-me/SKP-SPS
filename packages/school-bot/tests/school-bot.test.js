@@ -80,10 +80,10 @@ const CASES = [
   ['documents required for admission', 'eligibility', 'documents'],
   ['आयु सीमा और दस्तावेज', 'eligibility', 'दस्तावेज'],
 
-  // Fee schedule (EN / HI / Hinglish)
-  ['Class X fees?', 'fee_schedule', '1200'],
-  ['Class X ki fees?', 'fee_schedule', '1200'],
-  ['Class 10 fee structure', 'fee_schedule', '1200'],
+  // Fee schedule (EN / HI / Hinglish) — Indian thousands formatting (₹1,200)
+  ['Class X fees?', 'fee_schedule', '1,200'],
+  ['Class X ki fees?', 'fee_schedule', '1,200'],
+  ['Class 10 fee structure', 'fee_schedule', '1,200'],
   ['Class V tuition fee', 'fee_schedule', '900'],
   ['Class 5 ki phise kitni hai', 'fee_schedule', '900'],
   ['fees?', 'fee_schedule', 'class'],
@@ -205,7 +205,7 @@ test('menuState follow-up resolves class for fees', () => {
     now: NOW,
   });
   assert.equal(res.intent, 'fee_schedule');
-  assert.match(res.text, /1200/);
+  assert.match(res.text, /1,?200/);
 });
 
 test('rejects oversized input safely', () => {
@@ -218,4 +218,103 @@ test('Sunday returns weekly holiday note', () => {
   const res = respond({ message: 'Is tomorrow open?', context: BASE_CONTEXT, now: saturday });
   assert.equal(res.intent, 'holiday');
   assert.match(res.text, /Sunday/i);
+});
+
+// ── Phase 6 tests (M02–M05) ─────────────────────────────────────────────────
+test('M04: contextual "Fees" -> "5" resolves Class V instead of main menu item 5 (notices)', () => {
+  const step1 = respond({ message: 'Fees?', context: BASE_CONTEXT, now: NOW });
+  assert.equal(step1.menuState?.awaiting, 'class_for_fees');
+  const step2 = respond({ message: '5', context: BASE_CONTEXT, menuState: step1.menuState, now: NOW });
+  assert.equal(step2.intent, 'fee_schedule');
+  assert.match(step2.text, /900/);
+  assert.ok(!step2.text.includes('PTM scheduled'));
+});
+
+test('M04: integer-paise fee retains ₹1,250.75 and asks session clarification when two sessions exist', () => {
+  const multiCtx = {
+    ...BASE_CONTEXT,
+    sessionLabel: null,
+    feeStructures: [
+      { className: 'Class X', feeType: 'Monthly Tuition', amountPaise: 125075, frequency: 'monthly', sessionLabel: '2026-27' },
+      { className: 'Class X', feeType: 'Monthly Tuition', amountPaise: 135050, frequency: 'monthly', sessionLabel: '2027-28' },
+    ],
+  };
+  const ask = respond({ message: 'Class X ki fees?', context: multiCtx, now: NOW });
+  assert.equal(ask.intent, 'fee_schedule');
+  assert.ok(ask.text.includes('2026-27') && ask.text.includes('2027-28'), `Expected both sessions, got ${ask.text}`);
+  assert.match(ask.text, /session|सत्र/i);
+
+  const pinned = respond({ message: 'Class X ki fees?', context: { ...multiCtx, sessionLabel: '2026-27' }, now: NOW });
+  assert.equal(pinned.intent, 'fee_schedule');
+  assert.ok(pinned.text.includes('1,250.75'), `Expected ₹1,250.75 paise precision, got ${pinned.text}`);
+});
+
+test('M03: multi-day holiday range covers day 2 of a 3-day closure & respects IST boundary', () => {
+  const ctxRange = {
+    ...BASE_CONTEXT,
+    calendarEvents: [
+      { title: 'Diwali Closure', startsOn: '2026-07-15', endsOn: '2026-07-17', type: 'holiday', isSchoolClosed: true },
+    ],
+  };
+  // 2026-07-15T20:00Z = 2026-07-16 01:30 IST -> tomorrow IST = 2026-07-17 (day 3, still closed!)
+  const lateUtc = new Date('2026-07-15T20:00:00Z');
+  const res = respond({ message: 'Kal school khula hai?', context: ctxRange, now: lateUtc });
+  assert.equal(res.intent, 'holiday');
+  assert.ok(res.text.includes('2026-07-17') && res.text.includes('Diwali Closure'));
+});
+
+test('M03: contradictory holiday + working event returns honest unconfirmed notice', () => {
+  const ctxConflict = {
+    ...BASE_CONTEXT,
+    calendarEvents: [
+      { title: 'Exam Day', startsOn: '2026-07-16', endsOn: '2026-07-16', type: 'exam', isSchoolClosed: false },
+      { title: 'Local Bandh', startsOn: '2026-07-16', endsOn: '2026-07-16', type: 'holiday', isSchoolClosed: true },
+    ],
+  };
+  const res = respond({ message: 'Kal school khula hai?', context: ctxConflict, now: NOW });
+  assert.equal(res.intent, 'holiday');
+  assert.match(res.text, /conflicting|unconfirmed|confirm|सत्यापित|टकराव/i);
+});
+
+test('M05: approved rule selects matching locale, ignores expired & draft, and returns actionLabel', () => {
+  const ruleCtx = {
+    ...BASE_CONTEXT,
+    botRules: [
+      { id: 'r-en', intentKey: 'uniform', locale: 'en', trigger: 'winter blazer', response: 'Blazers are worn from November.', actionLink: '/rules', status: 'approved', priority: 20, revision: 'rev-1' },
+      { id: 'r-hi', intentKey: 'uniform', locale: 'hi', trigger: 'winter blazer', response: 'नवंबर से ब्लेज़र अनिवार्य है।', actionLink: '/rules', status: 'approved', priority: 20, revision: 'rev-1' },
+      { id: 'r-draft', intentKey: 'uniform', locale: 'en', trigger: 'summer cap', response: 'SECRET DRAFT', status: 'draft', priority: 99 },
+    ],
+  };
+  const hiRes = respond({ message: 'winter blazer', locale: 'hi', context: ruleCtx, now: NOW });
+  assert.equal(hiRes.intent, 'uniform');
+  assert.ok(hiRes.text.includes('नवंबर'));
+  assert.ok(typeof hiRes.actionLabel === 'string' && hiRes.actionLabel.length > 0);
+  const enRes = respond({ message: 'winter blazer', locale: 'en', context: ruleCtx, now: NOW });
+  assert.ok(enRes.text.includes('November'));
+  const draftRes = respond({ message: 'summer cap', locale: 'en', context: ruleCtx, now: NOW });
+  assert.ok(!draftRes.text.includes('SECRET DRAFT'));
+});
+
+test('M04: WhatsApp channel keeps personal fee query behind secure portal sign-in', () => {
+  const waRes = respond({
+    message: 'मेरी फीस जमा हुई?',
+    channel: 'whatsapp',
+    context: { ...BASE_CONTEXT, authenticatedPersonalReply: 'LEAK' },
+    now: NOW,
+  });
+  assert.equal(waRes.intent, 'private_redirect');
+  assert.ok(!waRes.text.includes('LEAK'));
+  assert.ok(waRes.actionLink?.startsWith('/login'));
+});
+
+test('M02: expired or tampered menuState is ignored safely & STOP returns opt_out', () => {
+  const expired = respond({
+    message: '5',
+    context: BASE_CONTEXT,
+    menuState: { awaiting: 'class_for_fees', role: 'admin', userId: 'evil', expiresAt: '2020-01-01T00:00:00Z' },
+    now: NOW,
+  });
+  assert.equal(expired.intent, 'notices'); // fell back to menu 5, NOT privilege escalation or stale state
+  const stopRes = respond({ message: 'रोको', context: BASE_CONTEXT, channel: 'whatsapp', now: NOW });
+  assert.equal(stopRes.intent, 'opt_out');
 });

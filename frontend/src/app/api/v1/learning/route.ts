@@ -282,10 +282,18 @@ export async function POST(request: NextRequest) {
     if (!ctx.ok) return ctx.response;
     const scoped = resolveScopedStudent(ctx, d.studentId ?? null, "academic");
     if (!scoped || scoped.isGuardian) {
-      // Only own student submits homework directly unless guardian is explicitly allowed? Keep strict: student or linked guardian with academic scope.
-      if (!scoped) {
-        return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not authorised to submit for this student.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
-      }
+      return privateJson(
+        errorEnvelope({
+          code: "FORBIDDEN",
+          message: scoped?.isGuardian
+            ? "Guardians can view homework progress. Students must submit their own work from their student account."
+            : "Not authorised to submit for this student.",
+          requestId: ctx.requestId,
+        }),
+        403,
+        ctx.requestId,
+        ctx.routeCtx
+      );
     }
 
     const { data: asg } = await admin.from("assignments").select("*").eq("school_id", scoped.schoolId).eq("id", d.assignmentId).maybeSingle();
@@ -345,7 +353,20 @@ export async function POST(request: NextRequest) {
     const ctx = await requireFamilyApi(request);
     if (!ctx.ok) return ctx.response;
     const scoped = resolveScopedStudent(ctx, d.studentId ?? null, "academic");
-    if (!scoped) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "No quiz access for this student.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
+    if (!scoped || scoped.isGuardian) {
+      return privateJson(
+        errorEnvelope({
+          code: "FORBIDDEN",
+          message: scoped?.isGuardian
+            ? "Practice quizzes must be completed from the student's own account."
+            : "No quiz access for this student.",
+          requestId: ctx.requestId,
+        }),
+        403,
+        ctx.requestId,
+        ctx.routeCtx
+      );
+    }
 
     const { data: quiz } = await admin.from("quizzes").select("*").eq("school_id", scoped.schoolId).eq("id", d.quizId).maybeSingle();
     if (!quiz || quiz.status !== "published") {

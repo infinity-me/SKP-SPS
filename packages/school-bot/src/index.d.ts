@@ -6,6 +6,9 @@ export interface BotRuleInput {
   trigger: string;
   response: string;
   actionLink?: string | null;
+  actionLabel?: string | null;
+  intentKey?: string | null;
+  locale?: BotLocale | 'all' | 'bilingual' | null;
   priority?: number;
   isActive?: boolean;
   status?: 'draft' | 'approved' | 'published';
@@ -24,9 +27,9 @@ export interface BotContext {
   admissionInfo?: string | null;
   sessionLabel?: string | null;
   timings?: string | null;
-  calendarEvents?: Array<{ title: string; date: string | Date; type?: string }> | null;
+  calendarEvents?: Array<{ title: string; date?: string | Date; startsOn?: string | Date; endsOn?: string | Date; type?: string; isSchoolClosed?: boolean }> | null;
   notices?: Array<{ message?: string; title?: string }> | null;
-  feeStructures?: Array<{ className: string; feeType: string; amount: number }> | null;
+  feeStructures?: Array<{ className: string; feeType: string; amount?: number; amountPaise?: number; frequency?: string; sessionLabel?: string | null; isOptional?: boolean }> | null;
   botRules?: BotRuleInput[] | null;
   authenticatedPersonalReply?: string | null;
   authenticatedPersonalLink?: string | null;
@@ -37,6 +40,7 @@ export interface BotResponse {
   locale: BotLocale;
   text: string;
   actionLink: string | null;
+  actionLabel: string | null;
   sourceRevision: string | null;
   handoffId: string | null;
   handoffSuggested: boolean;
@@ -59,3 +63,6 @@ export function extractClass(normalized: string): string | null;
 export function containsWordOrPhrase(haystack: string, phrase: string): boolean;
 export const MAX_MESSAGE_LENGTH: number;
 export const SCHOOL_TIMEZONE: string;
+export const APPROVED_DESTINATIONS: Readonly<Record<string, { en: string; hinglish: string; hi: string }>>;
+export function formatPaiseInr(paise: number): string;
+export function resolveAction(link: string | null | undefined, locale: BotLocale, customLabel?: string | null): { actionLink: string | null; actionLabel: string | null };

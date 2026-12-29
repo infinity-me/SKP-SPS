@@ -356,6 +356,13 @@ export const PERMISSION_LABELS: Record<string, PermissionDisplayMeta> = {
   "cases.family.submit": { group: "students", label: { en: "Send feedback, help requests, or confidential grievances", hi: "सहायता अनुरोध या गोपनीय शिकायत भेजें" } },
   "cases.family.handle": { group: "care", label: { en: "Review and respond to confidential family grievances", hi: "गोपनीय पारिवारिक शिकायतों की समीक्षा करें" } },
   "reports.reissue": { group: "results", label: { en: "Approve and reissue corrected report card revisions", hi: "संशोधित रिपोर्ट कार्ड पुनः जारी करें" } },
+  "bot.draft": { group: "website", label: { en: "Draft assistant answers and preview replies", hi: "सहायक उत्तर का ड्राफ़्ट बनाएँ और पूर्वावलोकन करें" } },
+  "bot.approve": { group: "website", label: { en: "Approve, publish, or withdraw assistant answers", hi: "सहायक उत्तर मंज़ूर, प्रकाशित या वापस लें" } },
+  "comms.author": { group: "website", label: { en: "Draft school notices, broadcasts, and message templates", hi: "स्कूल सूचनाएँ, प्रसारण व संदेश टेम्पलेट ड्राफ़्ट करें" } },
+  "comms.approve": { group: "website", label: { en: "Approve school broadcasts and message templates", hi: "स्कूल प्रसारण व संदेश टेम्पलेट मंज़ूर करें" } },
+  "comms.delivery.read": { group: "website", label: { en: "View message delivery queues and log manual actions", hi: "संदेश वितरण कतार देखें व मैनुअल कार्रवाई दर्ज करें" } },
+  "comms.preferences.manage": { group: "admin", label: { en: "Manage school notification settings and quiet hours", hi: "स्कूल सूचना सेटिंग्स व शांत समय सँभालें" } },
+  "handoffs.manage": { group: "website", label: { en: "Claim and resolve visitor office follow-up requests", hi: "आगंतुक कार्यालय सहायता अनुरोध सँभालें" } },
 };
 
 export const APPROVAL_RULES: Array<{ title: BiText; detail: BiText }> = [

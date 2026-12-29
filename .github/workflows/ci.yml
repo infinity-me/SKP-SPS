@@ -2,7 +2,7 @@ name: SKP School OS 2.0 CI
 
 on:
   push:
-    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**', 'phase5/**']
+    branches: [main, 'phase1/**', 'phase2/**', 'phase3/**', 'phase4/**', 'phase5/**', 'phase6/**']
   pull_request:
 
 jobs:
@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 24
       - name: Run domain unit tests
-        run: node --test packages/domain/tests/domain.test.js packages/domain/tests/registry.test.js packages/domain/tests/finance.test.js packages/domain/tests/academics.test.js
+        run: node --test packages/domain/tests/domain.test.js packages/domain/tests/registry.test.js packages/domain/tests/finance.test.js packages/domain/tests/academics.test.js packages/domain/tests/comms.test.js
       - name: Run Phase 2 migration adapter, target-guard, and 500-pupil scale tests
         run: node --test tools/migration/tests/rehearsal.test.mjs
       - name: Run deterministic school-bot tests (60+ EN/HI/Hinglish)
@@ -33,6 +33,8 @@ jobs:
         run: node --test frontend/tests/p4-corrections-receipt.test.mjs
       - name: Run Phase 5 F-A strict INR input validation tests
         run: node --test frontend/tests/p5-f-corrections-unit.test.mjs
+      - name: Run Phase 6 SMTP & WhatsApp adapter unit tests
+        run: node --test frontend/tests/phase6-comms-unit.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 

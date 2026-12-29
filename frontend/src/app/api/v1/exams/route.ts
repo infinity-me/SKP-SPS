@@ -77,6 +77,12 @@ const ExamActionSchema = z.discriminatedUnion("action", [
     state: z.enum(["scheduled", "marks_open", "review", "locked"]),
   }),
   z.object({
+    action: z.literal("decide_reeval"),
+    reevalId: z.string().uuid(),
+    status: z.enum(["under_review", "rejected"]),
+    decisionNote: z.string().trim().min(3).max(300),
+  }),
+  z.object({
     action: z.literal("publish_reports"),
     examinationId: z.string().uuid(),
   }),
@@ -111,6 +117,40 @@ export async function GET(request: NextRequest) {
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: guard.requestId }), 503, guard.requestId, guard.routeCtx);
 
   const examId = request.nextUrl.searchParams.get("examinationId");
+  const paperIdParam = request.nextUrl.searchParams.get("paperId");
+  let paperRoster: Array<{ enrolmentId: string; studentId: string; admissionNo: string; fullName: string; rollNo: number | null; outcome: string; score: number | null; reason: string; revision: number }> = [];
+
+  if (paperIdParam) {
+    const { data: paper } = await admin.from("papers").select("id, section_id").eq("school_id", guard.schoolId).eq("id", paperIdParam).maybeSingle();
+    if (paper) {
+      const [enrolR, pmR] = await Promise.all([
+        admin.from("enrolments").select("id, student_id, roll_no, students!inner(admission_no, full_name)").eq("school_id", guard.schoolId).eq("section_id", paper.section_id).in("status", ["active", "promoted", "retained"]).order("roll_no", { ascending: true }),
+        admin.from("marks").select("enrolment_id, revision, outcome, score, reason").eq("school_id", guard.schoolId).eq("paper_id", paper.id).order("revision", { ascending: false }),
+      ]);
+      const latestByEnrol = new Map<string, { outcome: string; score: number | null; reason: string; revision: number }>();
+      for (const m of pmR.data ?? []) {
+        if (!latestByEnrol.has(m.enrolment_id)) {
+          latestByEnrol.set(m.enrolment_id, { outcome: m.outcome, score: m.score, reason: m.reason || "", revision: m.revision });
+        }
+      }
+      paperRoster = ((enrolR.data ?? []) as Array<{ id: string; student_id: string; roll_no: number | null; students?: { admission_no?: string; full_name?: string } | Array<{ admission_no?: string; full_name?: string }> }>).map((e) => {
+        const s = Array.isArray(e.students) ? e.students[0] : e.students;
+        const lm = latestByEnrol.get(e.id);
+        return {
+          enrolmentId: e.id,
+          studentId: e.student_id,
+          admissionNo: s?.admission_no ?? "",
+          fullName: s?.full_name ?? "Student",
+          rollNo: e.roll_no,
+          outcome: lm?.outcome ?? "missing",
+          score: lm?.score ?? null,
+          reason: lm?.reason ?? "",
+          revision: lm?.revision ?? 0,
+        };
+      });
+    }
+  }
+
   const [examsR, gvR, papersR, marksR, reportsR, reevalR, seatR] = await Promise.all([
     admin.from("examinations").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }),
     admin.from("grading_versions").select("*").eq("school_id", guard.schoolId).order("effective_from", { ascending: false }),
@@ -134,6 +174,7 @@ export async function GET(request: NextRequest) {
       examinations: examsR.data ?? [],
       gradingVersions: gvR.data ?? [],
       papers: papersR.data ?? [],
+      paperRoster,
       marks: marksR.data ?? [],
       reports: reportsR.data ?? [],
       reEvaluations: reevalR.data ?? [],
@@ -260,6 +301,12 @@ export async function POST(request: NextRequest) {
     const { data, error } = await admin.from("examinations").update({ state: d.state, updated_at: new Date().toISOString() }).eq("school_id", guard.schoolId).eq("id", d.examinationId).select("*").single();
     if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
     return privateJson({ success: true, requestId: guard.requestId, examination: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "decide_reeval") {
+    const { data, error } = await admin.from("re_evaluation_requests").update({ status: d.status, reviewed_by: actor, decision_note: d.decisionNote, resolved_at: d.status === "rejected" ? new Date().toISOString() : null }).eq("school_id", guard.schoolId).eq("id", d.reevalId).select("*").single();
+    if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, reeval: data }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "publish_reports") {

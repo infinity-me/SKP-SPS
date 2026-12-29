@@ -238,7 +238,7 @@ test('deterministic POST /api/chat works locally and denies private/other-studen
   const fees = await req('POST', '/api/chat', { body: { message: 'Class X ki fees?' } });
   assert.equal(fees.status, 200);
   assert.equal(fees.json.intent, 'fee_schedule');
-  assert.match(fees.json.reply, /1200/);
+  assert.match(fees.json.reply, /1,?200/);
 
   const priv = await req('POST', '/api/chat', { body: { message: 'Meri fees jama hui?' } });
   assert.equal(priv.status, 200);

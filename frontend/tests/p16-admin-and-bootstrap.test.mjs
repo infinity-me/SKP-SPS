@@ -7,18 +7,18 @@ import { evaluateFirstAdminLock } from "../../tools/bootstrap/provision-first-ad
 import { computeSetupChecklist } from "../src/lib/admin/setup-checklist.ts";
 import { isRequestHttps } from "../src/lib/security/https.ts";
 
-test("institution bootstrap totals exactly 257 configuration records and detects conflicts/drift", () => {
+test("institution bootstrap totals exactly 291 configuration records and detects conflicts/drift", () => {
   const script = path.resolve(import.meta.dirname, "../../tools/bootstrap/institution-bootstrap.mjs");
   const dry = JSON.parse(execFileSync(process.execPath, [script, "--dry-run"], { encoding: "utf8" }));
-  assert.equal(dry.counts.total_config_records, 257);
+  assert.equal(dry.counts.total_config_records, 291);
   assert.equal(dry.counts.fake_students_teachers_or_finance_rows, 0);
-  assert.equal(dry.diffSummary.newRecords, 257);
+  assert.equal(dry.diffSummary.newRecords, 291);
   assert.equal(dry.diffSummary.conflictingRecords, 0);
 
   // Empty snapshot -> not partial
   const emptyDiff = compareAgainstSnapshot({});
   assert.equal(emptyDiff.partialApplicationDetected, false);
-  assert.equal(emptyDiff.counts.newRecords, 257);
+  assert.equal(emptyDiff.counts.newRecords, 291);
 
   // Partial + conflicting + permission drift snapshot
   const driftDiff = compareAgainstSnapshot({

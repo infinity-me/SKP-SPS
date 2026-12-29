@@ -114,6 +114,15 @@ const PERMISSION_CATALOG = Object.freeze([
   { code: 'cases.family.submit', description: 'Submit help, feedback, attendance correction, or confidential grievance' },
   { code: 'cases.family.handle', description: 'Review and respond to assigned family cases and confidential grievances' },
   { code: 'reports.reissue', description: 'Approve and reissue corrected published report card revisions' },
+
+  // Phase 6: Deterministic Assistant, Communications & Office Handoffs
+  { code: 'bot.draft', description: 'Draft and edit school assistant answers and phrases' },
+  { code: 'bot.approve', description: 'Review, approve, publish, withdraw and roll back assistant answers' },
+  { code: 'comms.author', description: 'Draft notices, templates and scoped communication broadcasts' },
+  { code: 'comms.approve', description: 'Approve, schedule or cancel broadcasts and templates (distinct approver)' },
+  { code: 'comms.delivery.read', description: 'Inspect outbox status, manual queue, failures, retries and aggregate metrics' },
+  { code: 'comms.preferences.manage', description: 'Manage school-wide quiet hours and communication preferences' },
+  { code: 'handoffs.manage', description: 'Claim, reassign, reply, resolve and release assistant office handoffs' },
 ]);
 
 /**
@@ -135,9 +144,11 @@ const ROLE_PERMISSIONS = Object.freeze({
     'cms.edit', 'cms.review', 'cms.publish',
     'settings.manage', 'roles.assign', 'permissions.grant', 'audit.read', 'reports.management',
     'hr.read',
+    'bot.draft', 'comms.author', 'comms.delivery.read', 'comms.preferences.manage', 'handoffs.manage',
   ],
   it_admin: [
     'settings.manage', 'roles.assign', 'permissions.grant', 'audit.read',
+    'comms.delivery.read', 'comms.preferences.manage',
   ],
   principal: [
     'students.read', 'records.read_all',
@@ -150,6 +161,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     'hr.read',
     'academics.timetable.manage', 'academics.substitute.manage',
     'family.leave.review', 'family.ptm.manage', 'cases.family.handle', 'reports.reissue',
+    'bot.approve', 'comms.approve', 'comms.delivery.read', 'comms.preferences.manage', 'handoffs.manage',
   ],
   director: [
     'students.read', 'records.read_all',
@@ -159,24 +171,25 @@ const ROLE_PERMISSIONS = Object.freeze({
     'admission.review', 'admission.decide',
     'audit.read', 'reports.management',
     'hr.read',
+    'comms.approve', 'comms.delivery.read',
   ],
   accountant: [
     'students.read', 'fees.read', 'fees.generate', 'fees.collect', 'fees.verify',
     'fees.refund', 'fees.reverse', 'fees.close_period',
     'finance.plan.manage', 'finance.claim.review', 'finance.destination.change',
-    'audit.read', 'reports.management',
+    'audit.read', 'reports.management', 'comms.author',
   ],
   cashier: [
     'students.read', 'fees.read', 'fees.collect', 'fees.verify',
     'finance.claim.review',
   ],
   receptionist: [
-    'students.read', 'admission.review', 'security.gate',
+    'students.read', 'admission.review', 'security.gate', 'handoffs.manage',
   ],
   admissions: [
     'students.read', 'students.create', 'guardians.verify',
     'admission.review', 'admission.decide', 'admission.enrol',
-    'records.write_registry',
+    'records.write_registry', 'comms.author', 'handoffs.manage',
   ],
   academic_coordinator: [
     'students.read', 'records.read_all',
@@ -185,12 +198,13 @@ const ROLE_PERMISSIONS = Object.freeze({
     'reports.management',
     'academics.timetable.manage', 'academics.substitute.manage',
     'learning.manage', 'family.leave.review', 'family.ptm.manage', 'reports.reissue',
+    'comms.author', 'comms.approve',
   ],
   teacher: [
     'students.read',
     'attendance.read', 'attendance.mark', 'attendance.finalise',
     'results.read', 'results.enter',
-    'learning.manage', 'family.leave.review', 'family.ptm.manage',
+    'learning.manage', 'family.leave.review', 'family.ptm.manage', 'comms.author',
   ],
   student: [
     'students.read_own', 'attendance.read', 'results.read',
@@ -225,10 +239,10 @@ const ROLE_PERMISSIONS = Object.freeze({
     'security.gate',
   ],
   cms_editor: [
-    'cms.edit',
+    'cms.edit', 'bot.draft', 'comms.author',
   ],
   cms_publisher: [
-    'cms.edit', 'cms.review', 'cms.publish',
+    'cms.edit', 'cms.review', 'cms.publish', 'bot.draft', 'bot.approve', 'comms.author', 'comms.approve',
   ],
 });
 
@@ -259,6 +273,9 @@ const MFA_REQUIRED_PERMISSIONS = Object.freeze(new Set([
   'health.notes.write',
   'counselling.read',
   'counselling.write',
+  'bot.approve',
+  'comms.approve',
+  'comms.preferences.manage',
 ]));
 
 const SEPARATION_OF_DUTIES_PAIRS = Object.freeze([

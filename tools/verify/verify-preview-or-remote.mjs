@@ -17,10 +17,11 @@ if (!baseArg) {
 const BASE = baseArg.slice('--base='.length).replace(/\/+$/, '');
 const isRemoteHttps = BASE.startsWith('https://');
 const expectDraftSchool = process.argv.includes('--expect-draft-school');
-const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5');
-const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5');
-const runP4 = process.argv.includes('--phase4') || process.argv.includes('--phase5');
-const runP5 = process.argv.includes('--phase5');
+const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
+const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
+const runP4 = process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
+const runP5 = process.argv.includes('--phase5') || process.argv.includes('--phase6');
+const runP6 = process.argv.includes('--phase6');
 const expectLiveFinanceOff = process.argv.includes('--expect-live-finance-off');
 
 const results = [];
@@ -321,6 +322,69 @@ async function main() {
     }
     await check('GET /fonts/NotoSansDevanagari-Regular.ttf', '/fonts/NotoSansDevanagari-Regular.ttf', {
       expectStatus: [200],
+    });
+  }
+
+  if (runP6) {
+    for (const ep of [
+      '/api/v1/bot/handoffs',
+      '/api/v1/cms/assistant',
+      '/api/v1/me/inbox',
+      '/api/v1/communications',
+    ]) {
+      await check(`GET ${ep} (anon)`, ep, {
+        expectStatus: [401],
+        expectCacheContains: ['private', 'no-store'],
+      });
+    }
+    for (const p of ['/cms/assistant', '/staff/communications']) {
+      await check(`SSR ${p} (anon)`, p, {
+        expectStatus: [307],
+        expectCacheContains: ['private', 'no-store'],
+        expectLocationPrefix: '/login?next=',
+      });
+    }
+    // Retired legacy bot-rules route redirects cleanly to /cms/assistant (307/308 or auth redirect)
+    await check('SSR /admin/bot-rules (redirect)', '/admin/bot-rules', {
+      expectStatus: [307, 308],
+      expectLocationPrefix: '/',
+    });
+    // Fail-closed disabled webhook & internal scheduler endpoints
+    await check('GET /api/v1/webhooks/whatsapp (unconfigured)', '/api/v1/webhooks/whatsapp', {
+      expectStatus: [503],
+    });
+    await check('POST /api/v1/internal/outbox/process (unconfigured)', '/api/v1/internal/outbox/process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: {},
+      expectStatus: [401, 503],
+    });
+    // Deterministic bot endpoint returns human actionLabel + rejects oversized payload
+    await check('POST /api/v1/bot/respond (actionLabel)', '/api/v1/bot/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { message: 'How to apply for admission?', locale: 'en' },
+      expectStatus: [200],
+      expectJson: (j) => (typeof j?.actionLabel === 'string' && j.actionLabel.length > 0 ? null : 'missing actionLabel'),
+    });
+    await check('POST /api/v1/bot/respond (oversized)', '/api/v1/bot/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { message: 'a'.repeat(501) },
+      expectStatus: [422],
+    });
+    await check('POST /api/v1/bot/respond (wrong content-type)', '/api/v1/bot/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'hi',
+      expectStatus: [415],
+    });
+    // Public handoff without consent creates zero cases (422)
+    await check('POST /api/v1/bot/handoffs (no consent)', '/api/v1/bot/handoffs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: BASE },
+      body: { consentRecorded: false, contactName: 'Test', summary: 'Need callback' },
+      expectStatus: [422],
     });
   }
 

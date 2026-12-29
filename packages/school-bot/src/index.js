@@ -7,6 +7,90 @@
 
 const MAX_MESSAGE_LENGTH = 500;
 const SCHOOL_TIMEZONE = 'Asia/Kolkata';
+const MENU_STATE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Approved destination registry — enforces allowed links & human-friendly labels (never raw URLs as labels!).
+ */
+const APPROVED_DESTINATIONS = Object.freeze({
+  '/': { en: 'Go to homepage', hinglish: 'Homepage dekhen', hi: 'होम पृष्ठ देखें' },
+  '/about': { en: 'About the school', hinglish: 'School ke baare mein', hi: 'विद्यालय परिचय' },
+  '/admission': { en: 'View admissions & apply', hinglish: 'Admission jaankari dekhen', hi: 'प्रवेश जानकारी देखें' },
+  '/fees': { en: 'View fee schedule', hinglish: 'Fee schedule dekhen', hi: 'शुल्क विवरण देखें' },
+  '/calendar': { en: 'Open school calendar', hinglish: 'School calendar dekhen', hi: 'विद्यालय कैलेंडर देखें' },
+  '/notices': { en: 'Read latest notices', hinglish: 'Taaza notices dekhen', hi: 'नवीनतम सूचनाएँ देखें' },
+  '/contact': { en: 'Contact school office', hinglish: 'Office se sampark karen', hi: 'कार्यालय से संपर्क करें' },
+  '/rules': { en: 'View school rules & uniform', hinglish: 'Rules aur uniform dekhen', hi: 'नियम एवं यूनिफॉर्म देखें' },
+  '/store': { en: 'Open stationery store', hinglish: 'Stationery store dekhen', hi: 'स्टेशनरी स्टोर देखें' },
+  '/careers': { en: 'View teaching careers', hinglish: 'Careers page dekhen', hi: 'भर्ती पृष्ठ देखें' },
+  '/apply-teacher': { en: 'Apply for teaching role', hinglish: 'Teacher application bhejen', hi: 'शिक्षक आवेदन करें' },
+  '/login': { en: 'Sign in securely', hinglish: 'Secure login karen', hi: 'सुरक्षित लॉगिन करें' },
+  '/student': { en: 'Open Family portal', hinglish: 'Family portal kholen', hi: 'परिवार पोर्टल खोलें' },
+  '/parent': { en: 'Open Parent portal', hinglish: 'Parent portal kholen', hi: 'अभिभावक पोर्टल खोलें' },
+  '/student/fees': { en: 'View fees & receipts', hinglish: 'Fees aur raseed dekhen', hi: 'शुल्क व रसीदें देखें' },
+  '/student/results': { en: 'View published results', hinglish: 'Published results dekhen', hi: 'प्रकाशित परिणाम देखें' },
+  '/visit': { en: 'Book a campus visit', hinglish: 'Campus visit book karen', hi: 'परिसर भ्रमण बुक करें' },
+  '/facilities': { en: 'Explore facilities', hinglish: 'Facilities dekhen', hi: 'सुविधाएँ देखें' },
+  '/gallery': { en: 'View gallery', hinglish: 'Gallery dekhen', hi: 'गैलरी देखें' },
+});
+
+const STOP_WORDS = new Set([
+  'stop', 'unsubscribe', 'optout', 'opt out', 'band karo', 'message band', 'रोकें', 'रोको', 'बंद करें', 'संदेश बंद',
+]);
+
+function formatPaiseInr(paise) {
+  const safe = Math.round(Number(paise));
+  if (!Number.isFinite(safe)) return 'Rs. 0.00';
+  const sign = safe < 0 ? '-' : '';
+  const abs = Math.abs(safe);
+  const rupees = Math.floor(abs / 100);
+  const p = abs % 100;
+  const formatted = rupees.toLocaleString('en-IN');
+  return p === 0 ? `${sign}₹${formatted}` : `${sign}₹${formatted}.${String(p).padStart(2, '0')}`;
+}
+
+function resolveAction(link, locale, customLabel) {
+  const safeLink = sanitizeActionLink(link);
+  if (!safeLink) return { actionLink: null, actionLabel: null };
+  const basePath = safeLink.split('?')[0].split('#')[0];
+  const entry = APPROVED_DESTINATIONS[basePath];
+  if (!entry) return { actionLink: null, actionLabel: null };
+  const safeCustom = customLabel ? stripUnsafeText(customLabel).slice(0, 60) : '';
+  const label = safeCustom && !/^https?:\/\//i.test(safeCustom) && !safeCustom.startsWith('/')
+    ? safeCustom
+    : t(locale, entry);
+  return { actionLink: safeLink, actionLabel: label };
+}
+
+function sanitizeMenuState(rawState, now = new Date()) {
+  if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) return null;
+  const allowedAwaiting = new Set(['menu', 'class_for_fees', 'class_for_exams', 'session_for_fees', 'clarify']);
+  const awaiting = typeof rawState.awaiting === 'string' && allowedAwaiting.has(rawState.awaiting) ? rawState.awaiting : null;
+  if (!awaiting) return null;
+  if (rawState.expiresAt) {
+    const exp = new Date(String(rawState.expiresAt)).getTime();
+    if (!Number.isFinite(exp) || exp < now.getTime()) return null;
+  }
+  const clean = { awaiting };
+  if (typeof rawState.className === 'string' && rawState.className.length <= 24) clean.className = stripUnsafeText(rawState.className);
+  if (Array.isArray(rawState.candidates)) {
+    clean.candidates = rawState.candidates.filter((c) => typeof c === 'string' && c.length <= 32).slice(0, 3);
+  }
+  return clean;
+}
+
+function withReplyMeta(res, locale, now = new Date()) {
+  const { actionLink, actionLabel } = resolveAction(res.actionLink, locale, res.actionLabel);
+  const nextState = res.menuState
+    ? { ...res.menuState, expiresAt: new Date(now.getTime() + MENU_STATE_TTL_MS).toISOString() }
+    : null;
+  return {
+    ...res,
+    actionLink,
+    actionLabel,
+    menuState: nextState,
+  };
+}
 
 const DEVANAGARI_DIGITS = {
   '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
@@ -280,11 +364,23 @@ function isRuleActive(rule, todayIso) {
   return true;
 }
 
-function matchBotRules(normalized, rules, todayIso) {
+function matchBotRules(normalized, rules, todayIso, targetLocale = 'en') {
   if (!Array.isArray(rules) || rules.length === 0) return null;
+  const localeRank = (rLoc) => {
+    const l = String(rLoc || 'all').toLowerCase();
+    if (l === targetLocale) return 3;
+    if (l === 'all' || l === 'bilingual' || !rLoc) return 2;
+    if (targetLocale === 'hinglish' && l === 'en') return 1;
+    return 0;
+  };
   const sorted = [...rules]
     .filter((r) => isRuleActive(r, todayIso))
-    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    .filter((r) => localeRank(r.locale) > 0)
+    .sort((a, b) => {
+      const pDiff = (b.priority ?? 0) - (a.priority ?? 0);
+      if (pDiff !== 0) return pDiff;
+      return localeRank(b.locale) - localeRank(a.locale);
+    });
 
   for (const rule of sorted) {
     const triggers = String(rule.trigger ?? '')
@@ -365,14 +461,37 @@ function buildCalendarReply(offset, locale, calendarEvents, now) {
   }
 
   const matchingEvents = calendarEvents.filter((ev) => {
-    if (!ev?.date) return false;
-    const evDate = typeof ev.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.date)
-      ? ev.date
-      : getSchoolDateParts(new Date(ev.date), 0).iso;
-    return evDate === target.iso;
+    const startRaw = ev?.startsOn || ev?.date;
+    if (!startRaw) return false;
+    const startIso = typeof startRaw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(startRaw)
+      ? startRaw
+      : getSchoolDateParts(new Date(startRaw), 0).iso;
+    const endRaw = ev?.endsOn || startRaw;
+    const endIso = typeof endRaw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(endRaw)
+      ? endRaw
+      : getSchoolDateParts(new Date(endRaw), 0).iso;
+    return startIso <= target.iso && target.iso <= endIso;
   });
 
-  const holiday = matchingEvents.find((ev) => String(ev.type || '').toLowerCase() === 'holiday');
+  const closedMatches = matchingEvents.filter((ev) => ev.isSchoolClosed === true || String(ev.type || '').toLowerCase() === 'holiday');
+  const openEventMatches = matchingEvents.filter((ev) => ev.isSchoolClosed === false && String(ev.type || '').toLowerCase() !== 'holiday');
+  // Contradictory calendar facts on the same day -> report unconfirmed honestly!
+  if (closedMatches.length > 0 && openEventMatches.length > 0) {
+    return {
+      intent: 'holiday',
+      locale,
+      text: t(locale, {
+        en: `Published calendar entries for ${target.iso} (${target.weekday}) conflict between a closure and a scheduled event (${stripUnsafeText(closedMatches[0].title)} vs ${stripUnsafeText(openEventMatches[0].title)}). Please confirm directly with the school office.`,
+        hinglish: `${target.iso} (${target.weekday}) ke liye published calendar mein chhutti aur event dono darj hain. Kripya school office se seedhe confirm karen.`,
+        hi: `${target.iso} (${target.weekday}) के लिए प्रकाशित कैलेंडर में अवकाश और कार्यक्रम दोनों दर्ज हैं। कृपया विद्यालय कार्यालय से पुष्टि करें।`,
+      }),
+      actionLink: '/calendar',
+      sourceRevision: 'calendar-conflict',
+      handoffSuggested: true,
+    };
+  }
+
+  const holiday = closedMatches[0];
   if (holiday) {
     return {
       intent: 'holiday',
@@ -425,9 +544,9 @@ function buildCalendarReply(offset, locale, calendarEvents, now) {
     intent: 'holiday',
     locale,
     text: t(locale, {
-      en: `No holiday is listed for ${target.iso} (${target.weekday}) in the published calendar.${eventNote} For last-minute circulars, check Notices.`,
-      hinglish: `Published calendar mein ${target.iso} (${target.weekday}) ko koi chhutti darj nahi hai.${eventNote} Achanak badlav ke liye Notices dekhen.`,
-      hi: `प्रकाशित कैलेंडर में ${target.iso} (${target.weekday}) को कोई अवकाश दर्ज नहीं है।${eventNote} नवीनतम सूचनाओं के लिए नोटिस देखें।`,
+      en: `No holiday is listed for ${target.iso} (${target.weekday}) in the published calendar.${eventNote} For last-minute circulars, check Notices or confirm with the school office.`,
+      hinglish: `Published calendar mein ${target.iso} (${target.weekday}) ko koi chhutti darj nahi hai.${eventNote} Achanak badlav ke liye Notices dekhen ya office se confirm karen.`,
+      hi: `प्रकाशित कैलेंडर में ${target.iso} (${target.weekday}) को कोई अवकाश दर्ज नहीं है।${eventNote} नवीनतम सूचनाओं के लिए नोटिस देखें या कार्यालय से पुष्टि करें।`,
     }),
     actionLink: '/calendar',
     sourceRevision: 'calendar',
@@ -445,12 +564,13 @@ function buildCalendarReply(offset, locale, calendarEvents, now) {
  * @param {object} [params.menuState]
  * @param {Date}   [params.now]
  */
-function respond({ message, locale: preferredLocale, channel = 'public', context = {}, menuState = null, now = new Date() }) {
+function respond({ message, locale: preferredLocale, channel = 'public', context = {}, menuState: rawMenuState = null, now = new Date() }) {
   const safeChannel = ['public', 'family', 'whatsapp', 'staff'].includes(channel) ? channel : 'public';
+  const menuState = sanitizeMenuState(rawMenuState, now);
   const raw = String(message ?? '');
   if (!raw.trim()) {
     const loc = preferredLocale || 'en';
-    return {
+    return withReplyMeta({
       intent: 'help',
       locale: loc,
       text: menuText(loc),
@@ -459,12 +579,12 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: false,
       menuState: { awaiting: 'menu' },
-    };
+    }, loc, now);
   }
 
   if (raw.length > MAX_MESSAGE_LENGTH) {
     const loc = detectLocale(raw.slice(0, MAX_MESSAGE_LENGTH), preferredLocale);
-    return {
+    return withReplyMeta({
       intent: 'validation_error',
       locale: loc,
       text: t(loc, {
@@ -477,7 +597,7 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: false,
       menuState: null,
-    };
+    }, loc, now);
   }
 
   const locale = detectLocale(raw, preferredLocale);
@@ -485,9 +605,27 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
   const todayIso = getSchoolDateParts(now, 0).iso;
   const contact = context.contact || null;
 
+  // 0. STOP / opt-out ALWAYS takes precedence (especially WhatsApp!)
+  if (STOP_WORDS.has(normalized)) {
+    return withReplyMeta({
+      intent: 'opt_out',
+      locale,
+      text: t(locale, {
+        en: 'You have been opted out of optional messages. Urgent school office notices remain accessible inside the Family portal. Reply START or update preferences in the portal to opt back in.',
+        hinglish: 'Optional messages band kar diye gaye hain. Zaroori jaankari Family portal par uplabdh rahegi. Dobara chalu karne ke liye START likhen.',
+        hi: 'वैकल्पिक संदेश बंद कर दिए गए हैं। महत्वपूर्ण सूचनाएँ परिवार पोर्टल में उपलब्ध रहेंगी। पुनः शुरू करने के लिए START लिखें।',
+      }),
+      actionLink: '/contact',
+      sourceRevision: 'privacy-policy',
+      handoffId: null,
+      handoffSuggested: false,
+      menuState: null,
+    }, locale, now);
+  }
+
   // 1. Privacy Guard — ALWAYS runs before FAQ rules or intents!
   if (OTHER_STUDENT_PATTERNS.some((p) => p.test(raw) || p.test(normalized))) {
-    return {
+    return withReplyMeta({
       intent: 'privacy_denied',
       locale,
       text: t(locale, {
@@ -500,13 +638,13 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: true,
       menuState: null,
-    };
+    }, locale, now);
   }
 
   // 2. Private personal account queries — NEVER reveal personal data in public or WhatsApp chat
   if (PRIVATE_QUERY_PATTERNS.some((p) => p.test(raw) || p.test(normalized))) {
     if (safeChannel === 'family' && context.authenticatedPersonalReply) {
-      return {
+      return withReplyMeta({
         intent: 'personal_record',
         locale,
         text: stripUnsafeText(context.authenticatedPersonalReply),
@@ -515,9 +653,9 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
         handoffId: null,
         handoffSuggested: false,
         menuState: null,
-      };
+      }, locale, now);
     }
-    return {
+    return withReplyMeta({
       intent: 'private_redirect',
       locale,
       text: t(locale, {
@@ -530,55 +668,78 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: false,
       menuState: null,
-    };
+    }, locale, now);
   }
 
-  // 3. Exact numeric menu selection (do not treat menu digit as class number!)
-  if (MENU_OPTIONS[normalized]) {
-    const chosenIntent = MENU_OPTIONS[normalized];
-    return buildIntentReply(chosenIntent, '', raw, locale, context, todayIso, now, safeChannel);
-  }
-
-  // 4. Admin-approved BotRule overrides (word-boundary match; never substring!)
-  const matchedRule = matchBotRules(normalized, context.botRules, todayIso);
-  if (matchedRule) {
-    return {
-      intent: 'custom_rule',
+  // Explicit reset / menu always exits conversational state!
+  if (['menu', 'restart', 'reset', 'help', 'मेनू', 'शुरू', 'मदद'].includes(normalized)) {
+    return withReplyMeta({
+      intent: 'help',
       locale,
-      text: stripUnsafeText(matchedRule.response),
-      actionLink: sanitizeActionLink(matchedRule.actionLink || null),
-      sourceRevision: matchedRule.revision || (matchedRule.id ? `bot-rule-${matchedRule.id}` : 'bot-rule'),
+      text: menuText(locale),
+      actionLink: null,
+      sourceRevision: null,
       handoffId: null,
       handoffSuggested: false,
-      menuState: null,
-    };
+      menuState: { awaiting: 'menu' },
+    }, locale, now);
   }
 
-  // 5. Menu state follow-up (e.g., user answered class for exam/fee prompt)
+  // 3. Contextual menu-state follow-up BEFORE numeric main-menu dispatch!
+  //    Ensures "Fees" -> "5" means Class V (NOT menu option 5 = Notices)!
   if (menuState?.awaiting === 'class_for_fees') {
     const cls = extractClass(normalized);
     if (cls) {
-      return buildFeeScheduleReply(cls, locale, context);
+      return withReplyMeta(buildFeeScheduleReply(cls, locale, context), locale, now);
     }
   }
   if (menuState?.awaiting === 'class_for_exams') {
     const cls = extractClass(normalized);
     if (cls) {
-      return buildExamReply(cls, locale, context);
+      return withReplyMeta(buildExamReply(cls, locale, context), locale, now);
+    }
+  }
+  if (menuState?.awaiting === 'session_for_fees' && menuState.className) {
+    const sessionMatch = (Array.isArray(context.feeStructures) ? context.feeStructures : [])
+      .find((f) => f.sessionLabel && normalizeMessage(f.sessionLabel).includes(normalized));
+    if (sessionMatch?.sessionLabel) {
+      return withReplyMeta(buildFeeScheduleReply(menuState.className, locale, { ...context, sessionLabel: sessionMatch.sessionLabel }), locale, now);
     }
   }
 
-  // 6. Calendar relative-date query ("kal school khula hai?", "is tomorrow a holiday?")
+  // 4. Exact numeric main-menu selection (when NOT awaiting a class follow-up)
+  if (MENU_OPTIONS[normalized]) {
+    const chosenIntent = MENU_OPTIONS[normalized];
+    return withReplyMeta(buildIntentReply(chosenIntent, '', raw, locale, context, todayIso, now, safeChannel), locale, now);
+  }
+
+  // 5. Calendar relative-date query BEFORE generic FAQ rules so authoritative closures cannot be overridden!
   const relOffset = extractRelativeDateOffset(normalized);
   if (relOffset !== null && /\b(holiday|open|closed|school|calendar|class)\b/.test(normalized)) {
     const cal = buildCalendarReply(relOffset, locale, context.calendarEvents, now);
-    return { ...cal, handoffId: null, menuState: null };
+    return withReplyMeta({ ...cal, handoffId: null, menuState: null }, locale, now);
+  }
+
+  // 6. Admin-approved BotRule overrides (locale-matched, word-boundary, never overrides privacy/closures!)
+  const matchedRule = matchBotRules(normalized, context.botRules, todayIso, locale);
+  if (matchedRule) {
+    return withReplyMeta({
+      intent: matchedRule.intentKey || 'custom_rule',
+      locale,
+      text: stripUnsafeText(matchedRule.response),
+      actionLink: sanitizeActionLink(matchedRule.actionLink || null),
+      actionLabel: matchedRule.actionLabel || null,
+      sourceRevision: matchedRule.revision || (matchedRule.id ? `bot-rule-${matchedRule.id}` : 'bot-rule'),
+      handoffId: null,
+      handoffSuggested: false,
+      menuState: null,
+    }, locale, now);
   }
 
   // 7. Weighted intent scoring
   const scored = scoreIntents(normalized);
   if (scored.length === 0) {
-    return {
+    return withReplyMeta({
       intent: 'fallback',
       locale,
       text: t(locale, {
@@ -591,7 +752,7 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: true,
       menuState: { awaiting: 'menu' },
-    };
+    }, locale, now);
   }
 
   // Ambiguous tie / close competing scores (excluding greeting/help)
@@ -600,7 +761,7 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
     !['greeting', 'help', 'handoff'].includes(scored[0].intent) &&
     scored[0].score - scored[1].score < 0.35
   ) {
-    return {
+    return withReplyMeta({
       intent: 'clarify',
       locale,
       text: t(locale, {
@@ -613,24 +774,24 @@ function respond({ message, locale: preferredLocale, channel = 'public', context
       handoffId: null,
       handoffSuggested: false,
       menuState: { awaiting: 'clarify', candidates: [scored[0].intent, scored[1].intent] },
-    };
+    }, locale, now);
   }
 
-  return buildIntentReply(scored[0].intent, normalized, raw, locale, context, todayIso, now, safeChannel);
+  return withReplyMeta(buildIntentReply(scored[0].intent, normalized, raw, locale, context, todayIso, now, safeChannel), locale, now);
 }
 
 function buildFeeScheduleReply(className, locale, context) {
   const structures = context.feeStructures;
-  const session = stripUnsafeText(context.sessionLabel || 'current published session');
+  const preferredSession = context.sessionLabel ? stripUnsafeText(context.sessionLabel) : null;
   if (Array.isArray(structures) && structures.length > 0) {
     if (!className) {
       return {
         intent: 'fee_schedule',
         locale,
         text: t(locale, {
-          en: `Please tell me the class (e.g., Nursery, Class V, Class X) to view the published fee schedule for ${session}, or visit the Fees page.`,
-          hinglish: `Kripya class batayen (jaise Nursery, Class V, Class X) taaki ${session} ka published fee schedule dikh sake, ya Fees page dekhen.`,
-          hi: `कृपया कक्षा बताएँ (जैसे Nursery, Class V, Class X) ताकि ${session} का प्रकाशित शुल्क देखा जा सके, या Fees पृष्ठ देखें।`,
+          en: `Please tell me the class (e.g., Nursery, Class V, Class X) to view the published fee schedule${preferredSession ? ` for ${preferredSession}` : ''}, or visit the Fees page.`,
+          hinglish: `Kripya class batayen (jaise Nursery, Class V, Class X) taaki ${preferredSession || 'current'} ka published fee schedule dikh sake, ya Fees page dekhen.`,
+          hi: `कृपया कक्षा बताएँ (जैसे Nursery, Class V, Class X) ताकि ${preferredSession || 'वर्तमान'} का प्रकाशित शुल्क देखा जा सके, या Fees पृष्ठ देखें।`,
         }),
         actionLink: '/fees',
         sourceRevision: 'fee-structure',
@@ -639,16 +800,48 @@ function buildFeeScheduleReply(className, locale, context) {
         menuState: { awaiting: 'class_for_fees' },
       };
     }
-    const matching = structures.filter((f) => String(f.className || '').toLowerCase() === className.toLowerCase());
-    if (matching.length > 0) {
-      const lines = matching.map((f) => `${stripUnsafeText(f.feeType)}: Rs. ${f.amount}`);
+
+    const matchingByClass = structures.filter((f) => {
+      const c = String(f.className || '').toLowerCase();
+      return c === className.toLowerCase() || c.includes(className.toLowerCase());
+    });
+
+    if (matchingByClass.length > 0) {
+      const distinctSessions = Array.from(new Set(matchingByClass.map((f) => f.sessionLabel).filter(Boolean)));
+      // Ask session clarification when multiple published sessions exist and none was selected!
+      if (distinctSessions.length > 1 && (!preferredSession || !distinctSessions.includes(preferredSession))) {
+        return {
+          intent: 'fee_schedule',
+          locale,
+          text: t(locale, {
+            en: `Published fee schedules exist for ${className} across multiple sessions (${distinctSessions.join(', ')}). Which session would you like to check?`,
+            hinglish: `${className} ke liye kai sessions (${distinctSessions.join(', ')}) ka published fee schedule hai. Aap kaun se session ka dekhna chahte hain?`,
+            hi: `${className} के लिए कई सत्रों (${distinctSessions.join(', ')}) का प्रकाशित शुल्क उपलब्ध है। आप किस सत्र का विवरण देखना चाहते हैं?`,
+          }),
+          actionLink: '/fees',
+          sourceRevision: 'fee-structure',
+          handoffId: null,
+          handoffSuggested: false,
+          menuState: { awaiting: 'session_for_fees', className },
+        };
+      }
+
+      const activeSession = distinctSessions.includes(preferredSession) ? preferredSession : (distinctSessions[0] || preferredSession || 'current published session');
+      const filtered = matchingByClass.filter((f) => !f.sessionLabel || f.sessionLabel === activeSession);
+      // Preserve integer paise until formatting; never sum incompatible frequencies!
+      const lines = filtered.map((f) => {
+        const displayAmt = f.amountPaise != null ? formatPaiseInr(f.amountPaise) : formatPaiseInr(Math.round(Number(f.amount || 0) * 100));
+        const optTag = f.isOptional ? ' [Optional]' : '';
+        const freqTag = f.frequency ? ` (${stripUnsafeText(f.frequency)})` : '';
+        return `${stripUnsafeText(f.feeType)}${freqTag}${optTag}: ${displayAmt}`;
+      });
       return {
         intent: 'fee_schedule',
         locale,
         text: t(locale, {
-          en: `Published fee schedule for ${className} (${session}):\n${lines.join('\n')}\nConfirm final charges at the school office.`,
-          hinglish: `${className} (${session}) ka published fee schedule:\n${lines.join('\n')}\nAntim confirmation school office se len.`,
-          hi: `${className} (${session}) का प्रकाशित शुल्क विवरण:\n${lines.join('\n')}\nअंतिम पुष्टि विद्यालय कार्यालय से करें।`,
+          en: `Published fee schedule for ${className} (${activeSession}):\n${lines.join('\n')}\nAmounts shown separately by frequency. Confirm final charges at the school office.`,
+          hinglish: `${className} (${activeSession}) ka published fee schedule:\n${lines.join('\n')}\nHar frequency alag dikhai gayi hai. Antim confirmation school office se len.`,
+          hi: `${className} (${activeSession}) का प्रकाशित शुल्क विवरण:\n${lines.join('\n')}\nप्रत्येक आवृत्ति अलग दर्शाई गई है। अंतिम पुष्टि विद्यालय कार्यालय से करें।`,
         }),
         actionLink: '/fees',
         sourceRevision: 'fee-structure',
@@ -1094,4 +1287,7 @@ module.exports = {
   containsWordOrPhrase,
   MAX_MESSAGE_LENGTH,
   SCHOOL_TIMEZONE,
+  APPROVED_DESTINATIONS,
+  formatPaiseInr,
+  resolveAction,
 };
