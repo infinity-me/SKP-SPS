@@ -343,6 +343,19 @@ export const PERMISSION_LABELS: Record<string, PermissionDisplayMeta> = {
   "health.notes.write": { group: "care", label: { en: "Add private student medical visit notes", hi: "निजी स्वास्थ्य नोट लिखें" } },
   "counselling.read": { group: "care", label: { en: "View private counselling notes", hi: "निजी परामर्श नोट देखें" } },
   "counselling.write": { group: "care", label: { en: "Add private counselling notes", hi: "निजी परामर्श नोट लिखें" } },
+
+  "academics.timetable.manage": { group: "results", label: { en: "Manage rooms, periods, and school timetables", hi: "कमरे, कालांश और समय सारिणी सँभालें" } },
+  "academics.substitute.manage": { group: "results", label: { en: "Review teacher leave and assign substitute covers", hi: "शिक्षक अवकाश देखें और विकल्प तय करें" } },
+  "learning.manage": { group: "results", label: { en: "Manage lesson plans, homework, and practice quizzes", hi: "पाठ योजना, गृहकार्य और अभ्यास क्विज़ सँभालें" } },
+  "learning.submit": { group: "results", label: { en: "Submit own homework and practice quiz attempts", hi: "अपना गृहकार्य और अभ्यास क्विज़ जमा करें" } },
+  "family.leave.request": { group: "attendance", label: { en: "Send or withdraw student leave requests", hi: "छात्र अवकाश अनुरोध भेजें या वापस लें" } },
+  "family.leave.review": { group: "attendance", label: { en: "Approve or decline student leave requests", hi: "छात्र अवकाश अनुरोध मंज़ूर या अस्वीकार करें" } },
+  "family.consent.respond": { group: "students", label: { en: "Respond to school activity consent forms", hi: "गतिविधि सहमति प्रपत्र का उत्तर दें" } },
+  "family.ptm.manage": { group: "students", label: { en: "Publish and view parent-teacher meeting slots", hi: "अभिभावक-शिक्षक बैठक समय जारी करें व देखें" } },
+  "family.ptm.book": { group: "students", label: { en: "Book parent-teacher meeting slots for linked children", hi: "जुड़े बच्चों के लिए PTM समय बुक करें" } },
+  "cases.family.submit": { group: "students", label: { en: "Send feedback, help requests, or confidential grievances", hi: "सहायता अनुरोध या गोपनीय शिकायत भेजें" } },
+  "cases.family.handle": { group: "care", label: { en: "Review and respond to confidential family grievances", hi: "गोपनीय पारिवारिक शिकायतों की समीक्षा करें" } },
+  "reports.reissue": { group: "results", label: { en: "Approve and reissue corrected report card revisions", hi: "संशोधित रिपोर्ट कार्ड पुनः जारी करें" } },
 };
 
 export const APPROVAL_RULES: Array<{ title: BiText; detail: BiText }> = [

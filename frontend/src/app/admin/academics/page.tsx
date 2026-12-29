@@ -14,6 +14,7 @@ import {
   StatusPill,
 } from "@/components/office/OfficePrimitives";
 import { formatIndiaDate, humanizeApiError } from "@/lib/i18n/school-labels";
+import AcademicSetupPanel from "@/features/academics/AcademicSetupPanel";
 
 interface AcademicYear { id: string; code: string; starts_on: string; ends_on: string; is_active: boolean }
 interface SectionItem { id: string; name: string; capacity: number }
@@ -519,6 +520,7 @@ function AcademicsContent() {
         onCancel={() => setPendingActiveYear(null)}
         onConfirm={confirmActivateYear}
       />
+      <AcademicSetupPanel />
     </div>
   );
 }

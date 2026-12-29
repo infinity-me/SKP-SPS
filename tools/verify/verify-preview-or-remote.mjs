@@ -17,9 +17,10 @@ if (!baseArg) {
 const BASE = baseArg.slice('--base='.length).replace(/\/+$/, '');
 const isRemoteHttps = BASE.startsWith('https://');
 const expectDraftSchool = process.argv.includes('--expect-draft-school');
-const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4');
-const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4');
-const runP4 = process.argv.includes('--phase4');
+const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5');
+const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5');
+const runP4 = process.argv.includes('--phase4') || process.argv.includes('--phase5');
+const runP5 = process.argv.includes('--phase5');
 const expectLiveFinanceOff = process.argv.includes('--expect-live-finance-off');
 
 const results = [];
@@ -287,6 +288,40 @@ async function main() {
         expectCacheContains: ['private', 'no-store'],
       });
     }
+  }
+
+  if (runP5) {
+    for (const ep of [
+      '/api/v1/academics/setup',
+      '/api/v1/timetables',
+      '/api/v1/me/timetable',
+      '/api/v1/attendance/sessions',
+      '/api/v1/learning',
+      '/api/v1/exams',
+      '/api/v1/me/reports',
+      '/api/v1/family',
+      '/api/v1/me/student/overview',
+      '/api/v1/management/academics',
+    ]) {
+      await check(`GET ${ep} (anon)`, ep, {
+        expectStatus: [401],
+        expectCacheContains: ['private', 'no-store'],
+      });
+    }
+    await check('GET /api/v1/reports/00000000-0000-0000-0000-000000000001/pdf (anon)', '/api/v1/reports/00000000-0000-0000-0000-000000000001/pdf', {
+      expectStatus: [401],
+      expectCacheContains: ['private', 'no-store'],
+    });
+    for (const p of ['/teacher/schedule', '/teacher/students', '/teacher/attendance', '/teacher/learning', '/teacher/results', '/teacher/analytics', '/teacher/notice', '/teacher/self', '/parent', '/staff/exams', '/management']) {
+      await check(`SSR ${p} (anon)`, p, {
+        expectStatus: [307],
+        expectCacheContains: ['private', 'no-store'],
+        expectLocationPrefix: '/login?next=',
+      });
+    }
+    await check('GET /fonts/NotoSansDevanagari-Regular.ttf', '/fonts/NotoSansDevanagari-Regular.ttf', {
+      expectStatus: [200],
+    });
   }
 
   const passed = results.filter((r) => r.ok).length;

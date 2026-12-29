@@ -21,7 +21,10 @@ export function parseInrInputToPaise(raw: string): number | null {
   const cleaned = raw.trim().replace(/,/g, "").replace(/^₹\s*/, "");
   if (!cleaned || !/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
   const [rupeesPart, paisePart = ""] = cleaned.split(".");
-  const total = BigInt(rupeesPart) * 100n + BigInt(paisePart.padEnd(2, "0"));
-  if (total < 0n || total > 999999999999n) return null;
-  return Number(total);
+  const rupees = Number(rupeesPart);
+  const paise = Number(paisePart.padEnd(2, "0"));
+  if (!Number.isSafeInteger(rupees) || !Number.isSafeInteger(paise)) return null;
+  const total = rupees * 100 + paise;
+  if (!Number.isSafeInteger(total) || total < 0 || total > 999999999999) return null;
+  return total;
 }

@@ -95,7 +95,7 @@ export function resolveDashboardRoute(roles: string[]): {
     return { currentRoute: "/admin", targetRoute: "/settings" };
   }
   if (set.has("principal") || set.has("director")) {
-    return { currentRoute: "/admin", targetRoute: "/management" };
+    return { currentRoute: "/management", targetRoute: "/management" };
   }
   if (set.has("accountant") || set.has("cashier")) {
     return { currentRoute: "/staff/finance", targetRoute: "/staff/finance" };
@@ -104,7 +104,7 @@ export function resolveDashboardRoute(roles: string[]): {
     return { currentRoute: "/admin/admissions", targetRoute: "/staff/admissions" };
   }
   if (set.has("academic_coordinator")) {
-    return { currentRoute: "/admin/results", targetRoute: "/staff/exams" };
+    return { currentRoute: "/staff/exams", targetRoute: "/staff/exams" };
   }
   if (set.has("hr")) {
     return { currentRoute: "/admin/teachers", targetRoute: "/staff/hr" };
@@ -127,7 +127,7 @@ export function resolveDashboardRoute(roles: string[]): {
     return { currentRoute: "/teacher", targetRoute: "/teacher" };
   }
   if (set.has("guardian")) {
-    return { currentRoute: "/dashboard", targetRoute: "/parent" };
+    return { currentRoute: "/parent", targetRoute: "/parent" };
   }
   if (set.has("student")) {
     return { currentRoute: "/student", targetRoute: "/student" };

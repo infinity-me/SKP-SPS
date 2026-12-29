@@ -220,6 +220,14 @@ jobs:
           E2E_P4_REPORT_PATH=artifacts/phase4-e2e-report.json \
           node tests/integration/phase4-finance-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
+      - name: Run Phase 5 Academics, Teacher & Family E2E Suite (A01-A18, zero skips!)
+        run: |
+          mkdir -p artifacts
+          REQUIRE_LIVE_SUPABASE=true \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          E2E_P5_REPORT_PATH=artifacts/phase5-e2e-report.json \
+          node tests/integration/phase5-academics-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
       - name: Run isolated Postgres write rehearsal, interrupt/resume & zero-dup rerun (P2-D / R13)
         run: |
           CONFIRM_DISPOSABLE_REHEARSAL=SKP_ISOLATED_REHEARSAL \
@@ -243,17 +251,18 @@ jobs:
             frontend/tests/qr-roundtrip.test.mjs \
             frontend/tests/p4-corrections-receipt.test.mjs \
             frontend/tests/p5-f-corrections-unit.test.mjs \
+            frontend/tests/p5-report-pdf.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
-      - name: Verify Phase 4 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)
+      - name: Verify Phase 5 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)
         run: |
-          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase4 --expect-draft-school
+          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3000 --phase5 --expect-draft-school
           (cd frontend && ENABLE_LIVE_FINANCE=false NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3005 npx next start -H 127.0.0.1 -p 3005 > /tmp/next-off.log 2>&1 &)
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:3005/api/v1/health > /dev/null; then break; fi
             sleep 1
           done
-          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3005 --phase4 --expect-live-finance-off --expect-draft-school
+          node tools/verify/verify-preview-or-remote.mjs --base=http://127.0.0.1:3005 --phase5 --expect-live-finance-off --expect-draft-school
           pkill -f "next start.*3005" || true
 
       - name: Upload sanitized E2E report artifacts
