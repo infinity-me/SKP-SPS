@@ -166,6 +166,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_emp_source_app
 CREATE UNIQUE INDEX IF NOT EXISTS uq_emp_profile_school
   ON public.employees (school_id, profile_id)
   WHERE profile_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_emp_profile_fk ON public.employees (profile_id) WHERE profile_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_emp_src_app_fk ON public.employees (source_application_id) WHERE source_application_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_emp_branch ON public.employees (branch_id) WHERE branch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_emp_dept ON public.employees (department_id) WHERE department_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_emp_shift ON public.employees (shift_id) WHERE shift_id IS NOT NULL;
@@ -589,6 +591,7 @@ CREATE TABLE IF NOT EXISTS public.transport_assignments (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transport_active_rider
   ON public.transport_assignments (school_id, student_id, direction)
   WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_ta_student_fk ON public.transport_assignments (student_id);
 CREATE INDEX IF NOT EXISTS idx_ta_route ON public.transport_assignments (route_id, status);
 CREATE INDEX IF NOT EXISTS idx_ta_stop ON public.transport_assignments (stop_id);
 CREATE INDEX IF NOT EXISTS idx_ta_cby ON public.transport_assignments (created_by) WHERE created_by IS NOT NULL;
@@ -725,6 +728,8 @@ CREATE TABLE IF NOT EXISTS public.stock_movements (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_sm_school_item_loc ON public.stock_movements (school_id, item_id, location_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sm_item_fk ON public.stock_movements (item_id);
+CREATE INDEX IF NOT EXISTS idx_sm_location_fk ON public.stock_movements (location_id);
 CREATE INDEX IF NOT EXISTS idx_sm_rby ON public.stock_movements (recorded_by) WHERE recorded_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sm_revby ON public.stock_movements (reviewed_by) WHERE reviewed_by IS NOT NULL;
 

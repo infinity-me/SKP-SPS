@@ -130,6 +130,8 @@ BEGIN;
     v_sec uuid;
     v_stu1 uuid;
     v_stu2 uuid;
+    v_u1 uuid := gen_random_uuid();
+    v_u2 uuid := gen_random_uuid();
     v_prof1 uuid;
     v_prof2 uuid;
     v_title uuid;
@@ -145,8 +147,9 @@ BEGIN;
     v_ob jsonb;
   BEGIN
     SELECT id INTO v_school FROM public.schools LIMIT 1;
-    INSERT INTO public.profiles (display_name, status) VALUES ('P7 Test A', 'active') RETURNING id INTO v_prof1;
-    INSERT INTO public.profiles (display_name, status) VALUES ('P7 Test B', 'active') RETURNING id INTO v_prof2;
+    INSERT INTO auth.users (id, email) VALUES (v_u1, 'p7-a@test.local'), (v_u2, 'p7-b@test.local');
+    INSERT INTO public.profiles (auth_user_id, display_name, status) VALUES (v_u1, 'P7 Test A', 'active') RETURNING id INTO v_prof1;
+    INSERT INTO public.profiles (auth_user_id, display_name, status) VALUES (v_u2, 'P7 Test B', 'active') RETURNING id INTO v_prof2;
     INSERT INTO public.students (school_id, admission_no, full_name, status) VALUES (v_school, 'P7-001', 'P7 Student 1', 'active') RETURNING id INTO v_stu1;
     INSERT INTO public.students (school_id, admission_no, full_name, status) VALUES (v_school, 'P7-002', 'P7 Student 2', 'active') RETURNING id INTO v_stu2;
 
