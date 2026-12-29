@@ -215,12 +215,12 @@ const enr1 = (await admin.from("enrolments").insert({ school_id: schoolId, stude
 const enr2 = (await admin.from("enrolments").insert({ school_id: schoolId, student_id: st2.id, academic_year_id: ay.id, class_id: cls5.id, section_id: secB.id, roll_no: 1, effective_from: "2026-04-01", status: "active" }).select("id").single()).data;
 const enrB = (await admin.from("enrolments").insert({ school_id: schoolId, student_id: stB.id, academic_year_id: ay.id, class_id: cls5.id, section_id: secB.id, roll_no: 2, effective_from: "2026-04-01", status: "active" }).select("id").single()).data;
 
-const gA = (await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianA.profileId, full_name: "Parent A" }).select("id").single()).data;
-const gB = (await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianB.profileId, full_name: "Parent B" }).select("id").single()).data;
+const gA = (await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianA.profileId, full_name: "Parent A", verification_status: "verified" }).select("id").single()).data;
+const gB = (await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianB.profileId, full_name: "Parent B", verification_status: "verified" }).select("id").single()).data;
 await admin.from("guardian_student_links").insert([
-  { school_id: schoolId, guardian_id: gA.id, student_id: st1.id, relationship: "father", scopes: ["academic", "finance", "ptm"], starts_at: "2026-04-01" },
-  { school_id: schoolId, guardian_id: gA.id, student_id: st2.id, relationship: "father", scopes: ["academic", "ptm"], starts_at: "2026-04-01" },
-  { school_id: schoolId, guardian_id: gB.id, student_id: stB.id, relationship: "mother", scopes: ["academic", "finance", "ptm"], starts_at: "2026-04-01" },
+  { school_id: schoolId, guardian_id: gA.id, student_id: st1.id, relationship: "father", scopes: ["academic", "finance", "ptm"], starts_at: "2026-04-01", verified_by: adminUser.profileId },
+  { school_id: schoolId, guardian_id: gA.id, student_id: st2.id, relationship: "father", scopes: ["academic", "ptm"], starts_at: "2026-04-01", verified_by: adminUser.profileId },
+  { school_id: schoolId, guardian_id: gB.id, student_id: stB.id, relationship: "mother", scopes: ["academic", "finance", "ptm"], starts_at: "2026-04-01", verified_by: adminUser.profileId },
 ]);
 
 let sharedTermId, sharedVerId, sharedSlot1Id, sharedExamId, sharedPaper2Id, sharedRev1Id, sharedRev2Id;
