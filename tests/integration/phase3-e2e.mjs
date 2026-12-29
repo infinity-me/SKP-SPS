@@ -159,15 +159,16 @@ async function main() {
   const adminUser = await mkUser('admin', 'P3 Admin', 'admin');
   const admissionsUser = await mkUser('admissions', 'P3 Admissions Officer', 'admissions');
   const hrUser = await mkUser('hr', 'P3 HR Officer', 'hr');
+  const storeUser = await mkUser('storekeeper', 'P3 Storekeeper', 'storekeeper');
   const teacherUser = await mkUser('teacher', 'P3 Teacher', 'teacher');
   const buyerUser = await mkUser('buyer', 'P3 Buyer', 'guardian');
 
-  // Sign in all 5 + enrol & verify MFA (AAL2) for admin, admissions, and hr officers
-  for (const u of [adminUser, admissionsUser, hrUser, teacherUser, buyerUser]) {
+  // Sign in all 6 + enrol & verify MFA (AAL2) for admin, admissions, hr, and storekeeper officers
+  for (const u of [adminUser, admissionsUser, hrUser, storeUser, teacherUser, buyerUser]) {
     const login = await appReq('/api/v1/auth/login', { method: 'POST', jar: u.jar, body: { email: u.email, password: u.pw } });
     assert(login.res.status === 200, `Login failed for ${u.email}: ${login.res.status}`);
   }
-  for (const u of [adminUser, admissionsUser, hrUser]) {
+  for (const u of [adminUser, admissionsUser, hrUser, storeUser]) {
     const enroll = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar: u.jar });
     assert(enroll.res.status === 200 && enroll.json?.factorId && enroll.json?.secret, `MFA enroll failed for ${u.email}: ${enroll.res.status} ${enroll.text}`);
     const code = generateTotp(enroll.json.secret);
@@ -562,10 +563,16 @@ async function main() {
     const visitCodes = visitRace.map((r) => r.res.status).sort();
     assert(visitCodes[0] === 201 && visitCodes[1] === 409, `Visit race failed: got [${visitCodes.join(',')}]`);
 
-    // (c) Final store item race
-    const prodRes = await appReq('/api/v1/staff/store', {
+    // (c) Final store item race (R6: general admin MUST be denied 403; storekeeper manages store!)
+    const adminStoreDenied = await appReq('/api/v1/staff/store', {
       method: 'POST',
       jar: adminUser.jar,
+      body: { sku: `P3DENY-${Date.now()}`, name: 'Blocked Admin Item', category: 'stationery', unitPricePaise: 5000, stockQty: 1, status: 'published' },
+    });
+    assert(adminStoreDenied.res.status === 403, `Expected admin 403 on store.manage, got ${adminStoreDenied.res.status}`);
+    const prodRes = await appReq('/api/v1/staff/store', {
+      method: 'POST',
+      jar: storeUser.jar,
       body: { sku: `P3RACE-${Date.now()}`, name: 'Last Notebook', category: 'stationery', unitPricePaise: 5000, stockQty: 1, status: 'published' },
     });
     assert(prodRes.res.status === 201, `Store create failed: ${prodRes.res.status} ${prodRes.text}`);
@@ -579,10 +586,10 @@ async function main() {
   });
 
   await run('P3-08', 'Store fulfil/cancel invariants, HR full résumé lifecycle, enquiry close, alumni consent withdraw', async () => {
-    // Store fulfil + replay + cancel blocked
+    // Store fulfil + replay + cancel blocked (via storekeeper per R6)
     const prod = await appReq('/api/v1/staff/store', {
       method: 'POST',
-      jar: adminUser.jar,
+      jar: storeUser.jar,
       body: { sku: `P3FUL-${Date.now()}`, name: 'Diary', category: 'stationery', unitPricePaise: 12000, stockQty: 2, status: 'published' },
     });
     const ord = await appReq('/api/v1/store/orders', {
@@ -591,9 +598,9 @@ async function main() {
       body: { idempotencyKey: `ful-${crypto.randomUUID()}`, items: [{ productId: prod.json.item.id, qty: 1 }] },
     });
     const oid = ord.json.order.orderId;
-    const f1 = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'order', id: oid, action: 'fulfil' } });
-    const f2 = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'order', id: oid, action: 'fulfil' } });
-    const cAfter = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: adminUser.jar, body: { kind: 'order', id: oid, action: 'cancel' } });
+    const f1 = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: storeUser.jar, body: { kind: 'order', id: oid, action: 'fulfil' } });
+    const f2 = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: storeUser.jar, body: { kind: 'order', id: oid, action: 'fulfil' } });
+    const cAfter = await appReq('/api/v1/staff/store', { method: 'PATCH', jar: storeUser.jar, body: { kind: 'order', id: oid, action: 'cancel' } });
     assert(f1.res.status === 200 && f2.res.status === 200 && f2.json?.order?.replayed === true && cAfter.res.status === 409, 'Store fulfil/cancel invariant failed');
 
     // Separation of duties: general admin lacks hr.manage and must receive 403
