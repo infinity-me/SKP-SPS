@@ -25,7 +25,9 @@ Reconciled against baseline commit `67681a9e7587f637471e8567d893f751a06cc721`.
 | `frontend`: `/admin/content`, `/admin/pages`, `/admin/popup` | Live | `/cms/pages`, `/cms/campaigns` | Add draft/preview/publish/versioning |
 | `frontend`: `/admin/gallery`, `/admin/gallery/categories`, `/admin/toppers` | Live | `/cms/media`, `/cms/achievements` | Consented media only |
 | `frontend`: `/admin/notices`, `/admin/calendar`, `/admin/circulars` | Live | `/cms/publications` | Versioned with expiry dates |
-| `frontend`: `/admin/bot-rules` | Live (Groq) | `/cms/assistant` | Deterministic local school bot rules, aliases, answers, approval workflow |
+| `frontend`: `/admin/bot-rules` | Retired redirect | `/cms/assistant` | Redirects to canonical `/cms/assistant` deterministic assistant editor (`bot.draft`/`bot.approve` + MFA, zero external AI) |
+| *(new Phase 6)* | Live staging | `/staff/communications` | Unified 8-tab desk (Inbox, Write notice, Awaiting approval, Office requests, Manual delivery, Failed messages, Templates, Delivery settings) |
+| *(new Phase 6)* | Live staging | `/api/v1/{bot/handoffs,cms/assistant,me/inbox,communications,webhooks/whatsapp,internal/outbox/process}` | Scoped inbox, consented handoffs, editorial API, broadcast/template desk, fail-closed `503` WhatsApp webhook & scheduler |
 | `frontend`: `/admin/students`, `/admin/teachers`, `/admin/teachers/applications` | Live | `/staff/registry`, `/staff/hr` | Scoped departments |
 | `frontend`: `/admin/admissions`, `/admin/fees`, `/admin/results`, `/admin/store` | Live | `/staff/admissions`, `/staff/finance`, `/staff/exams`, `/staff/store` | Preserve actions; migrate fees to manual bank verification |
 | `frontend`: `/admin/analytics`, `/admin` | Mixed static/live | `/management` | Exceptions & deadlines, reconciled metrics only |

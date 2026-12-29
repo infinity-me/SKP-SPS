@@ -33,8 +33,8 @@
 | `PopupSetting` | `public.campaigns` | Frequency cap + effective dates |
 | `SiteContent`, `SystemSetting`, `AdmissionSetting` | `public.school_settings` + `public.site_content_entries` | Split public projection from private security/notification config |
 | `BoardTopper` | `public.achievements` | Consented publication; no startup auto-seed or auto-delete |
-| `BotRule`, `ChatbotSetting` | `public.bot_intents`, `public.bot_aliases`, `public.bot_answers`, `public.bot_conversations` | Editorial draft → approved; zero LLM prompt settings |
-| *(new)* | `private.audit_events`, `private.idempotency_keys`, `public.inbox_messages`, `public.notification_templates`, `public.notification_outbox`, `public.notification_preferences`, `public.webhook_events` | Append-only audit & durable outbox |
+| `BotRule`, `ChatbotSetting` | `public.bot_answers`, `bot_answer_revisions`, `bot_unresolved_stats`, `bot_handoffs`, `bot_handoff_actions` | Phase 6 (`000024`): draft/review/approve/withdraw/rollback, aggregate-only stats (zero raw queries/PII), consented masked-phone handoffs |
+| *(new)* | `app_private.audit_events`, `app_private.idempotency_keys`, `public.inbox_messages`, `public.notification_templates`, `public.notification_consents`, `public.channel_suppressions`, `public.notification_outbox`, `public.notification_attempts`, `public.notification_delivery_events`, `public.communication_broadcasts`, `public.communication_manual_logs`, `public.notification_preferences`, `public.webhook_events` | Phase 6 (`000024`): child-scoped `inbox_messages`, append-only logs, `service_role`-only `comms_claim_outbox_batch` / `comms_complete_outbox_attempt` leases, school-scoped `webhook_events` |
 | *(new)* | `public.migration_batches`, `public.migration_staging_rows` | Batch checksum, row hash, disjoint counts |
 
 ## VIDYAOne Active Student CSV Mapping

@@ -1528,53 +1528,163 @@ export type Database = {
           },
         ]
       }
+      bot_answer_revisions: {
+        Row: {
+          action_label: string | null
+          action_link: string | null
+          actor_profile_id: string | null
+          answer_text: string
+          bot_answer_id: string
+          id: string
+          intent_key: string
+          locale: string
+          recorded_at: string
+          review_note: string | null
+          revision_no: number
+          school_id: string
+          source_type: string
+          status: string
+          trigger_phrases: string[]
+        }
+        ComputedFields: never
+        Insert: {
+          action_label?: string | null
+          action_link?: string | null
+          actor_profile_id?: string | null
+          answer_text: string
+          bot_answer_id: string
+          id?: string
+          intent_key: string
+          locale: string
+          recorded_at?: string
+          review_note?: string | null
+          revision_no: number
+          school_id: string
+          source_type: string
+          status: string
+          trigger_phrases?: string[]
+        }
+        Update: {
+          action_label?: string | null
+          action_link?: string | null
+          actor_profile_id?: string | null
+          answer_text?: string
+          bot_answer_id?: string
+          id?: string
+          intent_key?: string
+          locale?: string
+          recorded_at?: string
+          review_note?: string | null
+          revision_no?: number
+          school_id?: string
+          source_type?: string
+          status?: string
+          trigger_phrases?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bot_answer_revisions_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_answer_revisions_school_id_bot_answer_id_fkey"
+            columns: ["school_id", "bot_answer_id"]
+            isOneToOne: false
+            referencedRelation: "bot_answers"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "bot_answer_revisions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bot_answers: {
         Row: {
+          action_label: string | null
           action_link: string | null
           answer_text: string
           approved_by: string | null
           created_at: string
+          created_by: string | null
           effective_from: string | null
           effective_until: string | null
           id: string
           intent_key: string
           locale: string
           priority: number
+          publish_at: string | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          revision_no: number
           school_id: string
+          source_ref: string | null
+          source_type: string
           status: string
+          superseded_by_id: string | null
+          topic_label: string | null
           trigger_phrases: string[]
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          action_label?: string | null
           action_link?: string | null
           answer_text: string
           approved_by?: string | null
           created_at?: string
+          created_by?: string | null
           effective_from?: string | null
           effective_until?: string | null
           id?: string
           intent_key: string
           locale: string
           priority?: number
+          publish_at?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision_no?: number
           school_id: string
+          source_ref?: string | null
+          source_type?: string
           status?: string
+          superseded_by_id?: string | null
+          topic_label?: string | null
           trigger_phrases: string[]
           updated_at?: string
         }
         Update: {
+          action_label?: string | null
           action_link?: string | null
           answer_text?: string
           approved_by?: string | null
           created_at?: string
+          created_by?: string | null
           effective_from?: string | null
           effective_until?: string | null
           id?: string
           intent_key?: string
           locale?: string
           priority?: number
+          publish_at?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision_no?: number
           school_id?: string
+          source_ref?: string | null
+          source_type?: string
           status?: string
+          superseded_by_id?: string | null
+          topic_label?: string | null
           trigger_phrases?: string[]
           updated_at?: string
         }
@@ -1587,7 +1697,211 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "bot_answers_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_answers_reviewed_by_fkey"
+            columns: ["reviewed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "bot_answers_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_answers_superseded_by_id_fkey"
+            columns: ["superseded_by_id"]
+            isOneToOne: false
+            referencedRelation: "bot_answers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bot_handoff_actions: {
+        Row: {
+          action: string
+          actor_profile_id: string | null
+          handoff_id: string
+          id: string
+          note: string | null
+          recorded_at: string
+          school_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_profile_id?: string | null
+          handoff_id: string
+          id?: string
+          note?: string | null
+          recorded_at?: string
+          school_id: string
+        }
+        Update: {
+          action?: string
+          actor_profile_id?: string | null
+          handoff_id?: string
+          id?: string
+          note?: string | null
+          recorded_at?: string
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bot_handoff_actions_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_handoff_actions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_handoff_actions_school_id_handoff_id_fkey"
+            columns: ["school_id", "handoff_id"]
+            isOneToOne: false
+            referencedRelation: "bot_handoffs"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      bot_handoffs: {
+        Row: {
+          assigned_to: string | null
+          automation_paused: boolean
+          channel: string
+          consent_at: string
+          consent_recorded: boolean
+          contact_name: string | null
+          contact_phone_masked: string | null
+          contact_ref_hash: string | null
+          created_at: string
+          department: string
+          expires_at: string
+          handoff_ref: string
+          id: string
+          idempotency_key: string | null
+          locale: string
+          school_id: string
+          status: string
+          summary: string
+          topic: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          assigned_to?: string | null
+          automation_paused?: boolean
+          channel: string
+          consent_at?: string
+          consent_recorded: boolean
+          contact_name?: string | null
+          contact_phone_masked?: string | null
+          contact_ref_hash?: string | null
+          created_at?: string
+          department?: string
+          expires_at: string
+          handoff_ref: string
+          id?: string
+          idempotency_key?: string | null
+          locale: string
+          school_id: string
+          status?: string
+          summary: string
+          topic?: string
+          updated_at?: string
+        }
+        Update: {
+          assigned_to?: string | null
+          automation_paused?: boolean
+          channel?: string
+          consent_at?: string
+          consent_recorded?: boolean
+          contact_name?: string | null
+          contact_phone_masked?: string | null
+          contact_ref_hash?: string | null
+          created_at?: string
+          department?: string
+          expires_at?: string
+          handoff_ref?: string
+          id?: string
+          idempotency_key?: string | null
+          locale?: string
+          school_id?: string
+          status?: string
+          summary?: string
+          topic?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bot_handoffs_assigned_to_fkey"
+            columns: ["assigned_to"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bot_handoffs_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bot_unresolved_stats: {
+        Row: {
+          category: string
+          channel: string
+          hit_count: number
+          id: string
+          locale: string
+          outcome: string
+          school_id: string
+          stat_date: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          channel: string
+          hit_count?: number
+          id?: string
+          locale: string
+          outcome: string
+          school_id: string
+          stat_date: string
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          channel?: string
+          hit_count?: number
+          id?: string
+          locale?: string
+          outcome?: string
+          school_id?: string
+          stat_date?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bot_unresolved_stats_school_id_fkey"
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
@@ -2039,6 +2353,74 @@ export type Database = {
           },
           {
             foreignKeyName: "cash_sessions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_suppressions: {
+        Row: {
+          active: boolean
+          channel: string
+          cleared_at: string | null
+          cleared_by: string | null
+          cleared_reason: string | null
+          destination_hash: string
+          id: string
+          profile_id: string | null
+          reason: string
+          school_id: string
+          source: string
+          suppressed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          channel: string
+          cleared_at?: string | null
+          cleared_by?: string | null
+          cleared_reason?: string | null
+          destination_hash: string
+          id?: string
+          profile_id?: string | null
+          reason: string
+          school_id: string
+          source: string
+          suppressed_at?: string
+        }
+        Update: {
+          active?: boolean
+          channel?: string
+          cleared_at?: string | null
+          cleared_by?: string | null
+          cleared_reason?: string | null
+          destination_hash?: string
+          id?: string
+          profile_id?: string | null
+          reason?: string
+          school_id?: string
+          source?: string
+          suppressed_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_suppressions_cleared_by_fkey"
+            columns: ["cleared_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_suppressions_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_suppressions_school_id_fkey"
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
@@ -2729,6 +3111,189 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      communication_broadcasts: {
+        Row: {
+          action_link: string | null
+          approved_at: string | null
+          approved_by: string | null
+          audience_eligible_count: number
+          audience_excluded_count: number
+          audience_kind: string
+          body_en: string
+          body_hi: string | null
+          category: string
+          channels: string[]
+          content_version: number
+          created_at: string
+          created_by: string
+          exclusion_breakdown: NonNullable<Json>
+          id: string
+          idempotency_key: string | null
+          review_note: string | null
+          scheduled_for: string | null
+          school_id: string
+          sent_at: string | null
+          status: string
+          target_role_code: string | null
+          target_section_id: string | null
+          title_en: string
+          title_hi: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          action_link?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          audience_eligible_count?: number
+          audience_excluded_count?: number
+          audience_kind: string
+          body_en: string
+          body_hi?: string | null
+          category?: string
+          channels?: string[]
+          content_version?: number
+          created_at?: string
+          created_by: string
+          exclusion_breakdown?: NonNullable<Json>
+          id?: string
+          idempotency_key?: string | null
+          review_note?: string | null
+          scheduled_for?: string | null
+          school_id: string
+          sent_at?: string | null
+          status?: string
+          target_role_code?: string | null
+          target_section_id?: string | null
+          title_en: string
+          title_hi?: string | null
+          updated_at?: string
+        }
+        Update: {
+          action_link?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          audience_eligible_count?: number
+          audience_excluded_count?: number
+          audience_kind?: string
+          body_en?: string
+          body_hi?: string | null
+          category?: string
+          channels?: string[]
+          content_version?: number
+          created_at?: string
+          created_by?: string
+          exclusion_breakdown?: NonNullable<Json>
+          id?: string
+          idempotency_key?: string | null
+          review_note?: string | null
+          scheduled_for?: string | null
+          school_id?: string
+          sent_at?: string | null
+          status?: string
+          target_role_code?: string | null
+          target_section_id?: string | null
+          title_en?: string
+          title_hi?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "communication_broadcasts_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "communication_broadcasts_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "communication_broadcasts_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "communication_broadcasts_school_id_target_section_id_fkey"
+            columns: ["school_id", "target_section_id"]
+            isOneToOne: false
+            referencedRelation: "sections"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      communication_manual_logs: {
+        Row: {
+          action: string
+          actor_profile_id: string
+          broadcast_id: string | null
+          id: string
+          locale: string
+          note: string | null
+          outbox_id: string | null
+          recorded_at: string
+          school_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_profile_id: string
+          broadcast_id?: string | null
+          id?: string
+          locale: string
+          note?: string | null
+          outbox_id?: string | null
+          recorded_at?: string
+          school_id: string
+        }
+        Update: {
+          action?: string
+          actor_profile_id?: string
+          broadcast_id?: string | null
+          id?: string
+          locale?: string
+          note?: string | null
+          outbox_id?: string | null
+          recorded_at?: string
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "communication_manual_logs_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "communication_manual_logs_school_id_broadcast_id_fkey"
+            columns: ["school_id", "broadcast_id"]
+            isOneToOne: false
+            referencedRelation: "communication_broadcasts"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "communication_manual_logs_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "communication_manual_logs_school_id_outbox_id_fkey"
+            columns: ["school_id", "outbox_id"]
+            isOneToOne: false
+            referencedRelation: "notification_outbox"
+            referencedColumns: ["school_id", "id"]
           },
         ]
       }
@@ -4094,35 +4659,53 @@ export type Database = {
         Row: {
           action_link: string | null
           body: string
+          category: string
           created_at: string
+          event_id: string | null
           event_key: string
           id: string
+          quarantined: boolean
           read_at: string | null
           recipient_profile_id: string
+          required_scope: string | null
           school_id: string
+          student_id: string | null
+          subject_type: string
           title: string
         }
         ComputedFields: never
         Insert: {
           action_link?: string | null
           body: string
+          category?: string
           created_at?: string
+          event_id?: string | null
           event_key: string
           id?: string
+          quarantined?: boolean
           read_at?: string | null
           recipient_profile_id: string
+          required_scope?: string | null
           school_id: string
+          student_id?: string | null
+          subject_type?: string
           title: string
         }
         Update: {
           action_link?: string | null
           body?: string
+          category?: string
           created_at?: string
+          event_id?: string | null
           event_key?: string
           id?: string
+          quarantined?: boolean
           read_at?: string | null
           recipient_profile_id?: string
+          required_scope?: string | null
           school_id?: string
+          student_id?: string | null
+          subject_type?: string
           title?: string
         }
         Relationships: [
@@ -4139,6 +4722,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "schools"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inbox_messages_student_fk"
+            columns: ["school_id", "student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
           },
         ]
       }
@@ -5373,58 +5963,254 @@ export type Database = {
           },
         ]
       }
+      notification_attempts: {
+        Row: {
+          attempt_no: number
+          completed_at: string
+          error_code: string | null
+          id: string
+          lease_token: string | null
+          outbox_id: string
+          outcome: string
+          provider_message_id: string | null
+          school_id: string
+          started_at: string
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_no: number
+          completed_at?: string
+          error_code?: string | null
+          id?: string
+          lease_token?: string | null
+          outbox_id: string
+          outcome: string
+          provider_message_id?: string | null
+          school_id: string
+          started_at?: string
+          worker_id: string
+        }
+        Update: {
+          attempt_no?: number
+          completed_at?: string
+          error_code?: string | null
+          id?: string
+          lease_token?: string | null
+          outbox_id?: string
+          outcome?: string
+          provider_message_id?: string | null
+          school_id?: string
+          started_at?: string
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_attempts_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_attempts_school_id_outbox_id_fkey"
+            columns: ["school_id", "outbox_id"]
+            isOneToOne: false
+            referencedRelation: "notification_outbox"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
+      notification_consents: {
+        Row: {
+          channel: string
+          consented: boolean
+          contact_hash: string | null
+          id: string
+          profile_id: string | null
+          purpose: string
+          recorded_at: string
+          recorded_by: string | null
+          school_id: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          consented: boolean
+          contact_hash?: string | null
+          id?: string
+          profile_id?: string | null
+          purpose: string
+          recorded_at?: string
+          recorded_by?: string | null
+          school_id: string
+          source: string
+        }
+        Update: {
+          channel?: string
+          consented?: boolean
+          contact_hash?: string | null
+          id?: string
+          profile_id?: string | null
+          purpose?: string
+          recorded_at?: string
+          recorded_by?: string | null
+          school_id?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_consents_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_consents_recorded_by_fkey"
+            columns: ["recorded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_consents_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notification_delivery_events: {
+        Row: {
+          event_status: string
+          event_ts: string
+          id: string
+          outbox_id: string | null
+          provider: string
+          provider_message_id: string
+          received_at: string
+          school_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          event_status: string
+          event_ts: string
+          id?: string
+          outbox_id?: string | null
+          provider: string
+          provider_message_id: string
+          received_at?: string
+          school_id: string
+        }
+        Update: {
+          event_status?: string
+          event_ts?: string
+          id?: string
+          outbox_id?: string | null
+          provider?: string
+          provider_message_id?: string
+          received_at?: string
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_delivery_events_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_delivery_events_school_id_outbox_id_fkey"
+            columns: ["school_id", "outbox_id"]
+            isOneToOne: false
+            referencedRelation: "notification_outbox"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       notification_outbox: {
         Row: {
           attempts: number
+          category: string
           channel: string
           created_at: string
+          destination_hash: string | null
           event_id: string
           id: string
           last_error: string | null
+          lease_owner: string | null
+          lease_token: string | null
           lease_until: string | null
           max_attempts: number
           next_attempt_at: string
           payload: NonNullable<Json>
+          pre_activation: boolean
+          provider_message_id: string | null
           recipient_id: string
+          required_scope: string | null
           school_id: string
           status: string
+          student_id: string | null
           template_key: string
           template_version: number
+          updated_at: string
         }
         ComputedFields: never
         Insert: {
           attempts?: number
+          category?: string
           channel: string
           created_at?: string
+          destination_hash?: string | null
           event_id: string
           id?: string
           last_error?: string | null
+          lease_owner?: string | null
+          lease_token?: string | null
           lease_until?: string | null
           max_attempts?: number
           next_attempt_at?: string
           payload?: NonNullable<Json>
+          pre_activation?: boolean
+          provider_message_id?: string | null
           recipient_id: string
+          required_scope?: string | null
           school_id: string
           status?: string
+          student_id?: string | null
           template_key: string
           template_version?: number
+          updated_at?: string
         }
         Update: {
           attempts?: number
+          category?: string
           channel?: string
           created_at?: string
+          destination_hash?: string | null
           event_id?: string
           id?: string
           last_error?: string | null
+          lease_owner?: string | null
+          lease_token?: string | null
           lease_until?: string | null
           max_attempts?: number
           next_attempt_at?: string
           payload?: NonNullable<Json>
+          pre_activation?: boolean
+          provider_message_id?: string | null
           recipient_id?: string
+          required_scope?: string | null
           school_id?: string
           status?: string
+          student_id?: string | null
           template_key?: string
           template_version?: number
+          updated_at?: string
         }
         Relationships: [
           {
@@ -5441,14 +6227,24 @@ export type Database = {
             referencedRelation: "schools"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "notification_outbox_student_fk"
+            columns: ["school_id", "student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
         ]
       }
       notification_preferences: {
         Row: {
+          category: string
           channel: string
           created_at: string
+          digest_enabled: boolean
           enabled: boolean
           id: string
+          preferred_locale: string | null
           profile_id: string | null
           quiet_hours_end: string | null
           quiet_hours_start: string | null
@@ -5458,10 +6254,13 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          category?: string
           channel: string
           created_at?: string
+          digest_enabled?: boolean
           enabled?: boolean
           id?: string
+          preferred_locale?: string | null
           profile_id?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
@@ -5470,10 +6269,13 @@ export type Database = {
           version?: number
         }
         Update: {
+          category?: string
           channel?: string
           created_at?: string
+          digest_enabled?: boolean
           enabled?: boolean
           id?: string
+          preferred_locale?: string | null
           profile_id?: string | null
           quiet_hours_end?: string | null
           quiet_hours_start?: string | null
@@ -5491,6 +6293,101 @@ export type Database = {
           },
           {
             foreignKeyName: "notification_preferences_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notification_templates: {
+        Row: {
+          allowed_variables: string[]
+          approved_at: string | null
+          approved_by: string | null
+          category: string
+          channel: string
+          created_at: string
+          created_by: string | null
+          effective_from: string | null
+          effective_until: string | null
+          html_template: string | null
+          id: string
+          locale: string
+          provider_template_name: string | null
+          review_note: string | null
+          school_id: string
+          status: string
+          subject_template: string | null
+          template_key: string
+          text_template: string
+          updated_at: string
+          version_no: number
+        }
+        ComputedFields: never
+        Insert: {
+          allowed_variables?: string[]
+          approved_at?: string | null
+          approved_by?: string | null
+          category?: string
+          channel: string
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string | null
+          effective_until?: string | null
+          html_template?: string | null
+          id?: string
+          locale: string
+          provider_template_name?: string | null
+          review_note?: string | null
+          school_id: string
+          status?: string
+          subject_template?: string | null
+          template_key: string
+          text_template: string
+          updated_at?: string
+          version_no?: number
+        }
+        Update: {
+          allowed_variables?: string[]
+          approved_at?: string | null
+          approved_by?: string | null
+          category?: string
+          channel?: string
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string | null
+          effective_until?: string | null
+          html_template?: string | null
+          id?: string
+          locale?: string
+          provider_template_name?: string | null
+          review_note?: string | null
+          school_id?: string
+          status?: string
+          subject_template?: string | null
+          template_key?: string
+          text_template?: string
+          updated_at?: string
+          version_no?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_templates_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_templates_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notification_templates_school_id_fkey"
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
@@ -7513,18 +8410,24 @@ export type Database = {
           excess_credit_policy_approved: boolean
           excess_credit_policy_approved_at: string | null
           excess_credit_policy_approved_by: string | null
+          external_activation_at: string | null
           external_delivery_enabled: boolean
           id: string
           mfa_enforced_for_staff: boolean
+          quiet_hours_end: string | null
+          quiet_hours_start: string | null
           receipt_series_bank: string | null
           receipt_series_cash: string | null
           school_id: string
           short_name: string
+          smtp_reply_department: string | null
+          smtp_sender_label: string | null
           strict_offline_mode: boolean
           timezone: string
           updated_at: string
           updated_by: string | null
           version: number
+          whatsapp_window_hours: number
         }
         ComputedFields: never
         Insert: {
@@ -7537,18 +8440,24 @@ export type Database = {
           excess_credit_policy_approved?: boolean
           excess_credit_policy_approved_at?: string | null
           excess_credit_policy_approved_by?: string | null
+          external_activation_at?: string | null
           external_delivery_enabled?: boolean
           id?: string
           mfa_enforced_for_staff?: boolean
+          quiet_hours_end?: string | null
+          quiet_hours_start?: string | null
           receipt_series_bank?: string | null
           receipt_series_cash?: string | null
           school_id: string
           short_name: string
+          smtp_reply_department?: string | null
+          smtp_sender_label?: string | null
           strict_offline_mode?: boolean
           timezone?: string
           updated_at?: string
           updated_by?: string | null
           version?: number
+          whatsapp_window_hours?: number
         }
         Update: {
           additional_locales?: string[]
@@ -7560,18 +8469,24 @@ export type Database = {
           excess_credit_policy_approved?: boolean
           excess_credit_policy_approved_at?: string | null
           excess_credit_policy_approved_by?: string | null
+          external_activation_at?: string | null
           external_delivery_enabled?: boolean
           id?: string
           mfa_enforced_for_staff?: boolean
+          quiet_hours_end?: string | null
+          quiet_hours_start?: string | null
           receipt_series_bank?: string | null
           receipt_series_cash?: string | null
           school_id?: string
           short_name?: string
+          smtp_reply_department?: string | null
+          smtp_sender_label?: string | null
           strict_offline_mode?: boolean
           timezone?: string
           updated_at?: string
           updated_by?: string | null
           version?: number
+          whatsapp_window_hours?: number
         }
         Relationships: [
           {
@@ -9423,31 +10338,54 @@ export type Database = {
       }
       webhook_events: {
         Row: {
+          event_kind: string
+          event_ts: string | null
           id: string
           payload: NonNullable<Json>
           processed_at: string | null
+          processing_status: string
           provider: string
           provider_event_id: string
+          provider_message_id: string | null
           received_at: string
+          school_id: string | null
         }
         ComputedFields: never
         Insert: {
+          event_kind?: string
+          event_ts?: string | null
           id?: string
           payload: NonNullable<Json>
           processed_at?: string | null
+          processing_status?: string
           provider: string
           provider_event_id: string
+          provider_message_id?: string | null
           received_at?: string
+          school_id?: string | null
         }
         Update: {
+          event_kind?: string
+          event_ts?: string | null
           id?: string
           payload?: NonNullable<Json>
           processed_at?: string | null
+          processing_status?: string
           provider?: string
           provider_event_id?: string
+          provider_message_id?: string | null
           received_at?: string
+          school_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "webhook_events_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
@@ -9520,6 +10458,46 @@ export type Database = {
           p_cancel_token_hash: string
           p_reference_code: string
           p_school_id: string
+        }
+        Returns: Json
+      }
+      comms_claim_outbox_batch: {
+        Args: {
+          p_batch_size?: number
+          p_channels?: string[]
+          p_lease_seconds?: number
+          p_school_id: string
+          p_worker_id: string
+        }
+        Returns: {
+          attempts: number
+          category: string
+          channel: string
+          created_at: string
+          destination_hash: string
+          event_id: string
+          id: string
+          lease_token: string
+          max_attempts: number
+          payload: Json
+          pre_activation: boolean
+          recipient_id: string
+          required_scope: string
+          student_id: string
+          template_key: string
+          template_version: number
+        }[]
+      }
+      comms_complete_outbox_attempt: {
+        Args: {
+          p_error_code?: string
+          p_lease_token: string
+          p_outbox_id: string
+          p_outcome: string
+          p_provider_message_id?: string
+          p_retry_after_seconds?: number
+          p_school_id: string
+          p_worker_id: string
         }
         Returns: Json
       }

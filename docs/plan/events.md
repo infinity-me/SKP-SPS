@@ -40,6 +40,13 @@ All side-effect notifications are written atomically inside the business databas
 - Never include passwords, OTPs, full bank references, or sensitive report PDFs in email/WhatsApp bodies.
 - Never replay old alerts in bulk when turning a channel on.
 
+## Phase 6 Implementation Alignment (`000024` — 2026-12-29)
+
+- `public.comms_claim_outbox_batch` (`SKIP LOCKED`, `service_role`-only) & `public.comms_complete_outbox_attempt` (stale `lease_token` rejection, retry cap → `dead_letter`, append-only `notification_attempts`).
+- `notification_outbox` carries `student_id`, `required_scope`, `pre_activation`, `lease_token`, `destination_hash`, and `provider_message_id`. Pre-activation backlog is never auto-drained when channels turn on later.
+- `academics_finalise_attendance`, `academics_correct_attendance`, `academics_publish_exam_reports`, `decide_leave`, `cancel_ptm_slot`, `reschedule_ptm_slot`, and `publish_class_notice` all populate structured `event_id`, `student_id`, `subject_type`, and `required_scope` on `inbox_messages`.
+- Four-gate strict mode keeps all external sends disabled (`ENABLE_EXTERNAL_DELIVERY=false`, `external_delivery_enabled=false`, `strict_offline_mode=true`, `smtp_enabled=false`, `whatsapp_enabled=false`).
+
 ## Phase P1.5 Database Alignment (`000009`)
 
 - `public.notification_preferences` added (school-wide `profile_id IS NULL` + per-profile overrides; `channel IN ('in_app','email','whatsapp','push')`).

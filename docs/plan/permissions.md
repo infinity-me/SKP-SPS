@@ -35,6 +35,12 @@ Never trust `user_metadata`, `localStorage`, query strings, or hidden UI navigat
 4. **No Broad Admin Override for Sensitive Notes:** Health and counselling notes sit in dedicated restricted tables outside general analytics.
 5. **Guardian Scopes Are Independent:** Academic access ≠ financial access ≠ consent/decision-maker access. Expired or revoked links immediately fail policy checks.
 
+## Phase 6 RBAC Expansion (`000024` — `22` Roles / `72` Permissions / `183` Grants)
+
+- Added 7 granular capabilities: `bot.draft`, `bot.approve` (MFA), `comms.author`, `comms.approve` (MFA), `comms.delivery.read`, `comms.preferences.manage` (MFA), `handoffs.manage`.
+- Strict maker-checker: `admin` has **zero** `bot.approve`, `comms.approve`, `marks.publish`, `results.publish`, `results.correct`, `reports.reissue`, or `cases.family.handle` grants. Self-approval refused in both API and Postgres constraints even for dual-role users (`cms_editor` + `cms_publisher`).
+- `inbox_messages` access re-checks live student/guardian scope (`academic`/`finance`/`ptm`) across list, unread badge, detail, read, mark-all-read, and direct DB RLS (`inbox_select_self_scoped`).
+
 ## Phase P1.4 & P1.5 Auth, MFA & RBAC Architecture (`packages/domain/src/permissions.js` + `frontend/src/lib/auth/`)
 
 - **Consistent session architecture (P1.5 fix):** **100% Server-Managed HttpOnly BFF**. `frontend/src/lib/supabase/client.ts` was removed so the browser never calls `createBrowserClient()` or touches auth cookies. Every auth mutation goes through `/api/v1/auth/*` with `credentials: "same-origin"`, CSRF `Origin`/`Referer` enforcement (`403 CSRF_ORIGIN_DENIED`), `HttpOnly; SameSite=Lax; Secure` (HTTPS-detected via `isRequestHttps()`), and `Cache-Control: private, no-store, max-age=0`.

@@ -1,6 +1,16 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-29 — Phase 5 Academics, Teacher & Family + `F-A`–`F-F`)
+## Latest Deployed Version (2026-12-29 — Phase 6 Communications, School Assistant & `U1`–`U6` UI)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`f8aaf026-8e73-4ee0-ac1f-5e6caeea9681`** (`phase6/communications-school-bot`, CI verified `d59d4d8` + synced `338,433`-byte DB types; **`47 ms` startup**, `240` assets, `5711.50 KiB` / `1632.73 KiB` gzip, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy (`cf workers secrets list --worker skp-school-os-staging`). Do **NOT** pass `--force` on `cf deploy`.
+- **Rollback Version IDs:** `aa5c2a91-65b3-4a1c-a06e-8d63afecccec` (Phase 5), `e6dafc54-a409-4fef-b663-fdfba99a21b3` (Phase 4 `C1`–`C5`), `72fd9d84`, `358c2609`, `7ea50d2b`
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`33` migration entries** (`phase6_index_hygiene_indexes`, `phase6_a_rbac_and_settings`, `phase6_b_tables_and_columns`, `phase6_c_rpcs_grants_and_policies`; `139/139` public RLS ON, **`22/72/183`**, `admin_creep=0`, `unindexed_foreign_keys` `5 → 0`, `p6_anon_write=0`, `p6_sr_delete=0`, `append_only_sr_update=0`, `rpc_bad_grants=0`). Optional owner SQL Editor block for `DROP`-containing statements: [`phase6-hosted-drop-cleanup.sql`](phase6-hosted-drop-cleanup.sql).
+- **CI Evidence:** [`52519855073`](https://github.com/infinity-me/SKP-SPS/actions/runs/52519855073) (`4/4`) & [`52519852828`](https://github.com/infinity-me/SKP-SPS/actions/runs/52519852828) (`25/25` steps GREEN on `d59d4d8`: `000001..000024` replay, `000017→000024` upgrade, `291` bootstrap, `6/6` SQL RLS, T15 restore, `24/24` Auth, `18/18` Registry, `8/8` P3, `9/9` P4, `7/7` P5, **`7/7` Phase 6 E2E**, **`5/5` Playwright signed-in browser E2E**, `102/102` unit tests, `161/161` enabled + `163/163` disabled preview).
+- **Remote `--phase6 --expect-live-finance-off` Verifier:** **`163/163 PASS`** (rerun after initial post-deploy transient client blip `157/163` where the first 6 requests timed out / failed to connect; Cold `/api/v1/health`: **`6,330 ms`**; Warm1: **`1,050 ms`**; Warm2: **`709 ms`**; `GET /`: `1,814 ms`; `GET /api/v1/public/school`: `851 ms`; `GET /api/v1/public/calendar`: `354 ms`; `POST /api/v1/bot/respond (actionLabel)`: `200` `1,133 ms`; `422` oversized / `415` content-type / `422` handoff no-consent; `503` unconfigured WhatsApp webhook & outbox processor; all 4 Phase 6 private APIs `401 private, no-store`; all 3 Phase 6 SSR pages `307 private, no-store`; live-finance-off & anon receipt `403 private, no-store`).
+
+## Previous Deployed Version (2026-12-29 — Phase 5 Academics, Teacher & Family + `F-A`–`F-F`)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`aa5c2a91-65b3-4a1c-a06e-8d63afecccec`** (`phase5/academics-teacher-family`, CI verified `e6eea16` + synced `307,714`-byte DB types; **`32 ms` startup**, `234` assets, `74` uploaded incl. `/fonts/NotoSansDevanagari-Regular.ttf`, `5538.38 KiB` / `1594.37 KiB` gzip, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
