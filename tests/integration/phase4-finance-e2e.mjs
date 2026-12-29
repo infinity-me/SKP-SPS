@@ -185,7 +185,8 @@ assert.ok(schoolRow?.id, "Primary school missing — run institution bootstrap f
 const schoolId = schoolRow.id;
 
 // Setup synthetic year, class, section, actors
-const today = new Date().toISOString().slice(0, 10);
+// Use school timezone (Asia/Kolkata) so CI runs between 00:00–05:30 IST (18:30–23:59 UTC) never split across dates!
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 const tag = crypto.randomUUID().slice(0, 6).toUpperCase();
 const { data: ay, error: ayErr } = await admin
   .from("academic_years")
