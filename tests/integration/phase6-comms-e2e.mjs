@@ -267,7 +267,7 @@ await run("M05_ASSISTANT_WORKFLOW", "Draft hidden, self-approval blocked (even d
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: uniquePhrase, locale: "en" }),
   }).then((r) => r.json());
-  assert.ok(!String(pubBefore.text || "").includes("Winter cap is optional"));
+  assert.ok(!String(pubBefore.reply || "").includes("Winter cap is optional"));
 
   // Self-approval refused even with dual role!
   const selfApp = await dualEditor.jar.req("/api/v1/cms/assistant", {
@@ -312,7 +312,7 @@ await run("M05_ASSISTANT_WORKFLOW", "Draft hidden, self-approval blocked (even d
     body: JSON.stringify({ message: uniquePhrase, locale: "en" }),
   }).then((r) => r.json());
   assert.equal(pubAfter.intent, "uniform");
-  assert.ok(pubAfter.text.includes("Winter cap is optional"));
+  assert.ok(String(pubAfter.reply || "").includes("Winter cap is optional"), `Expected approved reply, got: ${JSON.stringify(pubAfter)}`);
 });
 
 await run("M06_PUBLIC_HANDOFF", "Consent required, double-click idempotent, phone masked, claim pauses & release resumes", async () => {
@@ -485,7 +485,8 @@ await run("M17_M18_WEBHOOK_AND_STOP_DB", "Unconfigured webhook fails closed 503;
   const whGet = await fetch(`${APP_URL}/api/v1/webhooks/whatsapp`);
   assert.equal(whGet.status, 503);
   const hash = await sha256Hex("wa:919999900001");
-  await admin.from("channel_suppressions").insert({ school_id: schoolId, channel: "whatsapp", destination_hash: hash, reason: "stop_keyword", active: true });
+  const supIns = await admin.from("channel_suppressions").insert({ school_id: schoolId, channel: "whatsapp", destination_hash: hash, reason: "stop_keyword", source: "whatsapp_webhook", active: true });
+  assert.ifError(supIns.error);
   const { data: sups } = await admin.from("channel_suppressions").select("id").eq("school_id", schoolId).eq("destination_hash", hash).eq("active", true);
   assert.equal(sups.length, 1);
 });
