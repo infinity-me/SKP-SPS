@@ -147,11 +147,14 @@ async function createUser({ schoolId, roleCodes, displayName, mfa = false }) {
   assert.equal(loginRes.status, 200, `Login failed for ${roleCodes}: ${loginRes.text}`);
 
   if (mfa) {
-    const enr = await jar.req("/api/v1/auth/mfa", { method: "POST", json: { action: "enroll", friendlyName: "P5 TOTP" } });
+    const enr = await jar.req("/api/v1/auth/mfa/enroll", { method: "POST", json: { friendlyName: displayName } });
     assert.equal(enr.status, 200, `MFA enroll failed: ${enr.text}`);
-    const ver = await jar.req("/api/v1/auth/mfa", {
+    const secret = enr.json?.secret || enr.json?.totp?.secret;
+    const factorId = enr.json?.factorId || enr.json?.id;
+    assert.ok(secret && factorId, "Missing TOTP secret/factorId");
+    const ver = await jar.req("/api/v1/auth/mfa/verify", {
       method: "POST",
-      json: { action: "verify", factorId: enr.json.factorId, code: generateTotp(enr.json.secret) },
+      json: { factorId, code: generateTotp(secret) },
     });
     assert.equal(ver.status, 200, `MFA verify failed: ${ver.text}`);
   }
