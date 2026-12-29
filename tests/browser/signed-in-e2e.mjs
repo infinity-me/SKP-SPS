@@ -163,15 +163,29 @@ const guardian = await seedBrowserUser({ schoolId, roleCode: "guardian", display
 const studentUser = await seedBrowserUser({ schoolId, roleCode: "student", displayName: "Browser Student" });
 
 // Seed one student + link to guardian + section so FamilyPortal & Marks Grid render real records!
-const { data: ay } = await admin.from("academic_years").upsert({ school_id: schoolId, code: "BR-2026-27", starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }, { onConflict: "school_id,code" }).select("id").single();
-const { data: cls } = await admin.from("classes").upsert({ school_id: schoolId, code: "BR-C5", name: "Class V", sort_order: 55 }, { onConflict: "school_id,code" }).select("id").single();
-const { data: sec } = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "A", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
-const { data: sub } = await admin.from("subjects").upsert({ school_id: schoolId, code: "BR-MATH", name: "Mathematics" }, { onConflict: "school_id,code" }).select("id").single();
-const { data: stu } = await admin.from("students").insert({ school_id: schoolId, profile_id: studentUser.profileId, admission_no: `BR-${crypto.randomUUID().slice(0, 6)}`, full_name: "Ananya Test", status: "active" }).select("id").single();
-await admin.from("enrolments").insert({ school_id: schoolId, student_id: stu.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, roll_no: 1, effective_from: "2026-04-01", status: "active" });
-await admin.from("teaching_assignments").insert({ school_id: schoolId, academic_year_id: ay.id, section_id: sec.id, subject_id: sub.id, teacher_profile_id: teacher.profileId, is_class_teacher: true });
-const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardian.profileId, full_name: "Browser Parent", verification_status: "verified" }).select("id").single();
-await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: stu.id, relationship: "mother", scopes: ["academic", "ptm"], starts_at: "2026-04-01" });
+const { data: existingAy } = await admin.from("academic_years").select("id").eq("school_id", schoolId).eq("code", "BR-2026-27").maybeSingle();
+const ayRes = existingAy
+  ? { data: existingAy, error: null }
+  : await admin.from("academic_years").insert({ school_id: schoolId, code: "BR-2026-27", starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayRes.error);
+const ay = ayRes.data;
+const clsRes = await admin.from("classes").upsert({ school_id: schoolId, code: "BR-C5", name: "Class V", sort_order: 55 }, { onConflict: "school_id,code" }).select("id").single();
+assert.ifError(clsRes.error);
+const cls = clsRes.data;
+const secRes = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "A", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
+assert.ifError(secRes.error);
+const sec = secRes.data;
+const subRes = await admin.from("subjects").upsert({ school_id: schoolId, code: "BR-MATH", name: "Mathematics" }, { onConflict: "school_id,code" }).select("id").single();
+assert.ifError(subRes.error);
+const sub = subRes.data;
+const stuRes = await admin.from("students").insert({ school_id: schoolId, profile_id: studentUser.profileId, admission_no: `BR-${crypto.randomUUID().slice(0, 6)}`, full_name: "Ananya Test", status: "active" }).select("id").single();
+assert.ifError(stuRes.error);
+const stu = stuRes.data;
+assert.ifError((await admin.from("enrolments").insert({ school_id: schoolId, student_id: stu.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, roll_no: 1, effective_from: "2026-04-01", status: "active" })).error);
+assert.ifError((await admin.from("teaching_assignments").insert({ school_id: schoolId, academic_year_id: ay.id, section_id: sec.id, subject_id: sub.id, profile_id: teacher.profileId, is_class_teacher: true, valid_from: "2025-01-01", status: "active" })).error);
+const gRowRes = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardian.profileId, full_name: "Browser Parent", verification_status: "verified" }).select("id").single();
+assert.ifError(gRowRes.error);
+assert.ifError((await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRowRes.data.id, student_id: stu.id, relationship: "mother", scopes: ["academic", "ptm"], starts_at: "2026-04-01" })).error);
 
 const browser = await chromium.launch({ headless: true });
 const results = [];

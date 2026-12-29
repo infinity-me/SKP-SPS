@@ -195,26 +195,53 @@ const adminUser = await createUser({ schoolId, roleCodes: ["admin"], displayName
 const guardian2 = await createUser({ schoolId, roleCodes: ["guardian"], displayName: "P6 Two-Child Guardian" });
 const stuAUser = await createUser({ schoolId, roleCodes: ["student"], displayName: "P6 Child A" });
 
-// Academic fixture for teacher assignment & 2-child revocation
-const { data: ay } = await admin.from("academic_years").upsert({ school_id: schoolId, code: "P6-2026-27", starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }, { onConflict: "school_id,code" }).select("id").single();
-const { data: cls } = await admin.from("classes").upsert({ school_id: schoolId, code: "P6-C5", name: "P6 Class V", sort_order: 50 }, { onConflict: "school_id,code" }).select("id").single();
-const { data: sec1 } = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "P6A", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
-const { data: sec2 } = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "P6B", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
-const { data: sub } = await admin.from("subjects").upsert({ school_id: schoolId, code: "P6-ENG", name: "English" }, { onConflict: "school_id,code" }).select("id").single();
+// Academic fixture for teacher assignment & 2-child revocation (check every error loudly!)
+const { data: existingAy } = await admin.from("academic_years").select("id").eq("school_id", schoolId).eq("code", "P6-2026-27").maybeSingle();
+const ayRes = existingAy
+  ? { data: existingAy, error: null }
+  : await admin.from("academic_years").insert({ school_id: schoolId, code: "P6-2026-27", starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayRes.error);
+const ay = ayRes.data;
 
-await admin.from("teaching_assignments").insert({ school_id: schoolId, academic_year_id: ay.id, section_id: sec1.id, subject_id: sub.id, teacher_profile_id: teacher1.profileId, is_class_teacher: true });
+const clsRes = await admin.from("classes").upsert({ school_id: schoolId, code: "P6-C5", name: "P6 Class V", sort_order: 50 }, { onConflict: "school_id,code" }).select("id").single();
+assert.ifError(clsRes.error);
+const cls = clsRes.data;
 
-const { data: stuA } = await admin.from("students").insert({ school_id: schoolId, profile_id: stuAUser.profileId, admission_no: `P6A-${crypto.randomUUID().slice(0, 6)}`, full_name: "P6 Child One", status: "active" }).select("id").single();
-const { data: stuB } = await admin.from("students").insert({ school_id: schoolId, admission_no: `P6B-${crypto.randomUUID().slice(0, 6)}`, full_name: "P6 Child Two", status: "active" }).select("id").single();
-await admin.from("enrolments").insert([
+const sec1Res = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "P6A", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
+assert.ifError(sec1Res.error);
+const sec1 = sec1Res.data;
+
+const sec2Res = await admin.from("sections").upsert({ school_id: schoolId, class_id: cls.id, name: "P6B", capacity: 30 }, { onConflict: "school_id,class_id,name" }).select("id").single();
+assert.ifError(sec2Res.error);
+const sec2 = sec2Res.data;
+
+const subRes = await admin.from("subjects").upsert({ school_id: schoolId, code: "P6-ENG", name: "English" }, { onConflict: "school_id,code" }).select("id").single();
+assert.ifError(subRes.error);
+const sub = subRes.data;
+
+const taRes = await admin.from("teaching_assignments").insert({ school_id: schoolId, academic_year_id: ay.id, section_id: sec1.id, subject_id: sub.id, profile_id: teacher1.profileId, is_class_teacher: true, valid_from: "2025-01-01", status: "active" });
+assert.ifError(taRes.error);
+
+const stuARes = await admin.from("students").insert({ school_id: schoolId, profile_id: stuAUser.profileId, admission_no: `P6A-${crypto.randomUUID().slice(0, 6)}`, full_name: "P6 Child One", status: "active" }).select("id").single();
+assert.ifError(stuARes.error);
+const stuA = stuARes.data;
+const stuBRes = await admin.from("students").insert({ school_id: schoolId, admission_no: `P6B-${crypto.randomUUID().slice(0, 6)}`, full_name: "P6 Child Two", status: "active" }).select("id").single();
+assert.ifError(stuBRes.error);
+const stuB = stuBRes.data;
+const enrRes = await admin.from("enrolments").insert([
   { school_id: schoolId, student_id: stuA.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec1.id, roll_no: 1, effective_from: "2026-04-01", status: "active" },
   { school_id: schoolId, student_id: stuB.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec1.id, roll_no: 2, effective_from: "2026-04-01", status: "active" },
 ]);
-const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardian2.profileId, full_name: "P6 Guardian", verification_status: "verified" }).select("id").single();
-await admin.from("guardian_student_links").insert([
+assert.ifError(enrRes.error);
+const gRowRes = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardian2.profileId, full_name: "P6 Guardian", verification_status: "verified" }).select("id").single();
+assert.ifError(gRowRes.error);
+const gRow = gRowRes.data;
+const glRes = await admin.from("guardian_student_links").insert([
   { school_id: schoolId, guardian_id: gRow.id, student_id: stuA.id, relationship: "mother", scopes: ["academic", "finance", "ptm"], starts_at: "2026-04-01", verified_by: adminUser.profileId },
   { school_id: schoolId, guardian_id: gRow.id, student_id: stuB.id, relationship: "mother", scopes: ["academic", "ptm"], starts_at: "2026-04-01", verified_by: adminUser.profileId },
 ]);
+assert.ifError(glRes.error);
+void sec2;
 
 await run("M05_ASSISTANT_WORKFLOW", "Draft hidden, self-approval blocked (even dual role), MFA reviewer approves, locale & rollback", async () => {
   const uniquePhrase = `p6testphrase${crypto.randomUUID().slice(0, 6)}`;
@@ -374,8 +401,8 @@ await run("M07_M08_SCOPED_INBOX_REVOCATION", "Class notice fans out child-scoped
   const { data: checkB } = await admin.from("inbox_messages").select("read_at").eq("id", rowB.id).single();
   assert.ok(checkB.read_at, "mark_all_read should have marked active child B row!");
 
-  // Clean up test outbox row
-  await admin.from("notification_outbox").delete().eq("id", outboxA.id);
+  // Cancel test outbox row cleanly (no hard delete needed)
+  await admin.from("notification_outbox").update({ status: "cancelled", last_error: "TEST_CLEANUP" }).eq("id", outboxA.id);
 });
 
 await run("M12_CONCURRENT_LEASE_CLAIM", "Two concurrent workers claim one outbox job ONCE; stale lease completion rejected", async () => {
