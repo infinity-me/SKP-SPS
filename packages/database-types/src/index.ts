@@ -920,6 +920,81 @@ export type Database = {
           },
         ]
       }
+      billing_batch_items: {
+        Row: {
+          amount_paise: number
+          attempt_count: number
+          batch_id: string
+          error_code: string | null
+          error_message: string | null
+          id: string
+          invoice_id: string | null
+          occurrence_key: string
+          school_id: string
+          status: string
+          student_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise?: number
+          attempt_count?: number
+          batch_id: string
+          error_code?: string | null
+          error_message?: string | null
+          id?: string
+          invoice_id?: string | null
+          occurrence_key: string
+          school_id: string
+          status?: string
+          student_id: string
+          updated_at?: string
+        }
+        Update: {
+          amount_paise?: number
+          attempt_count?: number
+          batch_id?: string
+          error_code?: string | null
+          error_message?: string | null
+          id?: string
+          invoice_id?: string | null
+          occurrence_key?: string
+          school_id?: string
+          status?: string
+          student_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "billing_batch_items_school_id_batch_id_fkey"
+            columns: ["school_id", "batch_id"]
+            isOneToOne: false
+            referencedRelation: "billing_batches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batch_items_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "billing_batch_items_school_id_invoice_id_fkey"
+            columns: ["school_id", "invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "billing_batch_items_school_id_student_id_fkey"
+            columns: ["school_id", "student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       billing_batches: {
         Row: {
           academic_year_id: string
@@ -1333,6 +1408,94 @@ export type Database = {
           },
         ]
       }
+      cash_bank_deposits: {
+        Row: {
+          amount_paise: number
+          bank_slip_ref_hash: string
+          bank_slip_ref_masked: string
+          branch_id: string | null
+          cash_session_id: string | null
+          created_at: string
+          deposit_date: string
+          deposited_by: string
+          id: string
+          note: string | null
+          school_id: string
+          status: string
+          verified_at: string | null
+          verified_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          amount_paise: number
+          bank_slip_ref_hash: string
+          bank_slip_ref_masked: string
+          branch_id?: string | null
+          cash_session_id?: string | null
+          created_at?: string
+          deposit_date: string
+          deposited_by: string
+          id?: string
+          note?: string | null
+          school_id: string
+          status?: string
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Update: {
+          amount_paise?: number
+          bank_slip_ref_hash?: string
+          bank_slip_ref_masked?: string
+          branch_id?: string | null
+          cash_session_id?: string | null
+          created_at?: string
+          deposit_date?: string
+          deposited_by?: string
+          id?: string
+          note?: string | null
+          school_id?: string
+          status?: string
+          verified_at?: string | null
+          verified_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cash_bank_deposits_deposited_by_fkey"
+            columns: ["deposited_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_bank_deposits_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cash_bank_deposits_school_id_cash_session_id_fkey"
+            columns: ["school_id", "cash_session_id"]
+            isOneToOne: false
+            referencedRelation: "cash_sessions"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "cash_bank_deposits_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cash_bank_deposits_verified_by_fkey"
+            columns: ["verified_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       cash_handovers: {
         Row: {
           acknowledged_at: string
@@ -1640,21 +1803,142 @@ export type Database = {
           },
         ]
       }
+      close_period_revisions: {
+        Row: {
+          action: string
+          actor_profile_id: string
+          bank_reconciliation_ref: string | null
+          branch_id: string | null
+          cash_count_applicable: boolean
+          cash_count_na_reason: string | null
+          cash_variance_paise: number | null
+          close_period_id: string | null
+          closing_bank_paise: number
+          closing_cash_paise: number
+          counted_cash_paise: number | null
+          expected_cash_paise: number
+          explanation: string | null
+          id: string
+          opening_bank_paise: number
+          opening_cash_paise: number
+          period_end: string
+          period_start: string
+          period_type: string
+          recorded_at: string
+          revision_no: number
+          school_id: string
+          snapshot: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_profile_id: string
+          bank_reconciliation_ref?: string | null
+          branch_id?: string | null
+          cash_count_applicable?: boolean
+          cash_count_na_reason?: string | null
+          cash_variance_paise?: number | null
+          close_period_id?: string | null
+          closing_bank_paise?: number
+          closing_cash_paise?: number
+          counted_cash_paise?: number | null
+          expected_cash_paise?: number
+          explanation?: string | null
+          id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
+          period_end: string
+          period_start: string
+          period_type: string
+          recorded_at?: string
+          revision_no: number
+          school_id: string
+          snapshot?: NonNullable<Json>
+        }
+        Update: {
+          action?: string
+          actor_profile_id?: string
+          bank_reconciliation_ref?: string | null
+          branch_id?: string | null
+          cash_count_applicable?: boolean
+          cash_count_na_reason?: string | null
+          cash_variance_paise?: number | null
+          close_period_id?: string | null
+          closing_bank_paise?: number
+          closing_cash_paise?: number
+          counted_cash_paise?: number | null
+          expected_cash_paise?: number
+          explanation?: string | null
+          id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
+          period_end?: string
+          period_start?: string
+          period_type?: string
+          recorded_at?: string
+          revision_no?: number
+          school_id?: string
+          snapshot?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "close_period_revisions_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "close_period_revisions_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "close_period_revisions_school_id_close_period_id_fkey"
+            columns: ["school_id", "close_period_id"]
+            isOneToOne: false
+            referencedRelation: "close_periods"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "close_period_revisions_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       close_periods: {
         Row: {
+          bank_reconciliation_ref: string | null
           branch_id: string | null
+          cash_count_applicable: boolean
+          cash_count_na_reason: string | null
           closed_at: string
           closed_by: string
+          closing_bank_paise: number
+          closing_cash_paise: number
           closing_paise: number
+          counted_cash_paise: number | null
+          expected_cash_paise: number
           id: string
+          opening_bank_paise: number
+          opening_cash_paise: number
           opening_paise: number
           period_end: string
           period_start: string
           period_type: string
           reclose_of_id: string | null
+          reopen_approved_at: string | null
+          reopen_approved_by: string | null
           reopen_reason: string | null
+          reopen_requested_by: string | null
           reopened_at: string | null
           reopened_by: string | null
+          revision_no: number
           school_id: string
           snapshot: NonNullable<Json>
           status: string
@@ -1664,19 +1948,32 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          bank_reconciliation_ref?: string | null
           branch_id?: string | null
+          cash_count_applicable?: boolean
+          cash_count_na_reason?: string | null
           closed_at?: string
           closed_by: string
+          closing_bank_paise?: number
+          closing_cash_paise?: number
           closing_paise: number
+          counted_cash_paise?: number | null
+          expected_cash_paise?: number
           id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
           opening_paise: number
           period_end: string
           period_start: string
           period_type?: string
           reclose_of_id?: string | null
+          reopen_approved_at?: string | null
+          reopen_approved_by?: string | null
           reopen_reason?: string | null
+          reopen_requested_by?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
+          revision_no?: number
           school_id: string
           snapshot?: NonNullable<Json>
           status?: string
@@ -1685,19 +1982,32 @@ export type Database = {
           version?: number
         }
         Update: {
+          bank_reconciliation_ref?: string | null
           branch_id?: string | null
+          cash_count_applicable?: boolean
+          cash_count_na_reason?: string | null
           closed_at?: string
           closed_by?: string
+          closing_bank_paise?: number
+          closing_cash_paise?: number
           closing_paise?: number
+          counted_cash_paise?: number | null
+          expected_cash_paise?: number
           id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
           opening_paise?: number
           period_end?: string
           period_start?: string
           period_type?: string
           reclose_of_id?: string | null
+          reopen_approved_at?: string | null
+          reopen_approved_by?: string | null
           reopen_reason?: string | null
+          reopen_requested_by?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
+          revision_no?: number
           school_id?: string
           snapshot?: NonNullable<Json>
           status?: string
@@ -1725,6 +2035,20 @@ export type Database = {
             columns: ["reclose_of_id"]
             isOneToOne: false
             referencedRelation: "close_periods"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "close_periods_reopen_approved_by_fkey"
+            columns: ["reopen_approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "close_periods_reopen_requested_by_fkey"
+            columns: ["reopen_requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
           {
@@ -2588,32 +2912,44 @@ export type Database = {
       fee_plan_items: {
         Row: {
           amount_paise: number
+          billing_months: number[] | null
           due_note: string | null
+          effective_from: string | null
+          effective_until: string | null
           fee_head: string
           fee_plan_id: string
           frequency: string
           id: string
+          occurrence_code: string | null
           school_id: string
           sort_order: number
         }
         ComputedFields: never
         Insert: {
           amount_paise: number
+          billing_months?: number[] | null
           due_note?: string | null
+          effective_from?: string | null
+          effective_until?: string | null
           fee_head: string
           fee_plan_id: string
           frequency?: string
           id?: string
+          occurrence_code?: string | null
           school_id: string
           sort_order?: number
         }
         Update: {
           amount_paise?: number
+          billing_months?: number[] | null
           due_note?: string | null
+          effective_from?: string | null
+          effective_until?: string | null
           fee_head?: string
           fee_plan_id?: string
           frequency?: string
           id?: string
+          occurrence_code?: string | null
           school_id?: string
           sort_order?: number
         }
@@ -2632,6 +2968,7 @@ export type Database = {
           academic_year_id: string
           allow_unapplied_credit: boolean
           applicable_group: string
+          approved_at: string | null
           approved_by: string | null
           branch_id: string | null
           class_id: string
@@ -2643,6 +2980,9 @@ export type Database = {
           label: string
           late_fee_rule: Json | null
           locale: string
+          review_reason: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
           revision_no: number
           school_id: string
           status: string
@@ -2654,6 +2994,7 @@ export type Database = {
           academic_year_id: string
           allow_unapplied_credit?: boolean
           applicable_group?: string
+          approved_at?: string | null
           approved_by?: string | null
           branch_id?: string | null
           class_id: string
@@ -2665,6 +3006,9 @@ export type Database = {
           label: string
           late_fee_rule?: Json | null
           locale?: string
+          review_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           revision_no?: number
           school_id: string
           status?: string
@@ -2675,6 +3019,7 @@ export type Database = {
           academic_year_id?: string
           allow_unapplied_credit?: boolean
           applicable_group?: string
+          approved_at?: string | null
           approved_by?: string | null
           branch_id?: string | null
           class_id?: string
@@ -2686,6 +3031,9 @@ export type Database = {
           label?: string
           late_fee_rule?: Json | null
           locale?: string
+          review_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
           revision_no?: number
           school_id?: string
           status?: string
@@ -2710,6 +3058,13 @@ export type Database = {
           {
             foreignKeyName: "fee_plans_created_by_fkey"
             columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fee_plans_reviewed_by_fkey"
+            columns: ["reviewed_by"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -3071,6 +3426,7 @@ export type Database = {
           approved_by: string | null
           created_at: string
           created_by: string
+          credit_note_excess_paise: number
           id: string
           invoice_id: string
           kind: string
@@ -3086,6 +3442,7 @@ export type Database = {
           approved_by?: string | null
           created_at?: string
           created_by: string
+          credit_note_excess_paise?: number
           id?: string
           invoice_id: string
           kind: string
@@ -3100,6 +3457,7 @@ export type Database = {
           approved_by?: string | null
           created_at?: string
           created_by?: string
+          credit_note_excess_paise?: number
           id?: string
           invoice_id?: string
           kind?: string
@@ -3139,6 +3497,7 @@ export type Database = {
           fee_head: string
           id: string
           invoice_id: string
+          occurrence_key: string | null
           school_id: string
         }
         ComputedFields: never
@@ -3148,6 +3507,7 @@ export type Database = {
           fee_head: string
           id?: string
           invoice_id: string
+          occurrence_key?: string | null
           school_id: string
         }
         Update: {
@@ -3156,6 +3516,7 @@ export type Database = {
           fee_head?: string
           id?: string
           invoice_id?: string
+          occurrence_key?: string | null
           school_id?: string
         }
         Relationships: [
@@ -4185,6 +4546,81 @@ export type Database = {
           },
           {
             foreignKeyName: "notification_preferences_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      opening_balances: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          branch_id: string | null
+          created_at: string
+          created_by: string
+          effective_date: string
+          id: string
+          opening_bank_paise: number
+          opening_cash_paise: number
+          reason: string
+          school_id: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          created_at?: string
+          created_by: string
+          effective_date: string
+          id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
+          reason: string
+          school_id: string
+          status?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          branch_id?: string | null
+          created_at?: string
+          created_by?: string
+          effective_date?: string
+          id?: string
+          opening_bank_paise?: number
+          opening_cash_paise?: number
+          reason?: string
+          school_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "opening_balances_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "opening_balances_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "opening_balances_school_id_branch_id_fkey"
+            columns: ["school_id", "branch_id"]
+            isOneToOne: false
+            referencedRelation: "branches"
+            referencedColumns: ["school_id", "id"]
+          },
+          {
+            foreignKeyName: "opening_balances_school_id_fkey"
             columns: ["school_id"]
             isOneToOne: false
             referencedRelation: "schools"
@@ -6897,6 +7333,16 @@ export type Database = {
         }
         Returns: Json
       }
+      finance_apply_invoice_adjustment: {
+        Args: {
+          p_amount_paise: number
+          p_invoice_id: string
+          p_kind: string
+          p_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       finance_apply_unapplied_credit: {
         Args: {
           p_amount_paise: number
@@ -6906,6 +7352,10 @@ export type Database = {
           p_school_id: string
           p_source_payment_id: string
         }
+        Returns: Json
+      }
+      finance_approve_opening_balance: {
+        Args: { p_opening_balance_id: string; p_school_id: string }
         Returns: Json
       }
       finance_approve_reversal: {
@@ -6944,12 +7394,59 @@ export type Database = {
         }
         Returns: Json
       }
+      finance_close_period_v2: {
+        Args: {
+          p_bank_reconciliation_ref?: string
+          p_branch_id?: string
+          p_cash_count_applicable?: boolean
+          p_cash_count_na_reason?: string
+          p_counted_cash_paise?: number
+          p_explanation?: string
+          p_period_end: string
+          p_period_start: string
+          p_period_type?: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
       finance_decide_destination: {
         Args: {
           p_action: string
           p_destination_id: string
           p_expected_version: number
           p_reason: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_decide_fee_plan: {
+        Args: {
+          p_action: string
+          p_fee_plan_id: string
+          p_reason?: string
+          p_school_id: string
+        }
+        Returns: Json
+      }
+      finance_issue_single_invoice: {
+        Args: {
+          p_academic_year_id: string
+          p_batch_id: string
+          p_due_date: string
+          p_fee_plan_id: string
+          p_lines: Json
+          p_period_label: string
+          p_school_id: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
+      finance_period_summary: {
+        Args: {
+          p_academic_year_id?: string
+          p_branch_id?: string
+          p_period_end: string
+          p_period_start: string
           p_school_id: string
         }
         Returns: Json
@@ -6983,6 +7480,25 @@ export type Database = {
           p_receipt_series: string
           p_school_id: string
         }
+        Returns: Json
+      }
+      finance_record_vendor_payment: {
+        Args: {
+          p_amount_paise: number
+          p_external_ref_masked: string
+          p_mode: string
+          p_paid_date: string
+          p_school_id: string
+          p_voucher_id: string
+        }
+        Returns: Json
+      }
+      finance_reopen_period_v2: {
+        Args: { p_period_id: string; p_reason: string; p_school_id: string }
+        Returns: Json
+      }
+      finance_verify_cash_deposit: {
+        Args: { p_action: string; p_deposit_id: string; p_school_id: string }
         Returns: Json
       }
       fulfil_store_order: {

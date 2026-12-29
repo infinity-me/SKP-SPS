@@ -114,7 +114,7 @@ export default function ChatWidget() {
     }
 
     return (
-        <div className="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 z-[999] print:hidden">
+        <div className="fixed bottom-3 right-3 lg:bottom-6 lg:right-6 z-[999] print:hidden">
             <AnimatePresence>
                 {isOpen && (
                     <motion.div
@@ -263,7 +263,7 @@ export default function ChatWidget() {
                         ease: "easeInOut"
                     }
                 }}
-                className="w-11 h-11 sm:w-14 sm:h-14 bg-primary rounded-2xl shadow-2xl flex items-center justify-center transition-all duration-300 border-2 border-gold-500/30 group relative overflow-hidden"
+                className="w-11 h-11 lg:w-14 lg:h-14 bg-primary rounded-2xl shadow-2xl flex items-center justify-center transition-all duration-300 border-2 border-gold-500/30 group relative overflow-hidden"
                 aria-label={isOpen ? "Close chat" : "Open chat"}
             >
                 <div className="absolute inset-0 bg-gradient-to-tr from-gold-500/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />

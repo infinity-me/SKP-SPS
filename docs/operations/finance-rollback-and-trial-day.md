@@ -1,14 +1,16 @@
 # Phase 4 Finance Rollback, Security & Accountant Trial-Day Worksheet
 
-## 1. Urgent Pre-Live Security Action (Owner)
-- **`SUPABASE_SECRET_KEY` on Cloudflare Worker `skp-school-os-staging`:** During the Phase 4 audit (`2026-12-28`), the active dashboard version (`bdb4e40d-31ba-4d1f-a79b-59b7d7c3d61a`) was found to hold `SUPABASE_SECRET_KEY` as **`plain_text`** rather than encrypted **`secret_text`**.
-- **Required Owner Action:**
-  1. Rotate that Supabase secret key in Supabase Dashboard (`pbabwsihoffmlujgykdp` → Project Settings → API Keys).
-  2. Delete the `plain_text` variable from Cloudflare Dashboard → Workers → `skp-school-os-staging` → Settings → Variables and Secrets.
-  3. Re-add the rotated key strictly as an encrypted **Secret** (`type: secret_text`):
-     `cd frontend && npx cf workers secrets put SUPABASE_SECRET_KEY --worker skp-school-os-staging`
-  4. Sign in privately at `/login` (with MFA AAL2) and verify `GET /api/v1/admin/server-status` returns:
+## 1. Secret Rotation Status & Remaining Private Check (Owner)
+- **Incident History (preserved):** During the initial Phase 4 audit (`2026-12-28`), dashboard version `bdb4e40d-31ba-4d1f-a79b-59b7d7c3d61a` stored `SUPABASE_SECRET_KEY` as `plain_text`, which surfaced in `cf deploy` conflict output. Deploy `358c2609` removed it from the active Worker.
+- **Completed Owner Steps (`2026-12-28`):**
+  1. `[x]` Old exposed Supabase secret deleted.
+  2. `[x]` Replacement Supabase secret created.
+  3. `[x]` Replacement installed on `skp-school-os-staging` as encrypted **`secret_text`** (verified via `npx cf workers secrets list --worker skp-school-os-staging` both before and after deploy `e6dafc54-a409-4fef-b663-fdfba99a21b3`).
+  - Exposure-window check (`app_private.audit_events >= '2026-12-28T15:00:00Z'`): **`0` events** (latest `2026-12-21T11:34:15Z`; raw HTTP/PostgREST access logs are not queryable via SQL).
+- **Remaining Owner Action:**
+  4. `[ ]` Sign in privately at `/login` (with MFA AAL2) and verify `GET /api/v1/admin/server-status` returns:
      `serverKeyConfigured: true`, `keySlot: "secret_key"`, `serverDbReachable: true`, `privateStorageReachable: true`, `externalDeliveryEnabled: false`.
+- **Future Live-Enable Secret (names only):** Before enabling live bank-transfer full-account reveal (`POST /api/v1/payment-instructions/[id]/reveal-bank`), install `FINANCE_VAULT_KEY` (and optional `FINANCE_VAULT_KEYS_JSON` for key rotation) as encrypted Worker Secrets (`secret_text`). While absent, the UI honestly disables bank-transfer instructions (`bankTransferAvailable: false`).
 
 ## 2. Live Collections Safety Lock
 - On hosted staging, `ENABLE_LIVE_FINANCE` remains **unset / `false`**.

@@ -56,3 +56,9 @@ All side-effect notifications are written atomically inside the business databas
 
 - Trigger `app_private.audit_finance_table_change()` logs changed field **names only** (omitting `account_number_ref`, `upi_qr_payload`, `proof_object_key`, `object_key`, `cheque_number_hash`) to `app_private.audit_events` across `payment_destinations`, `billing_batches`, `invoice_adjustments`, `statement_batches`, `cash_sessions`, `cash_handovers`, `cheque_instruments`, `expense_vouchers`, `vendor_payments`, and `budgets`.
 - Atomic RPC audit events (masked last-4 references only, never full UTR/account numbers): `finance.claim.verified`, `finance.reversal.posted`, `finance.refund.confirmed`, `finance.period.closed`, `finance.period.reopened`, plus in-app `payment.posted` / `finance.destination.disabled` `inbox_messages` alerts (safe no-op for applicant claims without profile submitter).
+
+## Phase 4 Corrections Audit & Immutable History Events (`000019`)
+
+- Added `app_private.audit_finance_table_change()` triggers on `opening_balances`, `cash_bank_deposits`, and `close_period_revisions`.
+- `public.close_period_revisions` records append-only `closed`, `reopened`, `reclosed`, `discrepancy_attempt`, and `recount` snapshots (shortage attempts commit a revision row even when closure returns HTTP `422`).
+- `public.finance_apply_invoice_adjustment` emits `finance.invoice.adjusted` (w/ `creditNoteExcessPaise` when applicable); `POST /api/v1/payment-instructions/[id]/reveal-bank` writes redacted reveal audit metadata (never full account numbers).

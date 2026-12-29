@@ -1,6 +1,17 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-28 — Phase 4 Finance & Manual Verification `f44b68c`)
+## Latest Deployed Version (2026-12-29 — Phase 4 Corrections & Acceptance `C1`–`C5`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Active Version ID:** **`e6dafc54-a409-4fef-b663-fdfba99a21b3`** (`d969264` + 200%-zoom `ChatWidget`/`/pay-fees` gutter fix + synced `238,269`-byte DB types; `48 ms` startup, `215` assets, `4047.75 KiB` / `1011.61 KiB` gzip, `CLIENT_ASSET_SECRET_HITS=0`, `domains: []`, `ENABLE_LIVE_FINANCE` **OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy (`cf workers secrets list --worker skp-school-os-staging`). Do **NOT** pass `--force` on `cf deploy`. (`FINANCE_VAULT_KEY` / `FINANCE_VAULT_KEYS_JSON` are optional encrypted secrets needed by name only before enabling live bank-transfer full-account reveal.)
+- **Rollback Version IDs:** `72fd9d84-7fd7-4349-9b08-7197b6a0f997` (pre-zoom-fix `C1`–`C5`), `358c2609-54e1-48c6-8c56-6afefee1ce49` (`f44b68c`), `7ea50d2b-dbd6-4461-9ec6-264e674bd403` (`aac20bf`)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`23` migration entries** (`000019` applied as `20261228182043`, `20261228182119`, `20261228182233`; `101/101` public RLS ON, `0` unindexed FKs on new tables, `9/9` new RPCs `authenticated`-only, legacy `finance_close_or_reopen_period` revoked)
+- **Remote `--phase4 --expect-live-finance-off` Verifier:** **`127/127 PASS`** (Cold `/api/v1/health`: `2,854 ms`; Warm1: `1,043 ms`; Warm2: `952 ms`; prior `72fd9d84` run measured `1,352 ms` / `238 ms` / `317 ms`; anon `GET /api/v1/receipts/...`: **`403 private, no-store`**; `POST /api/v1/payment-instructions` & `/payment-claims`: **`403`**; `POST /api/v1/payment-instructions/.../reveal-bank` anon & CSRF: **`403 private, no-store`**)
+- **Chrome CDP (`Chrome/159.0.8154.113`):** **`8/8 PASS`** (`fabOverlap=false` across all 7 viewports incl. `720x450@2x`, `me401=0`, `httpErr=0`, `consoleErr=0`, `exc=0`, `brokenImgs=0`, `overflow=false`, `liveQr=false`, Hindi reload persisted)
+- **CI Evidence:** [`52355860341`](https://github.com/infinity-me/SKP-SPS/actions/runs/52355860341) (`4/4`) & [`52355860259`](https://github.com/infinity-me/SKP-SPS/actions/runs/52355860259) (`20/20` steps, `8/8` Finance E2E incl. `C1_TWO_DAY_EXACT` + IST boundary + custody deposit + 56-line journal CSV)
+
+## Previous Deployed Version (2026-12-28 — Phase 4 Finance & Manual Verification `f44b68c`)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`358c2609-54e1-48c6-8c56-6afefee1ce49`** (commit `f44b68c`, `51 ms` startup, `210` assets, `3957.44 KiB` / `994.19 KiB` gzip, `domains: []`, `ENABLE_LIVE_FINANCE` **OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)

@@ -103,3 +103,16 @@ Source of truth: [`packages/domain/src/permissions.js`](../../packages/domain/sr
 | `POST /api/auth/google` (no client ID) | Mock guest JWT issued | Fail closed (`503`) |
 | `User` serialization | Returned bcrypt `password` hash | Explicit safe projection omits `password` |
 | `POST /api/chat` | Sent personal DB data to Groq | Deterministic local engine; zero external inference; no private data in public chat |
+
+## Phase 4 Corrections (`000019`) RPC & Endpoint Authorization
+
+| RPC / Endpoint | Required Assurance & Capability | Separation of Duties / Notes |
+| :--- | :--- | :--- |
+| `GET /api/v1/receipts/[id]` | Auth user (linked/finance) or valid `x-skp-app-ref`+`x-skp-app-token` | Rejects anonymous callers with uniform `403 private, no-store` **before** initializing admin client |
+| `POST /api/v1/payment-instructions/[id]/reveal-bank` | Auth/applicant scope + `ENABLE_LIVE_FINANCE=true` + CSRF | Versioned AES-256-GCM decrypt only; `no-store`, `Pragma: no-cache`, `X-Robots-Tag: noindex, nofollow`, redacted audit |
+| `public.finance_close_period_v2` / `finance_reopen_period_v2` | `aal2` + `fees.close_period` | Legacy `finance_close_or_reopen_period` revoked from all roles; DB ignores caller-supplied totals |
+| `public.finance_approve_opening_balance` | `aal2` + (`fees.close_period` OR `finance.destination.approve`) | `created_by <> approved_by` enforced at DB level |
+| `public.finance_verify_cash_deposit` | `aal2` + `fees.verify` | `deposited_by <> verified_by`; custody transfer only (`Dr BANK_CLEARING / Cr CASH_ON_HAND`) |
+| `public.finance_decide_fee_plan` | `aal2` + maker/checker capabilities | `draft → in_review → approved/returned`; `created_by <> reviewed_by` |
+| `public.finance_record_vendor_payment` | `aal2` + (`fees.verify` OR `fees.close_period`) | Requires `approved` voucher and open period |
+| `public.finance_issue_single_invoice` / `finance_apply_invoice_adjustment` | `aal2` + `fees.generate` (or `fees.refund` for adj) | Unique `occurrence_key`; over-adjustment blocked unless `credit_note` |

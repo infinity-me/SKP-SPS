@@ -165,17 +165,18 @@ Everyday sidebar navigation shows **one** unified office workspace (**Home**, **
 | `/admin/settings/finance/destinations` | Protected SSR + `aal2` API | Masked bank/UPI destinations, local QR preview, maker-checker approve/return/disable |
 | `/student/fees` | Protected SSR | Shared Family/Student dues (`Due now` / `Awaiting verification` / `Confirmed paid` / `Credit available`), child switcher, QR, UTR, A4 receipt |
 | `GET /api/v1/me/invoices` | Auth (`403` on unlinked `?studentId=`) | Student self or verified `finance`-scoped guardian invoices & separate buckets |
-| `POST /api/v1/payment-instructions` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Expiring payment instruction & local-generated UPI QR |
-| `POST / PATCH /api/v1/payment-claims` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Submit or clarify UTR payment claim |
+| `POST /api/v1/payment-instructions` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Expiring payment instruction, local-generated UPI QR, honest `bankTransferAvailable` flag |
+| `POST /api/v1/payment-instructions/[id]/reveal-bank` | Auth/applicant + `ENABLE_LIVE_FINANCE` + CSRF | Versioned AES-256-GCM bank-account reveal (`no-store`, `Pragma: no-cache`, `X-Robots-Tag: noindex, nofollow`, redacted audit; `403` anon/CSRF on staging) |
+| `POST / PATCH /api/v1/payment-claims` | Auth/applicant + `ENABLE_LIVE_FINANCE` (`403` off) | Submit, clarify, or withdraw UTR payment claim |
 | `POST / GET /api/v1/payment-claims/proof` | Auth/applicant + `fees.verify` | Private proof upload & `60s` signed download URL |
-| `GET /api/v1/receipts/[id]` | Auth or `x-skp-app-ref`+`x-skp-app-token` | Immutable A4 receipt snapshot (`503` fail-closed while `SUPABASE_SECRET_KEY` unset on staging) |
-| `POST /api/v1/admissions/finance` | Verified applicant token | Narrow admission-fee invoice provisioner (`applicant_ensure_admission_invoice`) |
+| `GET /api/v1/receipts/[id]` | Auth or `x-skp-app-ref`+`x-skp-app-token` | Uniform **`403 private, no-store`** for anonymous callers **before** admin client init; immutable A4 receipt via `ReceiptPrintView.tsx` w/ frozen `schoolSnapshot` |
+| `POST /api/v1/admissions/finance` | Verified applicant token | Admission-fee invoice provisioner + `withdraw_claim` / `clarify_claim` + `bankTransferAvailable` |
 | `GET / POST /api/v1/finance/destinations` | `fees.read` / `finance.destination.change` + `aal2` | List masked destinations & propose versioned destination |
 | `POST /api/v1/finance/destinations/[id]/approve` | `finance.destination.approve` + `aal2` + SoD | Approve / return / emergency disable via `finance_decide_destination` |
-| `GET / POST /api/v1/finance/plans` | `fees.read` / `fees.generate` + `aal2` | Fee plans, dry-run billing preview, idempotent issue & adjustments |
+| `GET / POST /api/v1/finance/plans` | `fees.read` / `fees.generate` + `aal2` | `draft→in_review→approved/returned` plans (`finance_decide_fee_plan`), shared `isFeeHeadEligibleForPeriod` preview/issue, atomic `finance_issue_single_invoice` + `billing_batch_items`, transactional `finance_apply_invoice_adjustment` |
 | `GET / POST /api/v1/finance/statement-batches` | `fees.verify` / `fees.collect` + `aal2` | Bank statement CSV import & deduplication |
 | `GET /api/v1/finance/bank-credits` | `fees.verify` / `fees.collect` | Matchable bank credits & exception queue |
 | `GET /api/v1/finance/claims` | `fees.verify` / `finance.claim.review` | Manual verification queue |
 | `POST /api/v1/finance/claims/[id]/decision` | `fees.verify` + `aal2` + SoD | Atomic `finance_post_verified_claim` posting / clarification / rejection |
-| `GET / POST /api/v1/finance/operations` | `fees.*` / `reports.management` + `aal2` on writes | Cash sessions/handover, cheques, unapplied credit apply, refunds, vouchers, budgets, period close/reopen, `?export=journal_csv` |
+| `GET / POST /api/v1/finance/operations` | `fees.*` / `reports.management` + `aal2` on writes | Authoritative `finance_period_summary`, `finance_close_period_v2` / `finance_reopen_period_v2`, `opening_balances` maker-checker, `cash_bank_deposits`, `finance_record_vendor_payment`, cheques, credits, refunds, vouchers, budgets, ageing/variance, paginated full `journal_lines` CSV (`?export=journal_csv`) |
 | `POST /api/v1/finance/payments/[id]/reversals` | `fees.reverse` + `aal2` + SoD | Propose & independently approve invoice-scoped `reversal_allocations` |
