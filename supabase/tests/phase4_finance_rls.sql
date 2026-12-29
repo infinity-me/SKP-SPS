@@ -91,6 +91,23 @@ BEGIN
     RAISE EXCEPTION 'P4_FAIL: authenticated cannot execute finance_apply_invoice_adjustment!';
   END IF;
 
+  -- 4b. service_role table privileges (000020): DML works on operational tables,
+  --     NO UPDATE/DELETE on append-only ledger/audit tables, NO DELETE on history tables.
+  IF NOT has_table_privilege('service_role', 'public.schools', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.payment_claims', 'INSERT')
+     OR NOT has_table_privilege('service_role', 'app_private.audit_events', 'INSERT') THEN
+    RAISE EXCEPTION 'P4_FAIL: service_role missing required operational DML grants (000020)!';
+  END IF;
+  IF has_table_privilege('service_role', 'public.payments', 'DELETE')
+     OR has_table_privilege('service_role', 'public.payments', 'UPDATE')
+     OR has_table_privilege('service_role', 'public.receipts', 'DELETE')
+     OR has_table_privilege('service_role', 'public.journal_lines', 'UPDATE')
+     OR has_table_privilege('service_role', 'public.close_period_revisions', 'DELETE')
+     OR has_table_privilege('service_role', 'app_private.audit_events', 'UPDATE')
+     OR has_table_privilege('service_role', 'app_private.audit_events', 'DELETE') THEN
+    RAISE EXCEPTION 'P4_FAIL: service_role holds forbidden UPDATE/DELETE on append-only table!';
+  END IF;
+
   -- 5. Verify key integrity constraints & unique indexes
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'excl_pay_dest_approved_window') THEN
     RAISE EXCEPTION 'P4_FAIL: missing excl_pay_dest_approved_window!';

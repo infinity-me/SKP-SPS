@@ -8,8 +8,8 @@
   3. `[x]` Replacement installed on `skp-school-os-staging` as encrypted **`secret_text`** (verified via `npx cf workers secrets list --worker skp-school-os-staging` both before and after deploy `e6dafc54-a409-4fef-b663-fdfba99a21b3`).
   - Exposure-window check (`app_private.audit_events >= '2026-12-28T15:00:00Z'`): **`0` events** (latest `2026-12-21T11:34:15Z`; raw HTTP/PostgREST access logs are not queryable via SQL).
 - **Remaining Owner Action:**
-  4. `[ ]` Sign in privately at `/login` (with MFA AAL2) and verify `GET /api/v1/admin/server-status` returns:
-     `serverKeyConfigured: true`, `keySlot: "secret_key"`, `serverDbReachable: true`, `privateStorageReachable: true`, `externalDeliveryEnabled: false`.
+  4. `[ ]` Refresh `/api/v1/admin/server-status` privately (with MFA AAL2) after migration `000020` (`grant_service_role_table_privileges`, applied `2026-12-29`) and confirm `serverDbReachable` flipped from `false` → **`true`** alongside:
+     `serverKeyConfigured: true`, `keySlot: "secret_key"`, `privateStorageReachable: true`, `externalDeliveryEnabled: false`.
 - **Future Live-Enable Secret (names only):** Before enabling live bank-transfer full-account reveal (`POST /api/v1/payment-instructions/[id]/reveal-bank`), install `FINANCE_VAULT_KEY` (and optional `FINANCE_VAULT_KEYS_JSON` for key rotation) as encrypted Worker Secrets (`secret_text`). While absent, the UI honestly disables bank-transfer instructions (`bankTransferAvailable: false`).
 
 ## 2. Live Collections Safety Lock
