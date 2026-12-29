@@ -266,10 +266,14 @@ await scenario("D19 Certificate issuance, public minimal verification & revocati
   assert.equal(pubRev.valid, false);
   assert.equal(pubRev.status, "revoked");
 
-  // R5: Self-approval (even with forged allowSelfDemo: true!) MUST be denied 403!
-  const selfReq = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "create_request", studentId: stu1.id, certificateType: "study", purpose: "Self test" }) });
-  assert.equal(selfReq.status, 201);
-  const selfIss = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "approve_and_issue", requestId: selfReq.json.request.id, allowSelfDemo: true }) });
+  // R5: Principal cannot draft directly (SoD) AND self-approval (even with forged allowSelfDemo: true!) MUST be denied 403!
+  const selfDraftDenied = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "create_request", studentId: stu1.id, certificateType: "study", purpose: "Self test" }) });
+  assert.equal(selfDraftDenied.status, 403, "Principal should not bypass draft/approve separation");
+  const { data: selfReqRow, error: selfReqErr } = await admin.from("certificate_requests").insert({
+    school_id: schoolId, student_id: stu1.id, certificate_type: "study", purpose: "Self test", status: "under_review", requested_by: principal.profileId,
+  }).select("id").single();
+  assert.ifError(selfReqErr);
+  const selfIss = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "approve_and_issue", requestId: selfReqRow.id, allowSelfDemo: true }) });
   assert.equal(selfIss.status, 403, "Forged allowSelfDemo MUST be rejected!");
 
   // R5: Linked reissue preserves history & marks old cert revoked
@@ -351,10 +355,10 @@ await scenario("R4/D04/D10/D12/D20/D22 Family sibling explicit selection, pickup
   // R4: Guardian with 2 children gets requiresChildSelection without ?childId= & default-deny scopes!
   const gUser = await makeUser(schoolId, "guardian", "Two Child Parent", false);
   const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: gUser.profileId, full_name: "Two Child Parent", verification_status: "verified" }).select("id").single();
-  await admin.from("guardian_student_links").insert([
+  assert.ifError((await admin.from("guardian_student_links").insert([
     { school_id: schoolId, guardian_id: gRow.id, student_id: stu1.id, relationship: "mother", scopes: ["academic"], starts_at: "2026-04-01" },
     { school_id: schoolId, guardian_id: gRow.id, student_id: stu2.id, relationship: "mother", scopes: ["library"], starts_at: "2026-04-01" },
-  ]);
+  ])).error);
   const noSel = await gUser.req("/api/v1/me/departments");
   assert.equal(noSel.status, 200);
   assert.equal(noSel.json?.requiresChildSelection, true);

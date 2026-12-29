@@ -627,7 +627,32 @@ BEGIN
 END;
 $$;
 
--- 9. Lock all new closeout RPCs strictly to service_role!
+-- 9. Update students_select_scoped so guardians holding Phase 7 module-specific scopes
+-- (e.g. library, transport, certificates, activities, health_summary) can resolve the linked
+-- child row without requiring broad academic/finance scope! Module data remains strictly scoped.
+DROP POLICY IF EXISTS "students_select_scoped" ON public.students;
+CREATE POLICY "students_select_scoped" ON public.students
+  FOR SELECT TO authenticated
+  USING (
+    profile_id = app_private.current_profile_id()
+    OR app_private.has_guardian_scope(school_id, id, 'academic')
+    OR app_private.has_guardian_scope(school_id, id, 'finance')
+    OR app_private.has_guardian_scope(school_id, id, 'library')
+    OR app_private.has_guardian_scope(school_id, id, 'transport')
+    OR app_private.has_guardian_scope(school_id, id, 'certificates')
+    OR app_private.has_guardian_scope(school_id, id, 'activities')
+    OR app_private.has_guardian_scope(school_id, id, 'health_summary')
+    OR app_private.has_guardian_scope(school_id, id, 'ptm')
+    OR app_private.has_guardian_scope(school_id, id, 'emergency')
+    OR app_private.has_guardian_scope(school_id, id, 'leave')
+    OR app_private.has_guardian_scope(school_id, id, 'consent')
+    OR app_private.is_teacher_of_student(school_id, id)
+    OR app_private.has_capability(school_id, 'records.read_all')
+    OR app_private.has_capability(school_id, 'records.write_registry')
+    OR app_private.has_capability(school_id, 'guardians.verify')
+  );
+
+-- 10. Lock all new closeout RPCs strictly to service_role!
 REVOKE ALL ON FUNCTION public.p7_store_product_adjust_stock(uuid,uuid,integer,integer,text,uuid,text,uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.p7_store_order_reserve_v2(uuid,uuid,text,text,text,jsonb,uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.p7_store_order_fulfil_v2(uuid,uuid,uuid,uuid) FROM PUBLIC, anon, authenticated;
