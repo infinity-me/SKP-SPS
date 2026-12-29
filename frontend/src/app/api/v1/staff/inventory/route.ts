@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
-import { getOpsAdminClient, isDepartmentEnabled, makeDeptRef, mapOpsError, requireOpsStaffApi } from "@/server/operations/db";
+import { getOpsAdminClient, isDepartmentEnabled, loadStaffLookup, makeDeptRef, mapOpsError, requireOpsStaffApi, writeAuditEvent } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -18,15 +18,26 @@ export async function GET(request: NextRequest) {
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: guard.requestId }), 503, guard.requestId, guard.routeCtx);
 
   const enabled = await isDepartmentEnabled(admin, guard.schoolId, "inventory_enabled");
-  const [locsR, supsR, itemsR, assetsR, movesR, posR, invsR] = await Promise.all([
+  const [locsR, supsR, itemsR, assetsR, movesR, custodyR, reqsR, posR, poLinesR, invsR, budgetsR, vouchersR, staff] = await Promise.all([
     admin.from("inventory_locations").select("id, code, name, status").eq("school_id", guard.schoolId).order("name"),
-    admin.from("inventory_suppliers").select("id, code, name, status").eq("school_id", guard.schoolId).order("name"),
+    admin.from("inventory_suppliers").select("id, code, name, contact_phone_masked, gstin_masked, status").eq("school_id", guard.schoolId).order("name"),
     admin.from("inventory_items").select("id, sku, name, item_kind, unit, reorder_level, store_product_id, status").eq("school_id", guard.schoolId).order("name").limit(300),
     admin.from("inventory_assets").select("id, item_id, location_id, asset_tag, serial_no, custodian_profile_id, status").eq("school_id", guard.schoolId).order("asset_tag").limit(300),
     admin.from("stock_movements").select("id, item_id, location_id, movement_type, qty, reference_type, reference_id, reason, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(500),
-    admin.from("purchase_orders").select("id, po_no, supplier_id, budget_id, committed_paise, recognised_paise, released_commitment_paise, status, created_by, approved_by, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
-    admin.from("vendor_invoices").select("id, supplier_id, po_id, invoice_no, invoice_date, amount_paise, status").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
+    admin.from("asset_custody_events").select("id, asset_id, event_type, from_location_id, to_location_id, custodian_profile_id, reason, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(200),
+    admin.from("purchase_requisitions").select("id, req_no, budget_id, purpose, estimated_paise, status, requested_by, approved_by, version, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
+    admin.from("purchase_orders").select("id, po_no, requisition_id, supplier_id, budget_id, committed_paise, recognised_paise, released_commitment_paise, status, created_by, approved_by, version, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
+    admin.from("purchase_order_lines").select("id, po_id, item_id, ordered_qty, accepted_qty, unit_price_paise").eq("school_id", guard.schoolId).limit(300),
+    admin.from("vendor_invoices").select("id, supplier_id, po_id, voucher_id, invoice_no, invoice_date, amount_paise, status").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
+    admin.from("budgets").select("id, budget_head, label, allocated_paise").eq("school_id", guard.schoolId).order("label").limit(100),
+    admin.from("expense_vouchers").select("id, voucher_no, payee_name, amount_paise, expense_date, status").eq("school_id", guard.schoolId).order("expense_date", { ascending: false }).limit(100),
+    loadStaffLookup(admin, guard.schoolId),
   ]);
+
+  const itemMap = new Map((itemsR.data ?? []).map((i: { id: string; name: string }) => [i.id, i.name]));
+  const locMap = new Map((locsR.data ?? []).map((l: { id: string; name: string }) => [l.id, l.name]));
+  const supMap = new Map((supsR.data ?? []).map((s: { id: string; name: string }) => [s.id, s.name]));
+  const staffMap = new Map(staff.map((p) => [p.id, p.display_name]));
 
   // Compute exact balances from append-only movement ledger per item!
   const movesByItem = new Map<string, Array<{ movementType: string; qty: number }>>();
@@ -49,10 +60,25 @@ export async function GET(request: NextRequest) {
       suppliers: supsR.data ?? [],
       items: itemsR.data ?? [],
       stockBalances,
-      assets: assetsR.data ?? [],
-      movements: movesR.data ?? [],
-      purchaseOrders: posR.data ?? [],
-      vendorInvoices: invsR.data ?? [],
+      assets: (assetsR.data ?? []).map((a: { item_id: string; location_id: string | null; custodian_profile_id: string | null }) => ({
+        ...a,
+        item_name: itemMap.get(a.item_id) || "Item",
+        location_name: a.location_id ? locMap.get(a.location_id) || "" : "",
+        custodian_name: a.custodian_profile_id ? staffMap.get(a.custodian_profile_id) || "" : "",
+      })),
+      movements: (movesR.data ?? []).map((m: { item_id: string; location_id: string }) => ({
+        ...m,
+        item_name: itemMap.get(m.item_id) || "Item",
+        location_name: locMap.get(m.location_id) || "",
+      })),
+      custodyEvents: custodyR.data ?? [],
+      requisitions: reqsR.data ?? [],
+      purchaseOrders: (posR.data ?? []).map((p: { supplier_id: string }) => ({ ...p, supplier_name: supMap.get(p.supplier_id) || "Supplier" })),
+      poLines: (poLinesR.data ?? []).map((pl: { item_id: string }) => ({ ...pl, item_name: itemMap.get(pl.item_id) || "Item" })),
+      vendorInvoices: (invsR.data ?? []).map((v: { supplier_id: string }) => ({ ...v, supplier_name: supMap.get(v.supplier_id) || "Supplier" })),
+      budgets: budgetsR.data ?? [],
+      vouchers: vouchersR.data ?? [],
+      staff,
     },
     200,
     guard.requestId,
@@ -70,6 +96,162 @@ export async function POST(request: NextRequest) {
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const action = String(body?.action || "");
+
+  if (action === "create_location") {
+    if (!guard.hasPerm("inventory.move") && !guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Inventory setup permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("inventory_locations").insert({ school_id: guard.schoolId, code: String(body?.code || makeDeptRef("LOC")).trim().toUpperCase(), name: String(body?.name || "").trim(), status: "active" }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, location: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_supplier") {
+    if (!guard.hasPerm("purchasing.request") && !guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchasing permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("inventory_suppliers").insert({
+      school_id: guard.schoolId,
+      code: String(body?.code || makeDeptRef("SUP")).trim().toUpperCase(),
+      name: String(body?.name || "").trim(),
+      contact_phone_masked: body?.phoneMasked ? String(body.phoneMasked).trim().slice(0, 30) : null,
+      gstin_masked: body?.gstinMasked ? String(body.gstinMasked).trim().slice(0, 20) : null,
+      status: "active",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, supplier: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_item") {
+    if (!guard.hasPerm("inventory.move") && !guard.hasPerm("purchasing.request") && !guard.hasPerm("store.manage")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Inventory permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("inventory_items").insert({
+      school_id: guard.schoolId,
+      sku: String(body?.sku || makeDeptRef("SKU")).trim().toUpperCase(),
+      name: String(body?.name || "").trim(),
+      item_kind: ["consumable", "asset", "stationery"].includes(String(body?.itemKind)) ? String(body?.itemKind) : "consumable",
+      unit: String(body?.unit || "pcs").trim().slice(0, 20),
+      reorder_level: Math.max(0, Math.round(Number(body?.reorderLevel || 0))),
+      status: "active",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, item: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_asset") {
+    if (!guard.hasPerm("inventory.move")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Asset permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("inventory_assets").insert({
+      school_id: guard.schoolId,
+      item_id: String(body?.itemId || ""),
+      location_id: body?.locationId ? String(body.locationId) : null,
+      asset_tag: String(body?.assetTag || makeDeptRef("AST")).trim().toUpperCase(),
+      serial_no: body?.serialNo ? String(body.serialNo).trim() : null,
+      status: "in_store",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, asset: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_requisition") {
+    if (!guard.hasPerm("purchasing.request")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchase request permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("purchase_requisitions").insert({
+      school_id: guard.schoolId,
+      budget_id: body?.budgetId ? String(body.budgetId) : null,
+      req_no: makeDeptRef("REQ"),
+      purpose: String(body?.purpose || "").trim().slice(0, 240),
+      estimated_paise: Math.max(0, Math.round(Number(body?.estimatedPaise || 0))),
+      status: "submitted",
+      requested_by: guard.profileId,
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    await admin.from("approval_requests").insert({
+      school_id: guard.schoolId,
+      domain: "purchasing",
+      entity_type: "purchase_requisition",
+      entity_id: data.id,
+      amount_paise: data.estimated_paise,
+      title: `Requisition ${data.req_no}: ${data.purpose}`.slice(0, 200),
+      requester_profile_id: guard.profileId,
+      status: "pending",
+    });
+    return privateJson({ success: true, requestId: guard.requestId, requisition: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "approve_requisition") {
+    if (!guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchase approval permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const reqId = String(body?.requisitionId || "");
+    const { data: reqRow } = await admin.from("purchase_requisitions").select("*").eq("id", reqId).eq("school_id", guard.schoolId).maybeSingle();
+    if (!reqRow) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Requisition not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    if (reqRow.requested_by === guard.profileId) return privateJson(errorEnvelope({ code: "SELF_APPROVAL_PROHIBITED", message: "A different approver must approve this requisition.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const decision = body?.decision === "rejected" ? "rejected" : "approved";
+    const { data, error } = await admin.from("purchase_requisitions").update({ status: decision, approved_by: decision === "approved" ? guard.profileId : null, version: reqRow.version + 1, updated_at: new Date().toISOString() }).eq("id", reqRow.id).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, requisition: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_po") {
+    if (!guard.hasPerm("purchasing.request") && !guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchasing permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const lines = Array.isArray(body?.lines) ? (body.lines as Array<{ itemId: string; orderedQty: number; unitPricePaise: number }>) : [];
+    const committed = lines.reduce((sum, l) => sum + Math.max(0, Math.round(Number(l.orderedQty || 0))) * Math.max(0, Math.round(Number(l.unitPricePaise || 0))), 0) || Math.max(0, Math.round(Number(body?.committedPaise || 0)));
+    const { data: po, error: poErr } = await admin.from("purchase_orders").insert({
+      school_id: guard.schoolId,
+      requisition_id: body?.requisitionId ? String(body.requisitionId) : null,
+      budget_id: body?.budgetId ? String(body.budgetId) : null,
+      supplier_id: String(body?.supplierId || ""),
+      po_no: body?.poNo ? String(body.poNo).trim().toUpperCase() : makeDeptRef("PO"),
+      committed_paise: committed,
+      status: "draft",
+      created_by: guard.profileId,
+    }).select("*").single();
+    if (poErr) { const m = mapOpsError(poErr); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    if (lines.length > 0) {
+      await admin.from("purchase_order_lines").insert(
+        lines.map((l) => ({
+          school_id: guard.schoolId,
+          po_id: po.id,
+          item_id: l.itemId,
+          ordered_qty: Math.max(1, Math.round(Number(l.orderedQty || 1))),
+          accepted_qty: 0,
+          unit_price_paise: Math.max(0, Math.round(Number(l.unitPricePaise || 0))),
+        }))
+      );
+    }
+    await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "inventory.po_created", entityType: "purchase_order", entityId: po.id });
+    return privateJson({ success: true, requestId: guard.requestId, purchaseOrder: po }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "approve_po") {
+    if (!guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchase approval permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const poId = String(body?.poId || "");
+    const { data: po } = await admin.from("purchase_orders").select("*").eq("id", poId).eq("school_id", guard.schoolId).maybeSingle();
+    if (!po) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Purchase order not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    if (po.created_by === guard.profileId) return privateJson(errorEnvelope({ code: "SELF_APPROVAL_PROHIBITED", message: "A different approver must approve this purchase order.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const decision = body?.decision === "cancelled" ? "cancelled" : "open";
+    const { data, error } = await admin.from("purchase_orders").update({ status: decision, approved_by: decision === "open" ? guard.profileId : null, version: po.version + 1, updated_at: new Date().toISOString() }).eq("id", po.id).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, purchaseOrder: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "match_invoice_voucher") {
+    if (!guard.hasPerm("purchasing.approve") && !guard.hasPerm("purchasing.receive")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Invoice matching permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const invId = String(body?.invoiceId || "");
+    const voucherId = body?.voucherId ? String(body.voucherId) : null;
+    const { data: inv } = await admin.from("vendor_invoices").select("*").eq("id", invId).eq("school_id", guard.schoolId).maybeSingle();
+    if (!inv) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Vendor invoice not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    let nextStatus = "matched";
+    if (inv.po_id) {
+      const { data: po } = await admin.from("purchase_orders").select("*").eq("id", inv.po_id).eq("school_id", guard.schoolId).maybeSingle();
+      if (po) {
+        if (inv.amount_paise > po.committed_paise) {
+          nextStatus = "variance_hold";
+        } else {
+          const newRec = Math.min(po.committed_paise, (po.recognised_paise || 0) + inv.amount_paise);
+          const relCommit = Math.max(0, po.committed_paise - newRec);
+          await admin.from("purchase_orders").update({ recognised_paise: newRec, released_commitment_paise: relCommit, updated_at: new Date().toISOString() }).eq("id", po.id);
+        }
+      }
+    }
+    if (voucherId && nextStatus === "matched") nextStatus = "voucher_linked";
+    const { data: upd, error } = await admin.from("vendor_invoices").update({ voucher_id: voucherId, status: nextStatus }).eq("id", inv.id).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "inventory.invoice_matched", entityType: "vendor_invoice", entityId: inv.id, details: { status: nextStatus, voucherLinked: Boolean(voucherId) } });
+    return privateJson({ success: true, requestId: guard.requestId, invoice: upd }, 200, guard.requestId, guard.routeCtx);
+  }
 
   if (action === "record_movement") {
     const mvType = String(body?.movementType || "");

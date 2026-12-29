@@ -60,13 +60,14 @@ export async function POST(request: NextRequest) {
   const schoolId = identity.memberships[0]?.schoolId || (await resolvePrimarySchoolId(admin));
   if (!schoolId) return safeJsonResponse({ success: false, message: "School configuration unavailable." }, 503);
 
-  const { data, error } = await admin.rpc("reserve_store_order", {
+  const { data, error } = await admin.rpc("p7_store_order_reserve_v2", {
     p_school_id: schoolId,
     p_profile_id: identity.profile.id,
     p_order_ref: makeReferenceCode("ORD"),
     p_idempotency_key: parsed.data.idempotencyKey,
     p_note: parsed.data.note ?? null,
     p_items: parsed.data.items,
+    p_location_id: null,
   });
 
   if (error) {
@@ -107,10 +108,11 @@ export async function PATCH(request: NextRequest) {
     return safeJsonResponse({ success: false, message: "Order not found." }, 404);
   }
 
-  const { data, error } = await admin.rpc("cancel_store_order", {
+  const { data, error } = await admin.rpc("p7_store_order_cancel_v2", {
     p_school_id: schoolId,
     p_order_id: body.orderId,
-    p_actor_profile_id: identity.profile.id,
+    p_actor_id: identity.profile.id,
+    p_location_id: null,
   });
   if (error) return safeJsonResponse({ success: false, message: "Could not cancel order." }, 409);
   return safeJsonResponse({ success: true, order: data });

@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import {
   createPhase3AdminClient,
   resolvePrimarySchoolId,
@@ -7,6 +8,8 @@ import {
   sha256Hex,
   verifySameOriginCsrf,
 } from "@/lib/phase3/server-db";
+
+const { selectCurrentApplicationOffer } = opsDomain;
 
 export const dynamic = "force-dynamic";
 
@@ -137,14 +140,23 @@ export async function POST(request: NextRequest) {
       ? admin.from("admission_intakes").select("required_docs").eq("id", app.intake_id).maybeSingle()
       : Promise.resolve({ data: null }),
     admin
-      .from("admission_offers")
-      .select("expires_at, status")
+      .from("application_offers")
+      .select("id, expires_at, status, offered_at")
       .eq("school_id", schoolId)
       .eq("application_id", app.id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .order("offered_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(10),
   ]);
+
+  if (evR.error || docR.error || offerR.error) {
+    return safeJsonResponse(
+      { success: false, code: "QUERY_FAILED", message: "Could not load your current application details right now. Please try again." },
+      503
+    );
+  }
+
+  const activeOffer = selectCurrentApplicationOffer(offerR.data ?? []);
 
   return safeJsonResponse({
     success: true,
@@ -157,7 +169,8 @@ export async function POST(request: NextRequest) {
       familyMessage: app.family_message,
       paymentPending: Number(app.payment_required_paise || 0) > 0 && !app.payment_verified_at,
       requiredDocs: Array.isArray(intakeR.data?.required_docs) ? intakeR.data.required_docs : [],
-      offerExpiresAt: offerR.data?.status === "offered" ? offerR.data.expires_at : null,
+      offerExpiresAt: activeOffer?.expiresAt ?? null,
+      offerStatus: activeOffer ? "active" : null,
       timeline: evR.data ?? [],
       documents: docR.data ?? [],
     },

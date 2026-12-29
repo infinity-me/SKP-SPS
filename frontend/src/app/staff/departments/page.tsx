@@ -7,6 +7,9 @@ import { useOfficeLocale } from "@/components/office/LocaleContext";
 interface FlagRow {
   key: string;
   enabled: boolean;
+  version: number;
+  wind_down_started_at?: string | null;
+  wind_down_reason?: string | null;
   description?: string;
   updated_at?: string;
 }
@@ -56,21 +59,39 @@ export default function DepartmentControlsPage() {
     void load();
   }, [load]);
 
-  async function toggle(key: string, nextVal: boolean) {
+  const [windDownKey, setWindDownKey] = useState<string | null>(null);
+  const [windDownReason, setWindDownReason] = useState("");
+
+  async function toggle(f: FlagRow, nextVal: boolean, confirmWindDown = false, reason = "") {
     setError("");
     setSuccess("");
     const r = await fetch("/api/v1/staff/flags", {
       method: "PATCH",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, enabled: nextVal }),
+      body: JSON.stringify({
+        key: f.key,
+        enabled: nextVal,
+        expectedVersion: f.version,
+        confirmWindDown,
+        reason: reason.trim() || undefined,
+      }),
     });
     const j = (await r.json().catch(() => null)) as Record<string, any> | null;
     if (!r.ok || !j?.success) {
+      if (j?.code === "ACTIVE_OBLIGATIONS_EXIST") {
+        setWindDownKey(f.key);
+      }
       setError(j?.message || t("Could not update department state. Verify MFA.", "स्थिति बदली नहीं जा सकी। MFA सत्यापित करें।"));
       return;
     }
-    setSuccess(t("Department setting saved.", "विभागीय सेटिंग सहेजी गई।"));
+    setWindDownKey(null);
+    setWindDownReason("");
+    setSuccess(
+      confirmWindDown
+        ? t("Module entered safe wind-down mode.", "मॉड्यूल सुरक्षित वाइंड-डाउन मोड में चला गया।")
+        : t("Department setting saved.", "विभागीय सेटिंग सहेजी गई।")
+    );
     await load();
   }
 
@@ -89,26 +110,67 @@ export default function DepartmentControlsPage() {
         {flags.map((f) => {
           const lbl = LABELS[f.key] ?? { en: f.key, hi: f.key };
           const openCount = obligations[f.key] ?? 0;
+          const needsWindDown = windDownKey === f.key;
           return (
-            <div key={f.key} className="bg-white rounded-2xl border border-slate-200 p-5 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-bold text-[#183451]">{t(lbl.en, lbl.hi)}</p>
-                <p className="text-xs text-slate-600 mt-0.5">{f.description || ""}</p>
-                {openCount > 0 && (
-                  <p className="text-xs font-semibold text-amber-800 mt-1">
-                    {t(`Active open obligations: ${openCount}`, `सक्रिय लंबित कार्य: ${openCount}`)}
-                  </p>
-                )}
+            <div key={f.key} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-bold text-[#183451]">{t(lbl.en, lbl.hi)}</p>
+                  <p className="text-xs text-slate-600 mt-0.5">{f.description || ""}</p>
+                  {openCount > 0 && (
+                    <p className="text-xs font-semibold text-amber-800 mt-1">
+                      {t(`Active open obligations: ${openCount}`, `सक्रिय लंबित कार्य: ${openCount}`)}
+                    </p>
+                  )}
+                  {f.wind_down_started_at && !f.enabled && (
+                    <p className="text-xs font-semibold text-amber-900 mt-1">
+                      {t(`In wind-down mode: ${f.wind_down_reason || "Closing existing work"}`, `वाइंड-डाउन मोड में: ${f.wind_down_reason || "पुराना कार्य समाप्त किया जा रहा है"}`)}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void toggle(f, !f.enabled)}
+                  className={`min-h-[44px] px-4 rounded-xl text-xs font-bold shrink-0 ${
+                    f.enabled ? "bg-emerald-700 text-white" : "bg-slate-200 text-slate-800"
+                  }`}
+                >
+                  {f.enabled ? t("Enabled", "सक्रिय") : t("Inactive", "निष्क्रिय")}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => void toggle(f.key, !f.enabled)}
-                className={`min-h-[44px] px-4 rounded-xl text-xs font-bold shrink-0 ${
-                  f.enabled ? "bg-emerald-700 text-white" : "bg-slate-200 text-slate-800"
-                }`}
-              >
-                {f.enabled ? t("Enabled", "सक्रिय") : t("Inactive", "निष्क्रिय")}
-              </button>
+              {needsWindDown && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-amber-950">
+                    {t(
+                      "Open records still exist. Confirm wind-down to stop new intake while letting staff finish existing records.",
+                      "अभी लंबित रिकॉर्ड मौजूद हैं। नई प्रविष्टि रोकने और पुराने रिकॉर्ड पूरे करने हेतु वाइंड-डाउन की पुष्टि करें।"
+                    )}
+                  </p>
+                  <input
+                    type="text"
+                    value={windDownReason}
+                    onChange={(e) => setWindDownReason(e.target.value)}
+                    placeholder={t("Reason for wind-down", "वाइंड-डाउन का कारण")}
+                    className="w-full min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggle(f, false, true, windDownReason || "Safe wind-down")}
+                      className="min-h-[40px] px-3 rounded-lg bg-amber-700 text-white text-xs font-bold"
+                    >
+                      {t("Confirm wind-down", "वाइंड-डाउन पुष्टि करें")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWindDownKey(null)}
+                      className="min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                    >
+                      {t("Cancel", "रद्द करें")}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}

@@ -35,8 +35,8 @@ jobs:
         run: node --test frontend/tests/p5-f-corrections-unit.test.mjs
       - name: Run Phase 6 SMTP & WhatsApp adapter unit tests
         run: node --test frontend/tests/phase6-comms-unit.test.mjs
-      - name: Run Phase 7 C1 security & C2-C3 SMTP/WhatsApp transport tests
-        run: node --test frontend/tests/p7-c1-security.test.mjs frontend/tests/p7-c2-c3-comms.test.mjs
+      - name: Run Phase 7 C1 security, C2-C3 comms & closeout R1-R6 tests
+        run: node --test frontend/tests/p7-c1-security.test.mjs frontend/tests/p7-c2-c3-comms.test.mjs frontend/tests/p7-closeout-r1-r6.test.mjs
       - name: Validate institution bootstrap dry-run (no DB writes)
         run: node tools/bootstrap/institution-bootstrap.mjs --dry-run > /dev/null
 

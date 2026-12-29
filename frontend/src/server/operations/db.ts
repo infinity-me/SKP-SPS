@@ -120,18 +120,64 @@ export async function writeAuditEvent(
     action: string;
     entityType: string;
     entityId?: string | null;
+    reason?: string | null;
     details?: Record<string, unknown>;
   }
 ) {
+  // Uses service_role-only SECURITY DEFINER RPC so app_private never needs PostgREST exposure.
   // Never store raw notes, passwords, UTRs, tokens, or private clinical content in audit events.
-  await admin.schema("app_private").from("audit_events").insert({
-    school_id: params.schoolId,
-    actor_profile_id: params.actorProfileId,
-    action: params.action,
-    entity_type: params.entityType,
-    entity_id: params.entityId ?? null,
-    details: params.details ?? {},
+  await admin.rpc("p7_write_audit_event", {
+    p_school_id: params.schoolId,
+    p_actor_profile_id: params.actorProfileId,
+    p_action: params.action,
+    p_entity_type: params.entityType,
+    p_entity_id: params.entityId ?? "unknown",
+    p_reason: params.reason ?? null,
+    p_redacted_diff: params.details ?? {},
   });
+}
+
+export async function loadStudentLookup(admin: AnyDb, schoolId: string, limit = 300) {
+  const { data } = await admin
+    .from("students")
+    .select("id, full_name, admission_no, status")
+    .eq("school_id", schoolId)
+    .order("full_name")
+    .limit(limit);
+  return (data ?? []) as Array<{ id: string; full_name: string; admission_no: string; status: string }>;
+}
+
+export async function loadStaffLookup(admin: AnyDb, schoolId: string, limit = 200) {
+  const { data: mems } = await admin
+    .from("memberships")
+    .select("profile_id, roles!inner(code, name)")
+    .eq("school_id", schoolId)
+    .eq("status", "active")
+    .limit(limit * 2);
+  const staffIds = new Set<string>();
+  const rolesByProfile = new Map<string, string[]>();
+  for (const m of mems ?? []) {
+    const r = Array.isArray(m.roles) ? m.roles[0] : m.roles;
+    const code = String((r as { code?: string } | null)?.code || "");
+    if (!code || code === "student" || code === "guardian") continue;
+    staffIds.add(String(m.profile_id));
+    const arr = rolesByProfile.get(String(m.profile_id)) ?? [];
+    if (!arr.includes(code)) arr.push(code);
+    rolesByProfile.set(String(m.profile_id), arr);
+  }
+  if (staffIds.size === 0) return [] as Array<{ id: string; display_name: string; roles: string[] }>;
+  const { data: profs } = await admin
+    .from("profiles")
+    .select("id, display_name, status")
+    .in("id", Array.from(staffIds))
+    .eq("status", "active")
+    .order("display_name")
+    .limit(limit);
+  return (profs ?? []).map((p: { id: string; display_name: string }) => ({
+    id: p.id,
+    display_name: p.display_name,
+    roles: rolesByProfile.get(p.id) ?? [],
+  }));
 }
 
 export async function sha256HexServer(input: string): Promise<string> {

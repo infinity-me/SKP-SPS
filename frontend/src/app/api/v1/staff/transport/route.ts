@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import { privateJson } from "@/lib/auth/admin-guard";
-import { getOpsAdminClient, isDepartmentEnabled, mapOpsError, requireOpsStaffApi } from "@/server/operations/db";
+import { getOpsAdminClient, isDepartmentEnabled, loadStaffLookup, loadStudentLookup, mapOpsError, requireOpsStaffApi } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   ]);
 
   const isDriverOnly = !guard.hasPerm("transport.read") && !guard.hasPerm("transport.assign");
-  const [vehiclesR, stopsR, routesR, assignsR, tripsR] = await Promise.all([
+  const [vehiclesR, stopsR, routesR, assignsR, tripsR, students, staff] = await Promise.all([
     isDriverOnly ? Promise.resolve({ data: [] }) : admin.from("transport_vehicles").select("id, vehicle_no, label, capacity, insurance_expires_on, fitness_expires_on, permit_expires_on, status").eq("school_id", guard.schoolId).order("vehicle_no"),
     admin.from("transport_stops").select("id, code, name, landmark, status").eq("school_id", guard.schoolId).order("name"),
     isDriverOnly
@@ -33,7 +33,14 @@ export async function GET(request: NextRequest) {
     isDriverOnly
       ? admin.from("transport_trips").select("id, route_id, vehicle_id, trip_date, direction, status, roster_snapshot, roster_expires_at, exception_note").eq("school_id", guard.schoolId).eq("driver_profile_id", guard.profileId).order("trip_date", { ascending: false }).limit(20)
       : admin.from("transport_trips").select("id, route_id, vehicle_id, replacement_vehicle_id, trip_date, direction, status, roster_snapshot, roster_expires_at, exception_note").eq("school_id", guard.schoolId).order("trip_date", { ascending: false }).limit(50),
+    isDriverOnly ? Promise.resolve([]) : loadStudentLookup(admin, guard.schoolId),
+    isDriverOnly ? Promise.resolve([]) : loadStaffLookup(admin, guard.schoolId),
   ]);
+
+  const stuMap = new Map(students.map((s) => [s.id, s.full_name]));
+  const rtMap = new Map((routesR.data ?? []).map((r: { id: string; name: string }) => [r.id, r.name]));
+  const stopMap = new Map((stopsR.data ?? []).map((s: { id: string; name: string }) => [s.id, s.name]));
+  const vehMap = new Map((vehiclesR.data ?? []).map((v: { id: string; vehicle_no: string }) => [v.id, v.vehicle_no]));
 
   return privateJson(
     {
@@ -43,9 +50,20 @@ export async function GET(request: NextRequest) {
       locationEnabled,
       vehicles: vehiclesR.data ?? [],
       stops: stopsR.data ?? [],
-      routes: routesR.data ?? [],
-      assignments: assignsR.data ?? [],
-      trips: tripsR.data ?? [],
+      routes: (routesR.data ?? []).map((r: { vehicle_id?: string | null }) => ({ ...r, vehicle_no: r.vehicle_id ? vehMap.get(r.vehicle_id) || "" : "" })),
+      assignments: (assignsR.data ?? []).map((a: { student_id: string; route_id: string; stop_id: string }) => ({
+        ...a,
+        student_name: stuMap.get(a.student_id) || "Student",
+        route_name: rtMap.get(a.route_id) || "Route",
+        stop_name: stopMap.get(a.stop_id) || "Stop",
+      })),
+      trips: (tripsR.data ?? []).map((tr: { route_id: string; vehicle_id: string | null }) => ({
+        ...tr,
+        route_name: rtMap.get(tr.route_id) || "Route",
+        vehicle_no: tr.vehicle_id ? vehMap.get(tr.vehicle_id) || "" : "",
+      })),
+      students,
+      drivers: staff,
     },
     200,
     guard.requestId,
@@ -63,6 +81,79 @@ export async function POST(request: NextRequest) {
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const action = String(body?.action || "");
+
+  if (action === "create_vehicle") {
+    if (!guard.hasPerm("transport.manage") && !guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Transport setup permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("transport_vehicles").insert({
+      school_id: guard.schoolId,
+      vehicle_no: String(body?.vehicleNo || "").trim().toUpperCase(),
+      label: String(body?.label || "").trim(),
+      capacity: Math.max(1, Math.min(100, Number(body?.capacity || 30))),
+      insurance_expires_on: body?.insuranceExpiresOn ? String(body.insuranceExpiresOn) : null,
+      fitness_expires_on: body?.fitnessExpiresOn ? String(body.fitnessExpiresOn) : null,
+      permit_expires_on: body?.permitExpiresOn ? String(body.permitExpiresOn) : null,
+      status: "active",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, vehicle: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_stop") {
+    if (!guard.hasPerm("transport.manage") && !guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Transport setup permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("transport_stops").insert({
+      school_id: guard.schoolId,
+      code: String(body?.code || "").trim().toUpperCase(),
+      name: String(body?.name || "").trim(),
+      landmark: body?.landmark ? String(body.landmark).trim().slice(0, 120) : null,
+      status: "active",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, stop: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_route") {
+    if (!guard.hasPerm("transport.manage") && !guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Transport setup permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("transport_routes").insert({
+      school_id: guard.schoolId,
+      route_code: String(body?.routeCode || "").trim().toUpperCase(),
+      name: String(body?.name || "").trim(),
+      direction: body?.direction === "return" ? "return" : "morning",
+      vehicle_id: body?.vehicleId ? String(body.vehicleId) : null,
+      driver_profile_id: body?.driverProfileId ? String(body.driverProfileId) : null,
+      effective_capacity: Math.max(1, Number(body?.effectiveCapacity || 30)),
+      monthly_fee_paise: Math.max(0, Math.round(Number(body?.monthlyFeePaise || 0))),
+      status: "active",
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, route: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_trip") {
+    if (!guard.hasPerm("transport.manage") && !guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Trip creation permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const routeId = String(body?.routeId || "");
+    const { data: rt } = await admin.from("transport_routes").select("*").eq("id", routeId).eq("school_id", guard.schoolId).maybeSingle();
+    if (!rt) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Route not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    const { data: riders } = await admin.from("transport_assignments").select("student_id, stop_id, students(full_name), transport_stops(name)").eq("school_id", guard.schoolId).eq("route_id", routeId).eq("status", "active");
+    const snapshot = (riders ?? []).map((r: { student_id: string; stop_id: string; students?: { full_name?: string } | Array<{ full_name?: string }>; transport_stops?: { name?: string } | Array<{ name?: string }> }) => ({
+      studentId: r.student_id,
+      stopId: r.stop_id,
+      name: (Array.isArray(r.students) ? r.students[0] : r.students)?.full_name || "Student",
+      stop: (Array.isArray(r.transport_stops) ? r.transport_stops[0] : r.transport_stops)?.name || "Stop",
+    }));
+    const { data, error } = await admin.from("transport_trips").insert({
+      school_id: guard.schoolId,
+      route_id: routeId,
+      vehicle_id: body?.vehicleId ? String(body.vehicleId) : rt.vehicle_id,
+      driver_profile_id: body?.driverProfileId ? String(body.driverProfileId) : rt.driver_profile_id,
+      trip_date: String(body?.tripDate || new Date().toISOString().slice(0, 10)),
+      direction: rt.direction,
+      status: "active",
+      roster_snapshot: snapshot,
+      roster_expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, trip: data }, 201, guard.requestId, guard.routeCtx);
+  }
 
   if (action === "assign_seat") {
     if (!guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Seat assignment permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);

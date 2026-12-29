@@ -1,47 +1,101 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
+import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { getOpsAdminClient, isDepartmentEnabled, requireFamilyApi } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
+const { evaluateFamilyModuleAccess } = opsDomain;
 
 /**
- * P7-N Unified Family Department Summary Endpoint.
- * - Strictly scoped to the authenticated student OR explicitly verified, active linked child!
- * - Hides disabled departments completely (hostel stays silent when OFF!).
- * - Zero clinical or counselling private notes ever exposed (released safe summaries only!).
+ * R4 + P7-N Unified Family Department Summary Endpoint.
+ * - Requires EXPLICIT `childId` when guardian has >1 eligible child (ZERO silent sibling[0] fallback!).
+ * - Applies default-DENY action-specific scopes per module (`evaluateFamilyModuleAccess`).
+ * - Returns explicit `moduleErrors` (`unavailable` vs empty `[]`).
+ * - Zero clinical or counselling private notes ever exposed.
  */
 export async function GET(request: NextRequest) {
   const ctx = await requireFamilyApi(request);
   if (!ctx.ok) return ctx.response;
   const admin = getOpsAdminClient();
-  if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: ctx.requestId }), 503, ctx.requestId, ctx.routeCtx);
+  if (!admin) {
+    return privateJson(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: ctx.requestId }),
+      503,
+      ctx.requestId,
+      ctx.routeCtx
+    );
+  }
 
   const requestedChildId = request.nextUrl.searchParams.get("childId");
-  let targetStudentId: string | null = ctx.ownStudent?.studentId ?? null;
-  let targetSchoolId: string | null = ctx.ownStudent?.schoolId ?? null;
+  let targetStudentId: string | null = null;
+  let targetSchoolId: string | null = null;
+  let isOwnStudent = false;
+  let activeScopes: string[] = [];
 
   if (requestedChildId) {
-    const match = ctx.linkedChildren.find((ch) => ch.studentId === requestedChildId);
-    if (!match) {
-      return privateJson(
-        errorEnvelope({ code: "CHILD_ACCESS_DENIED", message: "You do not have active permission to view this child's records.", requestId: ctx.requestId }),
-        403,
-        ctx.requestId,
-        ctx.routeCtx
-      );
+    if (ctx.ownStudent?.studentId === requestedChildId) {
+      targetStudentId = ctx.ownStudent.studentId;
+      targetSchoolId = ctx.ownStudent.schoolId;
+      isOwnStudent = true;
+    } else {
+      const match = ctx.linkedChildren.find((ch) => ch.studentId === requestedChildId);
+      if (!match) {
+        return privateJson(
+          errorEnvelope({
+            code: "CHILD_ACCESS_DENIED",
+            message: "You do not have active permission to view this child's records.",
+            requestId: ctx.requestId,
+          }),
+          403,
+          ctx.requestId,
+          ctx.routeCtx
+        );
+      }
+      targetStudentId = match.studentId;
+      targetSchoolId = match.schoolId;
+      activeScopes = Array.isArray(match.scopes) ? match.scopes : [];
     }
-    targetStudentId = match.studentId;
-    targetSchoolId = match.schoolId;
-  } else if (!targetStudentId && ctx.linkedChildren.length > 0) {
+  } else if (ctx.ownStudent) {
+    targetStudentId = ctx.ownStudent.studentId;
+    targetSchoolId = ctx.ownStudent.schoolId;
+    isOwnStudent = true;
+  } else if (ctx.linkedChildren.length === 1) {
     targetStudentId = ctx.linkedChildren[0].studentId;
     targetSchoolId = ctx.linkedChildren[0].schoolId;
+    activeScopes = Array.isArray(ctx.linkedChildren[0].scopes) ? ctx.linkedChildren[0].scopes : [];
+  } else if (ctx.linkedChildren.length > 1) {
+    // R4: Require explicit selection — NEVER silently default to sibling[0]!
+    return privateJson(
+      {
+        success: true,
+        requestId: ctx.requestId,
+        requiresChildSelection: true,
+        children: ctx.linkedChildren.map((ch) => ({
+          studentId: ch.studentId,
+          fullName: ch.fullName,
+          admissionNo: ch.admissionNo,
+          scopes: ch.scopes,
+        })),
+        enabledModules: {},
+        moduleErrors: {},
+        data: null,
+      },
+      200,
+      ctx.requestId,
+      ctx.routeCtx
+    );
   }
 
   if (!targetStudentId || !targetSchoolId) {
-    return privateJson({ success: true, requestId: ctx.requestId, enabledModules: {}, data: null }, 200, ctx.requestId, ctx.routeCtx);
+    return privateJson(
+      { success: true, requestId: ctx.requestId, requiresChildSelection: false, enabledModules: {}, moduleErrors: {}, data: null },
+      200,
+      ctx.requestId,
+      ctx.routeCtx
+    );
   }
 
   const [libOn, trnOn, locOn, certOn, actOn, hlthOn] = await Promise.all([
@@ -53,40 +107,167 @@ export async function GET(request: NextRequest) {
     isDepartmentEnabled(admin, targetSchoolId, "health_enabled"),
   ]);
 
+  const access = evaluateFamilyModuleAccess({
+    isOwnStudent,
+    scopes: activeScopes,
+    enabledFlags: {
+      library: libOn,
+      transport: trnOn,
+      transportLocation: locOn,
+      certificates: certOn,
+      activities: actOn,
+      healthSummaries: hlthOn,
+    },
+  });
+
+  const today = new Date().toISOString().slice(0, 10);
   const [loansR, trnR, clubsR, certsR, healthSumR] = await Promise.all([
-    libOn
-      ? admin.from("library_loans").select("id, issued_on, due_on, status, library_copies(accession_no, library_titles(title))").eq("school_id", targetSchoolId).eq("borrower_student_id", targetStudentId).order("issued_on", { ascending: false }).limit(20)
-      : Promise.resolve({ data: [] }),
-    trnOn
-      ? admin.from("transport_assignments").select("id, direction, effective_from, transport_routes(name, direction), transport_stops(name, landmark)").eq("school_id", targetSchoolId).eq("student_id", targetStudentId).eq("status", "active")
-      : Promise.resolve({ data: [] }),
-    actOn
-      ? admin.from("club_memberships").select("id, status, participation_consent, publicity_consent, clubs(name)").eq("school_id", targetSchoolId).eq("student_id", targetStudentId)
-      : Promise.resolve({ data: [] }),
-    certOn
-      ? admin.from("issued_certificates").select("id, certificate_type, serial_no, issued_on, revoked_at").eq("school_id", targetSchoolId).eq("student_id", targetStudentId).order("issued_on", { ascending: false }).limit(20)
-      : Promise.resolve({ data: [] }),
-    hlthOn
-      ? admin.from("health_visits").select("id, visit_date, family_summary_safe").eq("school_id", targetSchoolId).eq("student_id", targetStudentId).eq("family_summary_released", true).order("visit_date", { ascending: false }).limit(10)
-      : Promise.resolve({ data: [] }),
+    access.library
+      ? admin
+          .from("library_loans")
+          .select("id, issued_on, due_on, status, library_copies(accession_no, library_titles(title))")
+          .eq("school_id", targetSchoolId)
+          .eq("borrower_student_id", targetStudentId)
+          .order("issued_on", { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: [], error: null }),
+    access.transport
+      ? admin
+          .from("transport_assignments")
+          .select("id, direction, effective_from, effective_until, transport_routes(name, direction), transport_stops(name, landmark)")
+          .eq("school_id", targetSchoolId)
+          .eq("student_id", targetStudentId)
+          .eq("status", "active")
+          .lte("effective_from", today)
+      : Promise.resolve({ data: [], error: null }),
+    access.activities
+      ? admin
+          .from("club_memberships")
+          .select("id, status, participation_consent, publicity_consent, clubs(name)")
+          .eq("school_id", targetSchoolId)
+          .eq("student_id", targetStudentId)
+      : Promise.resolve({ data: [], error: null }),
+    access.certificates
+      ? admin
+          .from("issued_certificates")
+          .select("id, certificate_type, serial_no, issued_on, pdf_status, revoked_at")
+          .eq("school_id", targetSchoolId)
+          .eq("student_id", targetStudentId)
+          .order("issued_on", { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: [], error: null }),
+    access.healthSummaries
+      ? admin
+          .from("health_visits")
+          .select("id, visit_date, family_summary_safe")
+          .eq("school_id", targetSchoolId)
+          .eq("student_id", targetStudentId)
+          .eq("family_summary_released", true)
+          .order("visit_date", { ascending: false })
+          .limit(10)
+      : Promise.resolve({ data: [], error: null }),
   ]);
+
+  const activeTransport = (trnR.data ?? []).filter(
+    (tr: { effective_until?: string | null }) => !tr.effective_until || tr.effective_until >= today
+  );
+
+  // Strip raw storage paths; expose only `hasReadyPdf` boolean and authenticated download endpoint ID.
+  const safeCerts = (certsR.data ?? []).map((c: { id: string; certificate_type: string; serial_no: string; issued_on: string; pdf_status: string; revoked_at: string | null }) => ({
+    id: c.id,
+    certificate_type: c.certificate_type,
+    serial_no: c.serial_no,
+    issued_on: c.issued_on,
+    pdf_status: c.pdf_status,
+    revoked_at: c.revoked_at,
+  }));
+
+  const moduleErrors: Record<string, string> = {};
+  if (loansR.error) moduleErrors.library = "unavailable";
+  if (trnR.error) moduleErrors.transport = "unavailable";
+  if (clubsR.error) moduleErrors.activities = "unavailable";
+  if (certsR.error) moduleErrors.certificates = "unavailable";
+  if (healthSumR.error) moduleErrors.healthSummaries = "unavailable";
 
   return privateJson(
     {
       success: true,
       requestId: ctx.requestId,
+      requiresChildSelection: false,
       studentId: targetStudentId,
-      enabledModules: { library: libOn, transport: trnOn, transportLocation: locOn, certificates: certOn, activities: actOn, healthSummaries: hlthOn },
+      enabledModules: access,
+      moduleErrors,
       data: {
-        libraryLoans: loansR.data ?? [],
-        transport: trnR.data ?? [],
-        clubs: clubsR.data ?? [],
-        certificates: certsR.data ?? [],
-        healthSummaries: healthSumR.data ?? [],
+        libraryLoans: loansR.error ? null : loansR.data ?? [],
+        transport: trnR.error ? null : activeTransport,
+        clubs: clubsR.error ? null : clubsR.data ?? [],
+        certificates: certsR.error ? null : safeCerts,
+        healthSummaries: healthSumR.error ? null : healthSumR.data ?? [],
       },
     },
     200,
     ctx.requestId,
     ctx.routeCtx
   );
+}
+
+/**
+ * Allows eligible student or guardian (holding `certificates` scope) to submit
+ * a certificate request — never issues directly; staff reviewer must approve!
+ */
+export async function POST(request: NextRequest) {
+  const ctx = await requireFamilyApi(request);
+  if (!ctx.ok) return ctx.response;
+  const admin = getOpsAdminClient();
+  if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: ctx.requestId }), 503, ctx.requestId, ctx.routeCtx);
+
+  const body = (await request.json().catch(() => null)) as { action?: string; childId?: string; certificateType?: string; purpose?: string } | null;
+  if (body?.action !== "request_certificate") {
+    return privateJson(errorEnvelope({ code: "INVALID_ACTION", message: "Unsupported request.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
+  }
+
+  const reqChildId = body.childId || "";
+  let targetStudentId: string | null = null;
+  let targetSchoolId: string | null = null;
+  let isOwn = false;
+  let scopes: string[] = [];
+
+  if (ctx.ownStudent?.studentId === reqChildId || (!reqChildId && ctx.ownStudent)) {
+    targetStudentId = ctx.ownStudent.studentId;
+    targetSchoolId = ctx.ownStudent.schoolId;
+    isOwn = true;
+  } else {
+    const ch = ctx.linkedChildren.find((c) => c.studentId === reqChildId);
+    if (!ch) return privateJson(errorEnvelope({ code: "CHILD_ACCESS_DENIED", message: "You do not have permission for this child.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
+    targetStudentId = ch.studentId;
+    targetSchoolId = ch.schoolId;
+    scopes = Array.isArray(ch.scopes) ? ch.scopes : [];
+  }
+
+  const certOn = await isDepartmentEnabled(admin, targetSchoolId, "certificates_enabled");
+  const access = evaluateFamilyModuleAccess({ isOwnStudent: isOwn, scopes, enabledFlags: { certificates: certOn } });
+  if (!access.certificates) {
+    return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Certificate requests are not enabled for this account.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
+  }
+
+  const cType = ["bonafide", "character", "transfer", "participation", "study"].includes(String(body.certificateType)) ? String(body.certificateType) : "bonafide";
+  const purpose = String(body.purpose || "Official verification").trim().slice(0, 200);
+  const { data: obligations } = await admin.rpc("p7_check_student_obligations", { p_school_id: targetSchoolId, p_student_id: targetStudentId });
+  const { data, error } = await admin
+    .from("certificate_requests")
+    .insert({
+      school_id: targetSchoolId,
+      student_id: targetStudentId,
+      certificate_type: cType,
+      purpose,
+      status: "requested",
+      requested_by: ctx.identity.profile!.id,
+      obligations_snapshot: obligations ?? {},
+    })
+    .select("id, certificate_type, status, created_at")
+    .single();
+  if (error) {
+    return privateJson(errorEnvelope({ code: "REQUEST_FAILED", message: "Could not submit certificate request.", requestId: ctx.requestId }), 400, ctx.requestId, ctx.routeCtx);
+  }
+  return privateJson({ success: true, requestId: ctx.requestId, request: data }, 201, ctx.requestId, ctx.routeCtx);
 }

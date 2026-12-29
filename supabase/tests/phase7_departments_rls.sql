@@ -89,7 +89,13 @@ BEGIN
   SELECT count(*)::int INTO v_rpc_bad
   FROM information_schema.role_routine_grants
   WHERE routine_schema = 'public'
-    AND routine_name IN ('p7_issue_library_copy','p7_assign_transport_seat','p7_allocate_hostel_bed','p7_receive_goods','p7_issue_certificate_atomic','p7_check_student_obligations','p7_store_order_return_v2')
+    AND routine_name IN (
+      'p7_issue_library_copy','p7_assign_transport_seat','p7_allocate_hostel_bed','p7_receive_goods',
+      'p7_issue_certificate_atomic','p7_check_student_obligations','p7_store_order_return_v2',
+      'p7_store_product_adjust_stock','p7_store_order_reserve_v2','p7_store_order_fulfil_v2',
+      'p7_store_order_cancel_v2','p7_complete_staff_exit_atomic','p7_decide_approval_atomic',
+      'p7_toggle_department_flag','p7_write_audit_event'
+    )
     AND grantee IN ('PUBLIC','anon','authenticated');
   IF v_rpc_bad <> 0 THEN RAISE EXCEPTION 'P7_RPC_GRANT_LEAK: %', v_rpc_bad; END IF;
 
@@ -187,6 +193,67 @@ BEGIN;
       RAISE EXCEPTION 'P7_OBLIGATIONS_CHECK_FAILED: %', v_ob;
     END IF;
 
-    RAISE NOTICE 'P7_PASS [3]: Atomic library, hostel, certificate idempotency & obligations check passed.';
+    -- 000027 R3: atomic staff exit strictly refuses guardian role revocation & preserves guardian membership!
+    DECLARE
+      v_emp_id uuid;
+      v_role_t uuid;
+      v_role_g uuid;
+      v_mem_t uuid;
+      v_mem_g uuid;
+      v_exit_bad jsonb;
+      v_exit_ok jsonb;
+      v_g_status text;
+      v_ap_id uuid;
+      v_ap_nopol jsonb;
+      v_prod_id uuid;
+      v_st_neg jsonb;
+      v_fl_blk jsonb;
+      v_fl_wd jsonb;
+      v_fl_ver int;
+    BEGIN
+      SELECT id INTO v_role_t FROM public.roles WHERE code = 'teacher';
+      SELECT id INTO v_role_g FROM public.roles WHERE code = 'guardian';
+      INSERT INTO public.memberships (school_id, profile_id, role_id, status, valid_from) VALUES (v_school, v_prof1, v_role_t, 'active', '2025-01-01') RETURNING id INTO v_mem_t;
+      INSERT INTO public.memberships (school_id, profile_id, role_id, status, valid_from) VALUES (v_school, v_prof1, v_role_g, 'active', '2025-01-01') RETURNING id INTO v_mem_g;
+      INSERT INTO public.employees (school_id, employee_no, profile_id, full_name, designation, status) VALUES (v_school, 'P7-EX1', v_prof1, 'Exit Dual User', 'Teacher', 'active') RETURNING id INTO v_emp_id;
+      v_exit_bad := public.p7_complete_staff_exit_atomic(v_school, v_emp_id, v_prof2, current_date, ARRAY[v_mem_g], true, 'bad');
+      IF (v_exit_bad->>'code') <> 'PROTECTED_MEMBERSHIP_INCLUDED' THEN
+        RAISE EXCEPTION 'P7_EXIT_GUARDIAN_NOT_BLOCKED: %', v_exit_bad;
+      END IF;
+      v_exit_ok := public.p7_complete_staff_exit_atomic(v_school, v_emp_id, v_prof2, current_date, ARRAY[v_mem_t], true, 'ok');
+      SELECT status INTO v_g_status FROM public.memberships WHERE id = v_mem_g;
+      IF (v_exit_ok->>'ok')::boolean IS NOT TRUE OR v_g_status <> 'active' THEN
+        RAISE EXCEPTION 'P7_EXIT_LOST_GUARDIAN: ok=% g=%', v_exit_ok, v_g_status;
+      END IF;
+
+      -- 000027 R5: approval decision MUST deny when no policy matches (fail-closed!)
+      INSERT INTO public.approval_requests (school_id, domain, entity_type, entity_id, title, amount_paise, requester_profile_id, status, version)
+        VALUES (v_school, 'unconfigured_domain', 'purchase_order', gen_random_uuid(), 'No Policy Test', 1000, v_prof1, 'pending', 1) RETURNING id INTO v_ap_id;
+      v_ap_nopol := public.p7_decide_approval_atomic(v_school, v_ap_id, v_prof2, ARRAY['principal'], 'approved', 1, 'test');
+      IF (v_ap_nopol->>'code') <> 'NO_APPROVAL_POLICY' THEN
+        RAISE EXCEPTION 'P7_APPROVAL_MISSING_POLICY_ALLOWED: %', v_ap_nopol;
+      END IF;
+
+      -- 000027 R6: store negative stock blocked atomically
+      INSERT INTO public.store_products (school_id, sku, name, category, unit_price_paise, stock_qty, reserved_qty, status)
+        VALUES (v_school, 'P7-NEG-1', 'Test Chalk', 'stationery', 1000, 2, 1, 'draft') RETURNING id INTO v_prod_id;
+      v_st_neg := public.p7_store_product_adjust_stock(v_school, v_prod_id, -2, 1, 'write_off', NULL, 'test', v_prof2);
+      IF (v_st_neg->>'code') <> 'STOCK_BELOW_RESERVED' THEN
+        RAISE EXCEPTION 'P7_STORE_BELOW_RESERVED_ALLOWED: %', v_st_neg;
+      END IF;
+
+      -- 000027 R6: department flag toggle blocks disable with open loan unless wind_down=true
+      UPDATE public.feature_flags SET enabled = true WHERE school_id = v_school AND key = 'library_enabled' RETURNING version INTO v_fl_ver;
+      v_fl_blk := public.p7_toggle_department_flag(v_school, 'library_enabled', false, v_fl_ver, false, 'try off', v_prof2);
+      IF (v_fl_blk->>'code') <> 'ACTIVE_OBLIGATIONS_EXIST' THEN
+        RAISE EXCEPTION 'P7_FLAG_OBLIGATION_NOT_BLOCKED: %', v_fl_blk;
+      END IF;
+      v_fl_wd := public.p7_toggle_department_flag(v_school, 'library_enabled', false, v_fl_ver, true, 'wind down', v_prof2);
+      IF (v_fl_wd->>'ok')::boolean IS NOT TRUE OR (v_fl_wd->>'wind_down')::boolean IS NOT TRUE THEN
+        RAISE EXCEPTION 'P7_FLAG_WINDDOWN_FAILED: %', v_fl_wd;
+      END IF;
+    END;
+
+    RAISE NOTICE 'P7_PASS [3]: Atomic library, hostel, certificate idempotency, obligations, exit, no-policy approval, store stock & flag wind-down passed.';
   END $$;
 ROLLBACK;

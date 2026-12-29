@@ -65,6 +65,7 @@ interface IntakeRow {
   status: "draft" | "open" | "closed";
 }
 interface QuotaRow { academic_year_id: string; class_id: string; total_seats: number; held_seats: number; enrolled_seats: number }
+interface OfferRow { id: string; application_id: string; status: string; offered_at: string; expires_at: string }
 interface Capabilities { canReview: boolean; canDecide: boolean; canEnrol: boolean; canManageIntakes: boolean; hasAal2: boolean }
 
 function getIstToday(): string {
@@ -78,6 +79,7 @@ export default function StaffAdmissionsPage() {
   const [events, setEvents] = useState<EventRow[]>([]);
   const [intakes, setIntakes] = useState<IntakeRow[]>([]);
   const [quotas, setQuotas] = useState<QuotaRow[]>([]);
+  const [offers, setOffers] = useState<OfferRow[]>([]);
   const [years, setYears] = useState<YearRef[]>([]);
   const [classes, setClasses] = useState<ClassRef[]>([]);
   const [sections, setSections] = useState<SectionRef[]>([]);
@@ -133,6 +135,7 @@ export default function StaffAdmissionsPage() {
         events?: EventRow[];
         intakes?: IntakeRow[];
         quotas?: QuotaRow[];
+        offers?: OfferRow[];
         academicYears?: YearRef[];
         classes?: ClassRef[];
         sections?: SectionRef[];
@@ -143,6 +146,7 @@ export default function StaffAdmissionsPage() {
       setEvents(j.events ?? []);
       setIntakes(j.intakes ?? []);
       setQuotas(j.quotas ?? []);
+      setOffers(j.offers ?? []);
       setYears(j.academicYears ?? []);
       setClasses(j.classes ?? []);
       setSections(j.sections ?? []);
@@ -480,6 +484,7 @@ export default function StaffAdmissionsPage() {
             filteredApps.map((a) => {
               const appDocs = docs.filter((d) => d.application_id === a.id);
               const appEvents = events.filter((ev) => ev.application_id === a.id);
+              const activeOffer = offers.find((o) => o.application_id === a.id && o.status === "active") ?? null;
               const isOpen = expandedId === a.id;
               const closed = ["enrolled", "declined", "withdrawn", "expired"].includes(a.status);
               return (
@@ -492,6 +497,11 @@ export default function StaffAdmissionsPage() {
                         {yearName(a.academic_year_id)} · {className(a.target_class_id)} · Parent: {a.guardian_name || "—"} ({a.contact_phone})
                       </p>
                       <p className="mt-1 text-xs text-slate-500">{appDocs.length} document(s) uploaded · {a.submitted_at ? formatIstDisplay(a.submitted_at) : ""}</p>
+                      {activeOffer && (
+                        <p className="mt-1 text-xs font-semibold text-emerald-800">
+                          Active seat offer · expires {formatIstDisplay(activeOffer.expires_at)}
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-col items-end gap-2">
                       <span className="inline-block rounded-full bg-[#f3f6fa] px-3 py-1 text-xs font-semibold capitalize text-[#183451]">

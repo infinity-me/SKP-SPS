@@ -277,7 +277,7 @@ try {
     await loginInBrowser(pPage, principalUser);
     await pPage.goto(`${APP_URL}/management`, { waitUntil: "networkidle" });
     const mgmtText = await pPage.locator("body").innerText();
-    assert.ok(mgmtText.includes("What Needs a Decision Today"), "Missing P7-M management heading");
+    assert.ok(mgmtText.includes("Principal & Management Overview"), "Missing P7-M management heading");
     assert.ok(!mgmtText.includes("JSON.stringify") && !mgmtText.includes('{"'), "Raw JSON leaked on /management");
     await pPage.screenshot({ path: path.join(OUT_DIR, "p7m-management-1440.png"), fullPage: true });
     // Principal MUST be denied restricted health desk!

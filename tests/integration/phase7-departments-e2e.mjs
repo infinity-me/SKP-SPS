@@ -265,9 +265,25 @@ await scenario("D19 Certificate issuance, public minimal verification & revocati
   const pubRev = await (await fetch(`${APP_URL}/api/v1/public/verify-certificate?code=${rawCode}`)).json();
   assert.equal(pubRev.valid, false);
   assert.equal(pubRev.status, "revoked");
+
+  // R5: Self-approval (even with forged allowSelfDemo: true!) MUST be denied 403!
+  const selfReq = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "create_request", studentId: stu1.id, certificateType: "study", purpose: "Self test" }) });
+  assert.equal(selfReq.status, 201);
+  const selfIss = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "approve_and_issue", requestId: selfReq.json.request.id, allowSelfDemo: true }) });
+  assert.equal(selfIss.status, 403, "Forged allowSelfDemo MUST be rejected!");
+
+  // R5: Linked reissue preserves history & marks old cert revoked
+  const reiss = await principal.req("/api/v1/staff/certificates", { method: "POST", body: JSON.stringify({ action: "reissue", certificateId: iss.json.certificate.certificate_id, reason: "Name spelling corrected" }) });
+  assert.equal(reiss.status, 201);
+  assert.ok(reiss.json.verificationCodeOnce && reiss.json.verificationCodeOnce !== rawCode);
 });
 
-await scenario("D26 Management approval SoD & stale version rejection", async () => {
+await scenario("D26 Management approval SoD, missing-policy denial & stale version rejection", async () => {
+  // Seed explicit purchasing policy for director in isolated CI so valid decision passes!
+  await admin.from("approval_policies").upsert(
+    { school_id: schoolId, domain: "purchasing", role_code: "director", max_amount_paise: 500000, active: true },
+    { onConflict: "school_id,domain,role_code" }
+  );
   const { data: ar } = await admin.from("approval_requests").insert({
     school_id: schoolId,
     domain: "purchasing",
@@ -284,8 +300,154 @@ await scenario("D26 Management approval SoD & stale version rejection", async ()
   // Stale version fails 409!
   const dir = await makeUser(schoolId, "director", "P7 Director", true);
   assert.equal((await dir.req("/api/v1/management/academics", { method: "POST", body: JSON.stringify({ approvalId: ar.id, expectedVersion: 99, decision: "approved" }) })).status, 409);
+  // Missing policy MUST deny fail-closed (403 NO_APPROVAL_POLICY)!
+  const { data: noPolAr } = await admin.from("approval_requests").insert({
+    school_id: schoolId,
+    domain: "unconfigured_domain",
+    entity_type: "purchase_order",
+    entity_id: crypto.randomUUID(),
+    title: "No policy test",
+    amount_paise: 5000,
+    requester_profile_id: principal.profileId,
+    status: "pending",
+    version: 1,
+  }).select("id").single();
+  const deniedNoPol = await dir.req("/api/v1/management/academics", { method: "POST", body: JSON.stringify({ approvalId: noPolAr.id, expectedVersion: 1, decision: "approved" }) });
+  assert.equal(deniedNoPol.status, 403);
+  assert.equal(deniedNoPol.json?.code, "NO_APPROVAL_POLICY");
   // Valid independent approval succeeds!
   assert.equal((await dir.req("/api/v1/management/academics", { method: "POST", body: JSON.stringify({ approvalId: ar.id, expectedVersion: 1, decision: "approved" }) })).status, 200);
+});
+
+await scenario("R3/D06 HR job_application hired conversion & exit preserves guardian membership", async () => {
+  const { data: vac } = await admin.from("job_vacancies").insert({ school_id: schoolId, title: "P7 Clerk Vacancy", department: "Office", description: "School office clerk role", status: "open" }).select("id").single();
+  const { data: japp } = await admin.from("job_applications").insert({
+    school_id: schoolId, vacancy_id: vac.id, reference_code: `JOB-${crypto.randomUUID().slice(0, 6)}`, applicant_name: "Meera Dual", contact_phone: "9999900011", status: "offered",
+  }).select("id").single();
+  const hire1 = await hrUser.req("/api/v1/staff/hr", { method: "POST", body: JSON.stringify({ action: "convert_application", applicationId: japp.id, designation: "Clerk" }) });
+  assert.equal(hire1.status, 201);
+  const hire2 = await hrUser.req("/api/v1/staff/hr", { method: "POST", body: JSON.stringify({ action: "convert_application", applicationId: japp.id, designation: "Clerk" }) });
+  assert.equal(hire2.status, 200);
+  assert.equal(hire2.json?.idempotent, true);
+  const { data: jCheck } = await admin.from("job_applications").select("status").eq("id", japp.id).single();
+  assert.equal(jCheck.status, "hired");
+
+  // Dual role user: teacher + guardian — exiting employee revokes teacher ONLY & preserves guardian!
+  const dual = await makeUser(schoolId, "teacher", "Dual Parent Teacher", false);
+  const { data: gRole } = await admin.from("roles").select("id").eq("code", "guardian").single();
+  await admin.from("memberships").insert({ school_id: schoolId, profile_id: dual.profileId, role_id: gRole.id, status: "active", valid_from: "2025-01-01" });
+  const { data: empRow } = await admin.from("employees").insert({ school_id: schoolId, employee_no: `EMP-${crypto.randomUUID().slice(0, 5)}`, profile_id: dual.profileId, full_name: "Dual Parent Teacher", designation: "Teacher", status: "active" }).select("id").single();
+  const prev = await hrUser.req(`/api/v1/staff/hr?previewExitEmployeeId=${empRow.id}`);
+  assert.equal(prev.status, 200);
+  assert.ok(prev.json?.memberships?.preserve?.length >= 1, "Guardian must appear in preserved list");
+  const staffIdsToRevoke = [...(prev.json.memberships.revoke || []), ...(prev.json.memberships.ambiguous || [])].map((m) => m.id);
+  const exitRes = await hrUser.req("/api/v1/staff/hr", { method: "POST", body: JSON.stringify({ action: "complete_exit", employeeId: empRow.id, staffMembershipIds: staffIdsToRevoke, allowWithOpenObligations: true, exitReason: "Resigned" }) });
+  assert.equal(exitRes.status, 200);
+  const { data: activeMems } = await admin.from("memberships").select("roles(code)").eq("profile_id", dual.profileId).eq("status", "active");
+  assert.deepEqual(activeMems.map((m) => (Array.isArray(m.roles) ? m.roles[0]?.code : m.roles?.code)), ["guardian"], "Guardian membership MUST remain active after staff exit!");
+});
+
+await scenario("R4/D04/D10/D12/D20/D22 Family sibling explicit selection, pickup hold, library stocktake, transport close, activities & complaints", async () => {
+  // R4: Guardian with 2 children gets requiresChildSelection without ?childId= & default-deny scopes!
+  const gUser = await makeUser(schoolId, "guardian", "Two Child Parent", false);
+  const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: gUser.profileId, full_name: "Two Child Parent", verification_status: "verified" }).select("id").single();
+  await admin.from("guardian_student_links").insert([
+    { school_id: schoolId, guardian_id: gRow.id, student_id: stu1.id, relationship: "mother", scopes: ["academic"], starts_at: "2026-04-01" },
+    { school_id: schoolId, guardian_id: gRow.id, student_id: stu2.id, relationship: "mother", scopes: ["library"], starts_at: "2026-04-01" },
+  ]);
+  const noSel = await gUser.req("/api/v1/me/departments");
+  assert.equal(noSel.status, 200);
+  assert.equal(noSel.json?.requiresChildSelection, true);
+  const child1 = await gUser.req(`/api/v1/me/departments?childId=${stu1.id}`);
+  assert.equal(child1.json?.enabledModules?.library, false, "Default-deny: academic scope MUST NOT expose library");
+  const child2 = await gUser.req(`/api/v1/me/departments?childId=${stu2.id}`);
+  assert.equal(child2.json?.enabledModules?.library, true);
+
+  // D04: Restricted pickup hold + MFA resolve
+  const gateLead = await makeUser(schoolId, "receptionist", "Gate Resolver", true);
+  const { data: secRole } = await admin.from("roles").select("id").eq("code", "principal").single();
+  await admin.from("memberships").insert({ school_id: schoolId, profile_id: gateLead.profileId, role_id: secRole.id, status: "active", valid_from: "2025-01-01" });
+  const paRes = await gateLead.req("/api/v1/staff/front-office", { method: "POST", body: JSON.stringify({ action: "pickup_authorise", studentId: stu1.id, collectorName: "Uncle Test", relationship: "uncle", isRestricted: true, requiresSecondReview: true }) });
+  assert.equal(paRes.status, 201);
+  const ver = await recep.req("/api/v1/staff/front-office", { method: "POST", body: JSON.stringify({ action: "pickup_verify", studentId: stu1.id, authorisationId: paRes.json.authorisation.id }) });
+  assert.equal(ver.json?.handover?.status, "held");
+  const resv = await gateLead.req("/api/v1/staff/front-office", { method: "POST", body: JSON.stringify({ action: "resolve_pickup", handoverId: ver.json.handover.id, decision: "completed", reason: "ID verified by guardian call" }) });
+  assert.equal(resv.status, 200);
+
+  // D10: Library stocktake
+  const st = await librarian.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "create_stocktake", label: "Term 1 Audit" }) });
+  assert.equal(st.status, 201);
+  assert.equal((await librarian.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "scan_stocktake", stocktakeId: st.json.stocktake.id, code: "000901", observedStatus: "found" }) })).status, 200);
+  assert.equal((await librarian.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "complete_stocktake", stocktakeId: st.json.stocktake.id }) })).status, 200);
+
+  // D12: Transport trip close blocked while rider boarded without drop!
+  const { data: rt } = await admin.from("transport_routes").select("id").eq("school_id", schoolId).limit(1).single();
+  const trip = await transportMgr.req("/api/v1/staff/transport", { method: "POST", body: JSON.stringify({ action: "create_trip", routeId: rt.id }) });
+  assert.equal(trip.status, 201);
+  await transportMgr.req("/api/v1/staff/transport", { method: "POST", body: JSON.stringify({ action: "trip_event", tripId: trip.json.trip.id, studentId: stu1.id, eventType: "boarded" }) });
+  assert.equal((await transportMgr.req("/api/v1/staff/transport", { method: "POST", body: JSON.stringify({ action: "close_trip", tripId: trip.json.trip.id }) })).status, 409);
+  await transportMgr.req("/api/v1/staff/transport", { method: "POST", body: JSON.stringify({ action: "trip_event", tripId: trip.json.trip.id, studentId: stu1.id, eventType: "dropped" }) });
+  assert.equal((await transportMgr.req("/api/v1/staff/transport", { method: "POST", body: JSON.stringify({ action: "close_trip", tripId: trip.json.trip.id }) })).status, 200);
+
+  // D20: Activities club capacity waitlist & alumni 'pending' status CHECK alignment
+  const actCoord = await makeUser(schoolId, "principal", "Act Coord Principal", true);
+  const club = await actCoord.req("/api/v1/staff/activities", { method: "POST", body: JSON.stringify({ action: "create_club", name: "Robotics", capacity: 1 }) });
+  assert.equal(club.status, 201);
+  const m1 = await actCoord.req("/api/v1/staff/activities", { method: "POST", body: JSON.stringify({ action: "enrol_club", clubId: club.json.club.id, studentId: stu1.id, participationConsent: true, publicityConsent: true }) });
+  const m2 = await actCoord.req("/api/v1/staff/activities", { method: "POST", body: JSON.stringify({ action: "enrol_club", clubId: club.json.club.id, studentId: stu2.id, participationConsent: true, publicityConsent: false }) });
+  assert.equal(m1.json?.membership?.status, "active");
+  assert.equal(m2.json?.membership?.status, "waitlisted");
+  const { data: alum } = await admin.from("alumni_registrations").insert({ school_id: schoolId, full_name: "Alum Test", graduation_year: 2020, status: "pending" }).select("id").single();
+  assert.equal((await actCoord.req("/api/v1/staff/activities", { method: "POST", body: JSON.stringify({ action: "review_alumni", alumniId: alum.id, status: "approved", consentPublicListing: false }) })).status, 200);
+
+  // D22: Complaints implicated-staff exclusion & internal vs family separation
+  const { data: fc } = await admin.from("family_cases").insert({
+    school_id: schoolId, case_ref: `CMP-${crypto.randomUUID().slice(0, 5)}`, category: "grievance", subject: "Confidential check", is_confidential: true, status: "open",
+    opened_by: gUser.profileId, implicated_profile_ids: [principal.profileId], version: 1,
+  }).select("id").single();
+  const pQueue = await principal.req("/api/v1/staff/complaints");
+  assert.equal((pQueue.json?.cases || []).some((c) => c.id === fc.id), false, "Implicated staff MUST NOT see complaint!");
+});
+
+await scenario("R6/D14/D02 Store direct stockQty edit rejected, negative stock blocked & flag wind-down", async () => {
+  const storeMgr = await makeUser(schoolId, "storekeeper", "Store Mgr", true);
+  const prod = await storeMgr.req("/api/v1/staff/store", { method: "POST", body: JSON.stringify({ sku: `ST-${crypto.randomUUID().slice(0, 5)}`, name: "Register Book", unitPricePaise: 15000, openingStockQty: 5 }) });
+  assert.equal(prod.status, 201);
+  assert.equal((await storeMgr.req("/api/v1/staff/store", { method: "PATCH", body: JSON.stringify({ kind: "product", id: prod.json.item.id, stockQty: 99 }) })).status, 422);
+  assert.equal((await storeMgr.req("/api/v1/staff/store", { method: "PATCH", body: JSON.stringify({ kind: "stock_adjust", id: prod.json.item.id, delta: -10, movementType: "receipt", reason: "Too low" }) })).status, 409);
+
+  // D02: Turn OFF library_enabled while active loan exists -> 409 unless confirmWindDown=true
+  const flagsRes = await adminUser.req("/api/v1/staff/flags");
+  const libFlag = (flagsRes.json?.flags || []).find((f) => f.key === "library_enabled");
+  assert.ok(libFlag);
+  const blk = await adminUser.req("/api/v1/staff/flags", { method: "PATCH", body: JSON.stringify({ key: "library_enabled", enabled: false, expectedVersion: libFlag.version }) });
+  assert.equal(blk.status, 409);
+  const wd = await adminUser.req("/api/v1/staff/flags", { method: "PATCH", body: JSON.stringify({ key: "library_enabled", enabled: false, expectedVersion: libFlag.version, confirmWindDown: true, reason: "CI wind-down test" }) });
+  assert.equal(wd.status, 200);
+  // Restore library_enabled for downstream checks
+  await adminUser.req("/api/v1/staff/flags", { method: "PATCH", body: JSON.stringify({ key: "library_enabled", enabled: true, expectedVersion: wd.json.flag.version }) });
+});
+
+await scenario("D32 Management scale (>1,000 rows pagination) & safe CSV export with Devanagari", async () => {
+  const { data: scaleAy } = await admin.from("academic_years").insert({ school_id: schoolId, code: `SC-${crypto.randomUUID().slice(0, 4)}`, starts_on: "2025-04-01", ends_on: "2026-03-31", is_active: false }).select("id").single();
+  const { data: scaleCls } = await admin.from("classes").insert({ school_id: schoolId, code: `SC-C-${crypto.randomUUID().slice(0, 4)}`, name: "Scale Class", sort_order: 99 }).select("id").single();
+  const bulkApps = Array.from({ length: 1101 }, (_, i) => ({
+    school_id: schoolId,
+    reference_code: `SCA-${crypto.randomUUID().slice(0, 4)}-${i}`,
+    academic_year_id: scaleAy.id,
+    target_class_id: scaleCls.id,
+    applicant_name: i === 0 ? "देवनागरी छात्र" : `Scale Applicant ${i}`,
+    contact_phone: "9999900000",
+    status: i < 101 ? "enrolled" : "submitted",
+    submitted_at: "2025-05-01T10:00:00Z",
+  }));
+  for (let i = 0; i < bulkApps.length; i += 250) {
+    assert.ifError((await admin.from("applications").insert(bulkApps.slice(i, i + 250))).error);
+  }
+  const mgmt = await principal.req(`/api/v1/management/academics?academicYearId=${scaleAy.id}`);
+  assert.equal(mgmt.status, 200);
+  assert.equal(mgmt.json?.admissionsConversion?.denominator, 1101, "Pagination MUST read all 1,101 rows (no 1,000-row cap!)");
+  assert.equal(mgmt.json?.admissionsConversion?.numerator, 101);
 });
 
 fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });

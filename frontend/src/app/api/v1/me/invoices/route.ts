@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import financeDomain from "../../../../../../../packages/domain/src/finance.js";
+import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { createSupabaseRouteClient } from "@/lib/supabase/server";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { resolveAuthorizedChildren, resolveServerIdentity } from "@/lib/auth/identity";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 
 const { createRequestId, errorEnvelope } = contracts;
 const { computeAgeingBucket } = financeDomain;
+const { computeAuthoritativeInvoiceLedger } = opsDomain;
 
 /**
  * Authenticated Family / Student fee summary (`GET /api/v1/me/invoices?studentId=<uuid>`).
@@ -202,7 +204,7 @@ export async function GET(request: NextRequest) {
       .eq("debtor_id", debtor.id),
   ]);
 
-  if (invRes.error || payRes.error) {
+  if (invRes.error || payRes.error || allocRes.error || revAllocRes.error || creditUsageRes.error || instrRes.error) {
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load fee records right now. Please try again.", requestId }),
       503,
@@ -212,7 +214,6 @@ export async function GET(request: NextRequest) {
   }
 
   const invoicesRaw = invRes.data ?? [];
-  const invoiceIds = new Set(invoicesRaw.map((i: { id: string }) => i.id));
   const paymentsRaw = payRes.data ?? [];
   const paymentIds = paymentsRaw.map((p: { id: string }) => p.id);
   const instrIds = (instrRes.data ?? []).map((i: { id: string }) => i.id);
@@ -236,23 +237,32 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ data: [] as unknown[], error: null }),
   ]);
 
-  const paidByInv = new Map<string, number>();
-  for (const a of (allocRes.data ?? []) as Array<{ invoice_id: string; amount_paise: number }>) {
-    if (!invoiceIds.has(a.invoice_id)) continue;
-    paidByInv.set(a.invoice_id, (paidByInv.get(a.invoice_id) ?? 0) + Number(a.amount_paise ?? 0));
-  }
-  for (const cu of (creditUsageRes.data ?? []) as Array<{ usage_type: string; invoice_id: string | null; amount_paise: number }>) {
-    if (cu.usage_type === "applied_to_invoice" && cu.invoice_id && invoiceIds.has(cu.invoice_id)) {
-      paidByInv.set(cu.invoice_id, (paidByInv.get(cu.invoice_id) ?? 0) + Number(cu.amount_paise ?? 0));
-    }
-  }
-  for (const ra of (revAllocRes.data ?? []) as unknown as Array<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>) {
-    const posted = Array.isArray(ra.reversals) ? ra.reversals[0]?.posted_at : ra.reversals?.posted_at;
-    if (!invoiceIds.has(ra.invoice_id) || !posted) continue;
-    paidByInv.set(ra.invoice_id, Math.max(0, (paidByInv.get(ra.invoice_id) ?? 0) - Number(ra.amount_paise ?? 0)));
+  if (claimsRes.error || receiptsRes.error) {
+    return privateJson(
+      errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load claims or receipts right now. Please try again.", requestId }),
+      503,
+      requestId,
+      routeCtx
+    );
   }
 
-  let dueNowPaise = 0;
+  const normalizedRevAllocs = ((revAllocRes.data ?? []) as unknown as Array<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>).map((ra) => ({
+    invoice_id: ra.invoice_id,
+    amount_paise: ra.amount_paise,
+    reversal_posted_at: Array.isArray(ra.reversals) ? ra.reversals[0]?.posted_at ?? null : ra.reversals?.posted_at ?? null,
+  }));
+
+  const ledger = computeAuthoritativeInvoiceLedger({
+    invoices: invoicesRaw,
+    allocations: (allocRes.data ?? []) as Array<{ invoice_id: string; amount_paise: number }>,
+    creditUsages: (creditUsageRes.data ?? []) as Array<{ usage_type: string; invoice_id: string | null; amount_paise: number }>,
+    reversalAllocations: normalizedRevAllocs,
+    payments: paymentsRaw as Array<{ unapplied_credit_paise: number }>,
+    pendingClaims: (claimsRes.data ?? []) as Array<{ status: string; amount_paise: number }>,
+  });
+
+  const ledgerByInv = new Map(ledger.invoices.map((li) => [li.id, li]));
+
   const invoices = invoicesRaw.map((inv: {
     id: string;
     billing_key: string;
@@ -265,10 +275,10 @@ export async function GET(request: NextRequest) {
     description: string | null;
     invoice_lines?: Array<{ id: string; fee_head: string; description: string | null; amount_paise: number }>;
   }) => {
-    const netCharge = Math.max(0, Number(inv.total_paise) - Number(inv.concession_paise ?? 0));
-    const netPaid = paidByInv.get(inv.id) ?? 0;
-    const balance = inv.state === "void" ? 0 : Math.max(0, netCharge - netPaid);
-    if (inv.state !== "void") dueNowPaise += balance;
+    const li = ledgerByInv.get(inv.id);
+    const netCharge = li?.effectiveChargePaise ?? Math.max(0, Number(inv.total_paise) - Number(inv.concession_paise ?? 0));
+    const netPaid = li?.netPaidPaise ?? 0;
+    const balance = li?.balancePaise ?? 0;
     return {
       id: inv.id,
       billingKey: inv.billing_key,
@@ -288,15 +298,10 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  const claimsList = (claimsRes.data ?? []) as Array<{ status: string; amount_paise: number }>;
-  const awaitingVerificationPaise = claimsList
-    .filter((c) => ["submitted", "reviewing", "clarification"].includes(c.status))
-    .reduce((acc, c) => acc + Number(c.amount_paise ?? 0), 0);
-
+  const dueNowPaise = ledger.positiveDuesPaise ?? 0;
+  const awaitingVerificationPaise = ledger.pendingClaimsExcludedPaise ?? 0;
   const confirmedPaidPaise = paymentsRaw.reduce((acc: number, p: { amount_paise: number }) => acc + Number(p.amount_paise ?? 0), 0);
-  const grossUnapplied = paymentsRaw.reduce((acc: number, p: { unapplied_credit_paise: number }) => acc + Number(p.unapplied_credit_paise ?? 0), 0);
-  const usedUnapplied = ((creditUsageRes.data ?? []) as Array<{ amount_paise: number }>).reduce((acc, u) => acc + Number(u.amount_paise ?? 0), 0);
-  const creditAvailablePaise = Math.max(0, grossUnapplied - usedUnapplied);
+  const creditAvailablePaise = ledger.unappliedCreditsPaise ?? 0;
 
   return privateJson(
     {

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
-import { getOpsAdminClient, isDepartmentEnabled, makeDeptRef, mapOpsError, requireOpsStaffApi, writeAuditEvent, writeRestrictedAccessLog } from "@/server/operations/db";
+import { getOpsAdminClient, isDepartmentEnabled, loadStudentLookup, makeDeptRef, mapOpsError, requireOpsStaffApi, writeAuditEvent, writeRestrictedAccessLog } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   const enabled = await isDepartmentEnabled(admin, guard.schoolId, "front_office_enabled");
   const mode = request.nextUrl.searchParams.get("mode") || "all";
 
-  const [enqR, visR, pickupAuthR, handoversR] = await Promise.all([
+  const [enqR, visR, pickupAuthR, handoversR, students] = await Promise.all([
     guard.hasPerm("front_office.read")
       ? admin.from("enquiries").select("id, reference_code, name, category, status, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(50)
       : Promise.resolve({ data: [] }),
@@ -31,8 +31,12 @@ export async function GET(request: NextRequest) {
     guard.hasPerm("gate.pickup.verify") || guard.hasPerm("gate.pickup.resolve")
       ? admin.from("pickup_handovers").select("id, student_id, collector_name, handover_date, verification_method, status, hold_reason, conflict_flags, completed_at, created_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100)
       : Promise.resolve({ data: [] }),
+    guard.hasPerm("gate.pickup.verify") || guard.hasPerm("gate.pickup.resolve")
+      ? loadStudentLookup(admin, guard.schoolId)
+      : Promise.resolve([]),
   ]);
 
+  const stuMap = new Map(students.map((s) => [s.id, s]));
   const visitors = visR.data ?? [];
   const evacuationList = visitors.filter((v: { status: string }) => v.status === "checked_in");
 
@@ -46,8 +50,17 @@ export async function GET(request: NextRequest) {
       enquiries: enqR.data ?? [],
       visitors,
       evacuationRegister: evacuationList,
-      pickupAuthorisations: pickupAuthR.data ?? [],
-      pickupHandovers: handoversR.data ?? [],
+      students,
+      pickupAuthorisations: (pickupAuthR.data ?? []).map((p: { student_id: string }) => ({
+        ...p,
+        student_name: stuMap.get(p.student_id)?.full_name || "Student",
+        admission_no: stuMap.get(p.student_id)?.admission_no || "",
+      })),
+      pickupHandovers: (handoversR.data ?? []).map((h: { student_id: string }) => ({
+        ...h,
+        student_name: stuMap.get(h.student_id)?.full_name || "Student",
+        admission_no: stuMap.get(h.student_id)?.admission_no || "",
+      })),
     },
     200,
     guard.requestId,
@@ -241,6 +254,43 @@ export async function POST(request: NextRequest) {
 
     await writeRestrictedAccessLog(admin, { schoolId: guard.schoolId, domain: "pickup", recordId: ho.id, actorProfileId: guard.profileId, action: "create", purpose: shouldHold ? "Pickup hold recorded" : "Authorised handover completed" });
     return privateJson({ success: true, requestId: guard.requestId, handover: ho }, shouldHold ? 200 : 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "resolve_pickup") {
+    if (!guard.hasPerm("gate.pickup.resolve") || guard.identity.mfa.currentLevel !== "aal2") {
+      return privateJson(errorEnvelope({ code: "FORBIDDEN_OR_MFA_REQUIRED", message: "MFA-verified pickup resolution permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
+    const handoverId = String(body?.handoverId || "");
+    const decision = body?.decision === "completed" ? "completed" : body?.decision === "cancelled" ? "cancelled" : "denied";
+    const note = String(body?.reason || "").trim();
+    if (!note) {
+      return privateJson(errorEnvelope({ code: "REASON_REQUIRED", message: "Enter a resolution reason before updating a held handover.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
+    }
+    const { data: ho } = await admin.from("pickup_handovers").select("id, status").eq("id", handoverId).eq("school_id", guard.schoolId).maybeSingle();
+    if (!ho) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Handover record not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    if (ho.status !== "held") {
+      return privateJson(errorEnvelope({ code: "INVALID_STATE", message: "Only held pickup handovers can be resolved.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
+    }
+    const { data: upd, error } = await admin
+      .from("pickup_handovers")
+      .update({
+        status: decision,
+        hold_reason: note.slice(0, 240),
+        resolved_note: note.slice(0, 240),
+        resolved_by: guard.profileId,
+        completed_at: decision === "completed" ? new Date().toISOString() : null,
+      })
+      .eq("id", ho.id)
+      .eq("status", "held")
+      .select("id, status, hold_reason, completed_at")
+      .maybeSingle();
+    if (error || !upd) {
+      const m = mapOpsError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), error ? m.status : 409, guard.requestId, guard.routeCtx);
+    }
+    await writeRestrictedAccessLog(admin, { schoolId: guard.schoolId, domain: "pickup", recordId: ho.id, actorProfileId: guard.profileId, action: "update", purpose: `Hold resolved: ${decision}` });
+    await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "pickup.hold_resolved", entityType: "pickup_handover", entityId: ho.id, reason: note.slice(0, 120), details: { decision } });
+    return privateJson({ success: true, requestId: guard.requestId, handover: upd }, 200, guard.requestId, guard.routeCtx);
   }
 
   return privateJson(errorEnvelope({ code: "INVALID_ACTION", message: "Unsupported front office action.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);

@@ -137,3 +137,51 @@ export declare function pickComplaintAssignee(params: {
   implicatedProfileIds?: string[];
   restrictedQueueFallback?: string | null;
 }): { assigneeProfileId: string | null; usedRestrictedFallback: boolean };
+
+export declare function selectCurrentApplicationOffer(
+  offers: Array<{ id?: string; status?: string; offered_at?: string | null; expires_at?: string | null }>,
+  nowMs?: number
+): { id?: string; status: "active"; offeredAt: string | null | undefined; expiresAt: string | null | undefined } | null;
+
+export declare function computeAuthoritativeInvoiceLedger(params: {
+  invoices?: Array<{ id: string; state: string; total_paise: number; concession_paise?: number | null; created_at?: string | null }>;
+  allocations?: Array<{ invoice_id: string; amount_paise: number; posted_at?: string | null; created_at?: string | null }>;
+  creditUsages?: Array<{ usage_type: string; invoice_id?: string | null; amount_paise: number; created_at?: string | null }>;
+  reversalAllocations?: Array<{ invoice_id: string; amount_paise: number; reversal_posted_at?: string | null }>;
+  payments?: Array<{ unapplied_credit_paise?: number | null; posted_at?: string | null; created_at?: string | null }>;
+  pendingClaims?: Array<{ status: string; amount_paise: number; created_at?: string | null }>;
+  asOfDateIst?: string | null;
+  todayIst?: string | null;
+}): {
+  status: "ok" | "unavailable";
+  reason: string | null;
+  positiveDuesPaise: number | null;
+  unappliedCreditsPaise: number | null;
+  pendingClaimsExcludedPaise: number | null;
+  invoices: Array<{ id: string; state: string; effectiveChargePaise: number; netPaidPaise: number; balancePaise: number }>;
+};
+
+export declare function classifyExitMemberships<T extends { id: string; school_id: string; branch_id?: string | null; role_code: string; status: string }>(
+  memberships: T[],
+  ctx: { schoolId: string; branchId?: string | null }
+): { revoke: T[]; preserve: T[]; ambiguous: T[] };
+
+export declare function evaluateFamilyModuleAccess(params: {
+  isOwnStudent?: boolean;
+  scopes?: string[];
+  enabledFlags?: {
+    library?: boolean;
+    transport?: boolean;
+    transportLocation?: boolean;
+    certificates?: boolean;
+    activities?: boolean;
+    healthSummaries?: boolean;
+  };
+}): {
+  library: boolean;
+  transport: boolean;
+  transportLocation: boolean;
+  certificates: boolean;
+  activities: boolean;
+  healthSummaries: boolean;
+};

@@ -132,3 +132,102 @@ test('D19, D26, D22, D04, D32: approval guards, certificate projection, conflict
   assert.deepEqual(ops.pickComplaintAssignee({ candidateProfileIds: ['u1'], implicatedProfileIds: ['u1'], restrictedQueueFallback: 'rq' }), { assigneeProfileId: 'rq', usedRestrictedFallback: true });
   assert.ok(ops.formatSafeCsvRow(['=SUM(A1)', 'देवनागरी']).startsWith("'=SUM(A1)"));
 });
+
+test('R1: selectCurrentApplicationOffer picks latest active offer by offered_at', () => {
+  const future = '2099-01-01T00:00:00Z';
+  const picked = ops.selectCurrentApplicationOffer([
+    { id: 'old', status: 'expired', offered_at: '2026-12-01T10:00:00Z', expires_at: future },
+    { id: 'a1', status: 'active', offered_at: '2026-12-05T10:00:00Z', expires_at: future },
+    { id: 'a2', status: 'active', offered_at: '2026-12-06T10:00:00Z', expires_at: future },
+    { id: 'rel', status: 'released', offered_at: '2026-12-07T10:00:00Z', expires_at: future },
+  ]);
+  assert.equal(picked?.id, 'a2');
+  assert.equal(ops.selectCurrentApplicationOffer([{ id: 'x', status: 'declined', offered_at: '2026-12-07T10:00:00Z', expires_at: future }]), null);
+});
+
+test('R2: computeAuthoritativeInvoiceLedger reconciles ₹1,500−₹100−₹600−₹200+₹50=₹650 + ₹300 = ₹950', () => {
+  const ledger = ops.computeAuthoritativeInvoiceLedger({
+    invoices: [
+      { id: 'inv1', total_paise: 155000, concession_paise: 10000, state: 'partial', created_at: '2026-12-01T05:00:00Z' },
+      { id: 'inv2', total_paise: 30000, concession_paise: 0, state: 'open', created_at: '2026-12-02T05:00:00Z' },
+    ],
+    allocations: [{ invoice_id: 'inv1', amount_paise: 60000, posted_at: '2026-12-03T05:00:00Z' }],
+    creditUsages: [{ usage_type: 'applied_to_invoice', invoice_id: 'inv1', amount_paise: 20000, created_at: '2026-12-04T05:00:00Z' }],
+    reversalAllocations: [],
+    payments: [{ id: 'p1', amount_paise: 80000, unapplied_credit_paise: 40000, posted_at: '2026-12-03T05:00:00Z' }],
+    pendingClaims: [{ status: 'submitted', amount_paise: 40000, created_at: '2026-12-05T05:00:00Z' }],
+    asOfDateIst: '2026-12-10',
+    todayIst: '2026-12-10',
+  });
+  assert.equal(ledger.status, 'ok');
+  assert.equal(ledger.positiveDuesPaise, 95000);
+  assert.equal(ledger.unappliedCreditsPaise, 20000);
+  assert.equal(ledger.pendingClaimsExcludedPaise, 40000);
+
+  // Settle ₹650 on inv1 -> ₹300 remains!
+  const settled = ops.computeAuthoritativeInvoiceLedger({
+    invoices: [
+      { id: 'inv1', total_paise: 155000, concession_paise: 10000, state: 'paid', created_at: '2026-12-01T05:00:00Z' },
+      { id: 'inv2', total_paise: 30000, concession_paise: 0, state: 'open', created_at: '2026-12-02T05:00:00Z' },
+    ],
+    allocations: [
+      { invoice_id: 'inv1', amount_paise: 60000, posted_at: '2026-12-03T05:00:00Z' },
+      { invoice_id: 'inv1', amount_paise: 65000, posted_at: '2026-12-06T05:00:00Z' },
+    ],
+    creditUsages: [{ usage_type: 'applied_to_invoice', invoice_id: 'inv1', amount_paise: 20000, created_at: '2026-12-04T05:00:00Z' }],
+    reversalAllocations: [],
+    payments: [],
+    pendingClaims: [],
+    asOfDateIst: '2026-12-10',
+    todayIst: '2026-12-10',
+  });
+  assert.equal(settled.positiveDuesPaise, 30000);
+
+  // Historical cutoff with missing timestamp returns unavailable (never guesses!)
+  const histMissing = ops.computeAuthoritativeInvoiceLedger({
+    invoices: [{ id: 'inv1', total_paise: 10000, concession_paise: 0, state: 'open', created_at: '2026-12-01T05:00:00Z' }],
+    allocations: [{ invoice_id: 'inv1', amount_paise: 5000, posted_at: null, created_at: null }],
+    creditUsages: [],
+    reversalAllocations: [],
+    payments: [],
+    pendingClaims: [],
+    asOfDateIst: '2026-12-05',
+    todayIst: '2026-12-10',
+  });
+  assert.equal(histMissing.status, 'unavailable');
+});
+
+test('R3: classifyExitMemberships preserves guardian, student, other-school & flags ambiguous', () => {
+  const res = ops.classifyExitMemberships(
+    [
+      { id: 'm1', status: 'active', school_id: 's1', branch_id: 'b1', role_code: 'teacher' },
+      { id: 'm2', status: 'active', school_id: 's1', branch_id: 'b1', role_code: 'guardian' },
+      { id: 'm3', status: 'active', school_id: 's1', branch_id: 'b2', role_code: 'teacher' },
+      { id: 'm4', status: 'active', school_id: 's2', branch_id: 'b9', role_code: 'principal' },
+      { id: 'm5', status: 'active', school_id: 's1', branch_id: null, role_code: 'coordinator' },
+    ],
+    { schoolId: 's1', branchId: 'b1' }
+  );
+  assert.deepEqual(res.revoke.map((m) => m.id), ['m1']);
+  assert.deepEqual(res.preserve.map((m) => m.id), ['m2', 'm3', 'm4']);
+  assert.deepEqual(res.ambiguous.map((m) => m.id), ['m5']);
+});
+
+test('R4: evaluateFamilyModuleAccess is default-DENY per explicit scope', () => {
+  const none = ops.evaluateFamilyModuleAccess({
+    isOwnStudent: false,
+    scopes: ['academic'],
+    enabledFlags: { library: true, transport: true, certificates: true, activities: true, healthSummaries: true },
+  });
+  assert.deepEqual(none, { library: false, transport: false, transportLocation: false, certificates: false, activities: false, healthSummaries: false });
+
+  const scoped = ops.evaluateFamilyModuleAccess({
+    isOwnStudent: false,
+    scopes: ['library', 'certificates'],
+    enabledFlags: { library: true, transport: true, certificates: true, activities: true, healthSummaries: true },
+  });
+  assert.equal(scoped.library, true);
+  assert.equal(scoped.certificates, true);
+  assert.equal(scoped.transport, false);
+  assert.equal(scoped.healthSummaries, false);
+});

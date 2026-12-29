@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
-import { getOpsAdminClient, isDepartmentEnabled, mapOpsError, requireOpsStaffApi, writeAuditEvent } from "@/server/operations/db";
+import { getOpsAdminClient, isDepartmentEnabled, loadStaffLookup, loadStudentLookup, mapOpsError, requireOpsStaffApi, writeAuditEvent } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -18,15 +18,48 @@ export async function GET(request: NextRequest) {
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: guard.requestId }), 503, guard.requestId, guard.routeCtx);
 
   const enabled = await isDepartmentEnabled(admin, guard.schoolId, "library_enabled");
-  const [titlesR, copiesR, loansR, holdsR] = await Promise.all([
+  const [titlesR, copiesR, loansR, holdsR, stocktakesR, stocktakeLinesR, students, staff] = await Promise.all([
     admin.from("library_titles").select("id, title, authors, edition, isbn, language, category, status").eq("school_id", guard.schoolId).order("title").limit(200),
     admin.from("library_copies").select("id, title_id, accession_no, barcode, shelf_location, replacement_cost_paise, condition, availability").eq("school_id", guard.schoolId).order("accession_no").limit(500),
     admin.from("library_loans").select("id, copy_id, borrower_profile_id, borrower_student_id, issued_on, due_on, returned_at, renewal_count, status, charge_intent_id").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(200),
     admin.from("library_holds").select("id, title_id, requester_profile_id, queue_position, status, expires_on").eq("school_id", guard.schoolId).in("status", ["waiting", "ready"]).order("queue_position").limit(100),
+    admin.from("library_stocktakes").select("id, label, status, created_at, completed_at").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(20),
+    admin.from("library_stocktake_lines").select("id, stocktake_id, copy_id, observed_status, note, scanned_at").eq("school_id", guard.schoolId).order("scanned_at", { ascending: false }).limit(500),
+    loadStudentLookup(admin, guard.schoolId),
+    loadStaffLookup(admin, guard.schoolId),
   ]);
 
+  const titleMap = new Map((titlesR.data ?? []).map((t: { id: string; title: string }) => [t.id, t.title]));
+  const copyMap = new Map((copiesR.data ?? []).map((c: { id: string; accession_no: string; title_id: string }) => [c.id, c]));
+  const stuMap = new Map(students.map((s) => [s.id, s.full_name]));
+  const staffMap = new Map(staff.map((p) => [p.id, p.display_name]));
+
   return privateJson(
-    { success: true, requestId: guard.requestId, departmentEnabled: enabled, titles: titlesR.data ?? [], copies: copiesR.data ?? [], loans: loansR.data ?? [], holds: holdsR.data ?? [] },
+    {
+      success: true,
+      requestId: guard.requestId,
+      departmentEnabled: enabled,
+      titles: titlesR.data ?? [],
+      copies: (copiesR.data ?? []).map((c: { title_id: string }) => ({ ...c, title_name: titleMap.get(c.title_id) || "Title" })),
+      loans: (loansR.data ?? []).map((l: { copy_id: string; borrower_student_id: string | null; borrower_profile_id: string }) => {
+        const cp = copyMap.get(l.copy_id);
+        return {
+          ...l,
+          accession_no: cp?.accession_no || "",
+          title_name: cp ? titleMap.get(cp.title_id) || "Book" : "Book",
+          borrower_name: (l.borrower_student_id && stuMap.get(l.borrower_student_id)) || staffMap.get(l.borrower_profile_id) || "Reader",
+        };
+      }),
+      holds: (holdsR.data ?? []).map((h: { title_id: string; requester_profile_id: string }) => ({
+        ...h,
+        title_name: titleMap.get(h.title_id) || "Title",
+        requester_name: staffMap.get(h.requester_profile_id) || "Reader",
+      })),
+      stocktakes: stocktakesR.data ?? [],
+      stocktakeLines: stocktakeLinesR.data ?? [],
+      students,
+      staff,
+    },
     200,
     guard.requestId,
     guard.routeCtx
@@ -195,6 +228,45 @@ export async function POST(request: NextRequest) {
       return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
     }
     return privateJson({ success: true, requestId: guard.requestId, hold: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "create_stocktake") {
+    if (!guard.hasPerm("library.catalog")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Catalogue permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const label = String(body?.label || "").trim();
+    if (!label) return privateJson(errorEnvelope({ code: "INVALID_INPUT", message: "Stocktake label is required.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
+    const { data, error } = await admin.from("library_stocktakes").insert({ school_id: guard.schoolId, label: label.slice(0, 120), status: "open", started_by: guard.profileId }).select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, stocktake: data }, 201, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "scan_stocktake") {
+    if (!guard.hasPerm("library.catalog") && !guard.hasPerm("library.circulate")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Library permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const stocktakeId = String(body?.stocktakeId || "");
+    const barcodeOrAcc = normalizeIdentifierPreserveZeros(body?.code);
+    let copyId = body?.copyId ? String(body.copyId) : "";
+    if (!copyId && barcodeOrAcc) {
+      const { data: found } = await admin.from("library_copies").select("id").eq("school_id", guard.schoolId).or(`barcode.eq.${barcodeOrAcc},accession_no.eq.${barcodeOrAcc}`).maybeSingle();
+      copyId = found?.id ?? "";
+    }
+    if (!stocktakeId || !copyId) return privateJson(errorEnvelope({ code: "COPY_NOT_FOUND", message: "Copy barcode or accession number not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    const obs = ["found", "missing", "damaged"].includes(String(body?.observedStatus)) ? String(body?.observedStatus) : "found";
+    const { data, error } = await admin
+      .from("library_stocktake_lines")
+      .upsert(
+        { school_id: guard.schoolId, stocktake_id: stocktakeId, copy_id: copyId, observed_status: obs, note: body?.note ? String(body.note).slice(0, 200) : null, scanned_at: new Date().toISOString() },
+        { onConflict: "stocktake_id,copy_id" }
+      )
+      .select("*").single();
+    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
+    return privateJson({ success: true, requestId: guard.requestId, line: data }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "complete_stocktake") {
+    if (!guard.hasPerm("library.catalog")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Catalogue permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const stocktakeId = String(body?.stocktakeId || "");
+    const { data, error } = await admin.from("library_stocktakes").update({ status: "completed", completed_by: guard.profileId, completed_at: new Date().toISOString() }).eq("id", stocktakeId).eq("school_id", guard.schoolId).eq("status", "open").select("*").maybeSingle();
+    if (error || !data) return privateJson(errorEnvelope({ code: "CONFLICT", message: "Stocktake is already completed or not found.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, stocktake: data }, 200, guard.requestId, guard.routeCtx);
   }
 
   return privateJson(errorEnvelope({ code: "INVALID_ACTION", message: "Unsupported library action.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);

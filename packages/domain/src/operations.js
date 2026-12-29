@@ -414,6 +414,185 @@ function pickComplaintAssignee({ candidateProfileIds = [], implicatedProfileIds 
   return { assigneeProfileId: restrictedQueueFallback, usedRestrictedFallback: true };
 }
 
+/**
+ * R1: Authoritative current-offer resolver shared by staff & applicant views.
+ * Never exposes internal notes; ignores expired/released offers; deterministic ordering.
+ */
+function selectCurrentApplicationOffer(offers, nowMs = Date.now()) {
+  const list = Array.isArray(offers) ? [...offers] : [];
+  list.sort((a, b) => {
+    const ta = new Date(a.offered_at || 0).getTime();
+    const tb = new Date(b.offered_at || 0).getTime();
+    if (tb !== ta) return tb - ta;
+    return String(b.id || '').localeCompare(String(a.id || ''));
+  });
+  const active = list.find(
+    (o) => o && o.status === 'active' && new Date(o.expires_at || 0).getTime() > nowMs
+  );
+  return active
+    ? {
+        id: active.id,
+        status: 'active',
+        offeredAt: active.offered_at,
+        expiresAt: active.expires_at,
+      }
+    : null;
+}
+
+/**
+ * R2: Single authoritative per-invoice balance computation shared across Management, Family,
+ * Accounts, Exit Checks & Reports.
+ * - `finance_apply_invoice_adjustment` already updates stored `total_paise` (fines) and
+ *   `concession_paise` (concessions/waivers/credit notes), so adjustments are NOT double-counted.
+ * - Subtracts valid `payment_allocations` + `debtor_credit_usages (applied_to_invoice)`,
+ *   and restores ONLY posted `reversal_allocations`.
+ * - Pending claims are excluded from dues and receipts; unapplied credits are reported separately.
+ * - Excludes void obligations; sums positive per-invoice balances.
+ * - When `asOfDateIst` is supplied before today, verifies required timestamps exist; if historical
+ *   reconstruction lacks timestamps, returns `status: 'unavailable'`.
+ */
+function computeAuthoritativeInvoiceLedger({
+  invoices = [],
+  allocations = [],
+  creditUsages = [],
+  reversalAllocations = [],
+  payments = [],
+  pendingClaims = [],
+  asOfDateIst = null,
+  todayIst = null,
+}) {
+  const historical = Boolean(asOfDateIst && todayIst && asOfDateIst < todayIst);
+  if (historical) {
+    const missingTs =
+      allocations.some((a) => !a.posted_at && !a.created_at) ||
+      creditUsages.some((u) => !u.created_at) ||
+      reversalAllocations.some((ra) => !ra.reversal_posted_at);
+    if (missingTs) {
+      return {
+        status: 'unavailable',
+        reason: 'Historical cutoff reconstruction lacks complete posting timestamps.',
+        positiveDuesPaise: null,
+        unappliedCreditsPaise: null,
+        pendingClaimsExcludedPaise: null,
+        invoices: [],
+      };
+    }
+  }
+
+  const endCutoffMs = asOfDateIst ? new Date(`${asOfDateIst}T23:59:59.999+05:30`).getTime() : null;
+  const inWindow = (iso) => {
+    if (endCutoffMs === null) return true;
+    if (!iso) return false;
+    return new Date(iso).getTime() <= endCutoffMs;
+  };
+
+  const validInvIds = new Set();
+  for (const inv of invoices) {
+    if (endCutoffMs !== null && inv.created_at && !inWindow(inv.created_at)) continue;
+    validInvIds.add(inv.id);
+  }
+
+  const paidByInv = new Map();
+  for (const a of allocations) {
+    if (!validInvIds.has(a.invoice_id)) continue;
+    if (!inWindow(a.posted_at || a.created_at)) continue;
+    paidByInv.set(a.invoice_id, (paidByInv.get(a.invoice_id) ?? 0) + Number(a.amount_paise ?? 0));
+  }
+  for (const cu of creditUsages) {
+    if (cu.usage_type !== 'applied_to_invoice' || !cu.invoice_id || !validInvIds.has(cu.invoice_id)) continue;
+    if (!inWindow(cu.created_at)) continue;
+    paidByInv.set(cu.invoice_id, (paidByInv.get(cu.invoice_id) ?? 0) + Number(cu.amount_paise ?? 0));
+  }
+  for (const ra of reversalAllocations) {
+    if (!validInvIds.has(ra.invoice_id) || !ra.reversal_posted_at) continue;
+    if (!inWindow(ra.reversal_posted_at)) continue;
+    paidByInv.set(ra.invoice_id, (paidByInv.get(ra.invoice_id) ?? 0) - Number(ra.amount_paise ?? 0));
+  }
+
+  let positiveDuesPaise = 0;
+  const computedInvoices = [];
+  for (const inv of invoices) {
+    if (!validInvIds.has(inv.id)) continue;
+    const effectiveChargePaise = Math.max(0, Number(inv.total_paise ?? 0) - Number(inv.concession_paise ?? 0));
+    const netPaidPaise = Math.max(0, paidByInv.get(inv.id) ?? 0);
+    const balancePaise = inv.state === 'void' ? 0 : Math.max(0, effectiveChargePaise - netPaidPaise);
+    if (balancePaise > 0) positiveDuesPaise += balancePaise;
+    computedInvoices.push({
+      id: inv.id,
+      state: inv.state,
+      effectiveChargePaise,
+      netPaidPaise,
+      balancePaise,
+    });
+  }
+
+  const grossUnapplied = (payments || [])
+    .filter((p) => inWindow(p.posted_at || p.created_at))
+    .reduce((acc, p) => acc + Number(p.unapplied_credit_paise ?? 0), 0);
+  const usedUnapplied = (creditUsages || [])
+    .filter((u) => inWindow(u.created_at))
+    .reduce((acc, u) => acc + Number(u.amount_paise ?? 0), 0);
+  const unappliedCreditsPaise = Math.max(0, grossUnapplied - usedUnapplied);
+
+  const pendingClaimsExcludedPaise = (pendingClaims || [])
+    .filter((c) => ['submitted', 'reviewing', 'clarification'].includes(c.status) && inWindow(c.created_at))
+    .reduce((acc, c) => acc + Number(c.amount_paise ?? 0), 0);
+
+  return {
+    status: 'ok',
+    reason: null,
+    positiveDuesPaise,
+    unappliedCreditsPaise,
+    pendingClaimsExcludedPaise,
+    invoices: computedInvoices,
+  };
+}
+
+/**
+ * R3: Classifies active memberships during staff exit so guardian/student/other-school/other-branch
+ * memberships are strictly preserved and ambiguous links require explicit HR review.
+ */
+function classifyExitMemberships(memberships, { schoolId, branchId = null }) {
+  const revoke = [];
+  const preserve = [];
+  const ambiguous = [];
+  const PROTECTED = new Set(['guardian', 'student']);
+  for (const m of memberships || []) {
+    if (m.status !== 'active') continue;
+    if (m.school_id !== schoolId || PROTECTED.has(m.role_code)) {
+      preserve.push(m);
+      continue;
+    }
+    if (branchId && m.branch_id && m.branch_id !== branchId) {
+      preserve.push(m);
+      continue;
+    }
+    if (branchId && !m.branch_id) {
+      ambiguous.push(m);
+      continue;
+    }
+    revoke.push(m);
+  }
+  return { revoke, preserve, ambiguous };
+}
+
+/**
+ * R4: Action-specific Family module access resolver. Default DENY when scope is missing!
+ * Students reading their own record get self-service modules (except guardian-only consents/finance decisions).
+ */
+function evaluateFamilyModuleAccess({ isOwnStudent = false, scopes = [], enabledFlags = {} }) {
+  const s = new Set(Array.isArray(scopes) ? scopes : []);
+  const has = (k) => isOwnStudent || s.has(k);
+  return {
+    library: Boolean(enabledFlags.library) && has('library'),
+    transport: Boolean(enabledFlags.transport) && has('transport'),
+    transportLocation: Boolean(enabledFlags.transportLocation) && has('transport'),
+    certificates: Boolean(enabledFlags.certificates) && has('certificates'),
+    activities: Boolean(enabledFlags.activities) && has('activities'),
+    healthSummaries: Boolean(enabledFlags.healthSummaries) && has('health_summary'),
+  };
+}
+
 module.exports = {
   normalizeIdentifierPreserveZeros,
   computePayrollItem,
@@ -429,4 +608,8 @@ module.exports = {
   formatSafeCsvRow,
   detectCustodyConflict,
   pickComplaintAssignee,
+  selectCurrentApplicationOffer,
+  computeAuthoritativeInvoiceLedger,
+  classifyExitMemberships,
+  evaluateFamilyModuleAccess,
 };

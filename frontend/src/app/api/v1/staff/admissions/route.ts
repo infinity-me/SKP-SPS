@@ -87,13 +87,14 @@ export async function GET(request: NextRequest) {
       .order("occurred_at", { ascending: false })
       .limit(500),
     db
-      .from("admission_offers")
-      .select("id, application_id, status, expires_at, created_at")
+      .from("application_offers")
+      .select("id, application_id, status, offered_at, expires_at, released_at")
       .eq("school_id", schoolId)
-      .order("created_at", { ascending: false }),
+      .order("offered_at", { ascending: false })
+      .order("id", { ascending: false }),
   ]);
 
-  if (appsR.error || intakesR.error || quotasR.error) {
+  if (appsR.error || intakesR.error || quotasR.error || offersR.error) {
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Could not load admissions workspace.", requestId: guard.requestId }),
       500,

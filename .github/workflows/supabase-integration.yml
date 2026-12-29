@@ -60,10 +60,10 @@ jobs:
           echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
           echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000026 (clean empty Postgres 17)
+      - name: Replay migrations 000001..000027 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000026 succeeded."
+          echo "PASS: Clean replay of 000001..000027 succeeded."
 
       - name: Verify upgrade path from Phase 3 (000017) -> 000018..000026
         run: |
@@ -84,6 +84,7 @@ jobs:
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000024_phase6_communications_and_bot.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000025_phase7_rbac_flags_and_departments.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000026_phase7_hostel_health_certs_activities_approvals_rpcs.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000027_phase7_closeout_hardening.sql > /dev/null
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
@@ -268,6 +269,14 @@ jobs:
           BROWSER_ARTIFACT_DIR=artifacts/browser \
           node tests/browser/signed-in-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
+      - name: Run Phase 7 Closeout all-department Playwright browser E2E
+        run: |
+          NODE_PATH=/tmp/pw/node_modules \
+          REQUIRE_LIVE_SUPABASE=true \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          BROWSER_ARTIFACT_DIR=artifacts/browser \
+          node tests/browser/p7-closeout-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
       - name: Run isolated Postgres write rehearsal, interrupt/resume & zero-dup rerun (P2-D / R13)
         run: |
           CONFIRM_DISPOSABLE_REHEARSAL=SKP_ISOLATED_REHEARSAL \
@@ -297,6 +306,7 @@ jobs:
             frontend/tests/phase6-comms-unit.test.mjs \
             frontend/tests/p7-c1-security.test.mjs \
             frontend/tests/p7-c2-c3-comms.test.mjs \
+            frontend/tests/p7-closeout-r1-r6.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify Phase 7 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)

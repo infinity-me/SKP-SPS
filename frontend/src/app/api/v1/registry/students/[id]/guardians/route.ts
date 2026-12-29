@@ -11,7 +11,19 @@ export const dynamic = "force-dynamic";
 const { errorEnvelope } = contracts;
 const { normalizePhoneCandidate, parseDateOnlyStrict } = registryDomain;
 
-const ALLOWED_SCOPES = ["academic", "finance", "leave", "consent", "ptm", "emergency"] as const;
+const ALLOWED_SCOPES = [
+  "academic",
+  "finance",
+  "leave",
+  "consent",
+  "ptm",
+  "emergency",
+  "library",
+  "transport",
+  "activities",
+  "certificates",
+  "health_summary",
+] as const;
 
 const AddCandidateSchema = z.object({
   full_name: z.string().trim().min(1).max(120),
