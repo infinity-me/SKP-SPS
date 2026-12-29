@@ -50,7 +50,10 @@ export async function GET(request: NextRequest) {
       locationEnabled,
       vehicles: vehiclesR.data ?? [],
       stops: stopsR.data ?? [],
-      routes: (routesR.data ?? []).map((r: { vehicle_id?: string | null }) => ({ ...r, vehicle_no: r.vehicle_id ? vehMap.get(r.vehicle_id) || "" : "" })),
+      routes: (routesR.data ?? []).map((r) => {
+        const vid = "vehicle_id" in r && typeof r.vehicle_id === "string" ? r.vehicle_id : null;
+        return { ...r, vehicle_no: vid ? vehMap.get(vid) || "" : "" };
+      }),
       assignments: (assignsR.data ?? []).map((a: { student_id: string; route_id: string; stop_id: string }) => ({
         ...a,
         student_name: stuMap.get(a.student_id) || "Student",

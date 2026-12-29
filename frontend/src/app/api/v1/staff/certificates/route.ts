@@ -4,7 +4,7 @@ import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { getOpsAdminClient, isDepartmentEnabled, mapOpsError, requireOpsStaffApi, sha256HexServer, writeAuditEvent } from "@/server/operations/db";
 import { generateCertificatePdf } from "@/server/operations/certificate-pdf";
-import { getConfirmedSchoolFallback } from "@/lib/school";
+import { getUnpublishedSchoolFallback } from "@/lib/school";
 
 export const dynamic = "force-dynamic";
 
@@ -17,15 +17,15 @@ async function loadSchoolSnapshot(admin: NonNullable<ReturnType<typeof getOpsAdm
     .select("school_name, village, road, block_city, district, state, pin_code")
     .eq("school_id", schoolId)
     .maybeSingle();
-  const fb = getConfirmedSchoolFallback();
+  const fb = getUnpublishedSchoolFallback();
   return data ?? {
     school_name: fb.schoolName,
-    village: fb.village,
-    road: fb.road,
-    block_city: fb.blockCity,
-    district: fb.district,
-    state: fb.state,
-    pin_code: fb.pinCode,
+    village: fb.village ?? undefined,
+    road: fb.road ?? undefined,
+    block_city: fb.blockCity ?? undefined,
+    district: fb.district ?? undefined,
+    state: fb.state ?? undefined,
+    pin_code: fb.pinCode ?? undefined,
   };
 }
 
@@ -109,21 +109,36 @@ export async function GET(request: NextRequest) {
     student_name: stuMap.get(r.student_id)?.full_name || "Student",
     admission_no: stuMap.get(r.student_id)?.admission_no || "",
   }));
-  const enrichedIssued = (issuedR.data ?? []).map((c: { student_id: string; snapshot_json?: { studentName?: string; admissionNo?: string } }) => ({
-    id: (c as { id: string }).id,
-    request_id: (c as { request_id: string }).request_id,
+  interface IssuedCertRow {
+    id: string;
+    request_id: string;
+    student_id: string;
+    certificate_type: string;
+    serial_no: string;
+    issued_on: string;
+    pdf_status: string;
+    pdf_error: string | null;
+    pdf_attempts: number;
+    revoked_at: string | null;
+    revoke_reason: string | null;
+    replaces_certificate_id: string | null;
+    snapshot_json?: { studentName?: string; admissionNo?: string } | null;
+  }
+  const enrichedIssued = ((issuedR.data ?? []) as IssuedCertRow[]).map((c) => ({
+    id: c.id,
+    request_id: c.request_id,
     student_id: c.student_id,
     student_name: c.snapshot_json?.studentName || stuMap.get(c.student_id)?.full_name || "Student",
     admission_no: c.snapshot_json?.admissionNo || stuMap.get(c.student_id)?.admission_no || "",
-    certificate_type: (c as { certificate_type: string }).certificate_type,
-    serial_no: (c as { serial_no: string }).serial_no,
-    issued_on: (c as { issued_on: string }).issued_on,
-    pdf_status: (c as { pdf_status: string }).pdf_status,
-    pdf_error: (c as { pdf_error: string | null }).pdf_error,
-    pdf_attempts: (c as { pdf_attempts: number }).pdf_attempts,
-    revoked_at: (c as { revoked_at: string | null }).revoked_at,
-    revoke_reason: (c as { revoke_reason: string | null }).revoke_reason,
-    replaces_certificate_id: (c as { replaces_certificate_id: string | null }).replaces_certificate_id,
+    certificate_type: c.certificate_type,
+    serial_no: c.serial_no,
+    issued_on: c.issued_on,
+    pdf_status: c.pdf_status,
+    pdf_error: c.pdf_error,
+    pdf_attempts: c.pdf_attempts,
+    revoked_at: c.revoked_at,
+    revoke_reason: c.revoke_reason,
+    replaces_certificate_id: c.replaces_certificate_id,
   }));
 
   return privateJson(
