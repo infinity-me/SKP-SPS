@@ -30,7 +30,7 @@ This document is an honest, source-verified audit of bugs, security gaps, schema
 | 1 | **Public Mock Payment Endpoint** | `POST /api/fees/pay/:id` has **no authentication** and marks any fee ID as `'paid'` without Razorpay/payment-gateway signature verification. |
 | 2 | **Missing Role Checks on Read Routes** | `GET /api/students`, `GET /api/teachers`, `GET /api/fees`, and `GET /api/teacher-application` require `auth` only (no `requireRole('admin', 'teacher')`), allowing any authenticated `guest` or `student` to read all records. |
 | 3 | **Unauthenticated Seed Endpoint** | `GET /api/init` is publicly reachable (only active when `User` table is empty). Disable or restrict in production. |
-| 4 | **Hardcoded Bootstrap Credentials** | `backend/create-admin.js`, `backend/scripts/addAdmin.js`, `GET /api/init`, and default student/teacher creation handlers embed predictable default passwords (`student123`, `teacher123`, `Student@123`, etc.). Rotate immediately and replace with env-driven or invite-based onboarding. |
+| 4 | **Hardcoded Bootstrap Credentials** | `backend/create-admin.js` was removed in Phase 7 C1. Remaining legacy scripts (`backend/scripts/addAdmin.js`, `GET /api/init`) are retired for School OS 2.0; provision admins only via [`tools/bootstrap/provision-first-admin.mjs`](../tools/bootstrap/provision-first-admin.mjs) and [`docs/operations/admin-provisioning.md`](operations/admin-provisioning.md). |
 | 5 | **Sensitive Fields Returned in Auth/List Payloads** | `POST /api/auth/login`, `GET /api/auth/me`, and `include: { user: true }` queries return the full Prisma `User` object, including the hashed `password` field. Add explicit `select` / omit `password`. |
 | 6 | **Fallback Secrets & Demo OAuth** | `express-session` falls back to `'fallback-secret'` if `JWT_SECRET` is missing; `POST /api/auth/google` returns a mock `guest_demo@gmail.com` user if `GOOGLE_CLIENT_ID` is unset. Fail fast in production instead. |
 | 7 | **Permissive CORS** | `app.use(cors())` allows all origins. Restrict to `skpsps.in` and local dev origins in production. |
@@ -70,7 +70,7 @@ This document is an honest, source-verified audit of bugs, security gaps, schema
 - **Legacy / Unused Code:** `backend/routes/student.js` (unmounted), `backend/data/*.json`, `database_schema.sql`, `backend/test-gemini-*.js` (leftover Gemini scripts), `frontend/build_log.txt`, and root `package.json` (`next-auth` v4).
 - **Large Monolithic `server.js`:** 2,216 lines combining auth, CRUD, CMS, analytics, settings, and CSV import.
 - **No Automated Tests:** `backend/package.json` `"test"` script exits with code `1`; only manual diagnostic scripts (`test-*.js`, `scratch/testGroq.js`) exist.
-- **CLI Scripts Missing Neon Adapter:** `create-admin.js`, `scripts/addAdmin.js`, and `scratch/seedBotRules.js` instantiate raw `new PrismaClient()` instead of importing `backend/db.js`.
+- **CLI Scripts Missing Neon Adapter:** Legacy `scripts/addAdmin.js` and `scratch/seedBotRules.js` instantiate raw `new PrismaClient()` instead of importing `backend/db.js` (`backend/create-admin.js` removed in Phase 7 C1).
 
 ---
 

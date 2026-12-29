@@ -109,6 +109,23 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
 
   const hasAny = (list: string[]) =>
     !me || !me.permissionsLoaded ? true : list.some((p) => me.permissions.includes(p));
+  const hasAnyStrict = (list: string[]) =>
+    Boolean(me && me.permissionsLoaded && list.some((p) => me.permissions.includes(p)));
+
+  const canSeeManagement = hasAnyStrict(["reports.management", "approvals.decide", "results.review", "results.publish"]);
+  const canSeeFrontOffice = hasAnyStrict(["front_office.read", "front_office.manage", "gate.pickup.verify"]);
+  const canSeeHrDept = hasAnyStrict(["hr.read", "hr.employee.read", "hr.employee.manage", "hr.attendance.manage", "hr.leave.approve"]);
+  const canSeePayroll = hasAnyStrict(["payroll.prepare", "payroll.review", "payroll.approve", "payroll.release"]);
+  const canSeeLibrary = hasAnyStrict(["library.read", "library.circulate", "library.catalog"]);
+  const canSeeTransport = hasAnyStrict(["transport.read", "transport.read_assigned", "transport.operate", "transport.assign"]);
+  const canSeeInventory = hasAnyStrict(["inventory.read", "inventory.move", "purchasing.request", "purchasing.approve", "purchasing.receive", "store.manage"]);
+  const canSeeHostel = hasAnyStrict(["hostel.read", "hostel.warden", "hostel.allocate"]);
+  const canSeeHealth = hasAnyStrict(["health.notes.read"]);
+  const canSeeCounselling = hasAnyStrict(["counselling.read"]);
+  const canSeeCertificates = hasAnyStrict(["certificates.read", "certificates.draft", "certificates.approve", "certificates.revoke"]);
+  const canSeeActivities = hasAnyStrict(["activities.manage", "alumni.manage"]);
+  const canSeeComplaints = hasAnyStrict(["cases.family.handle"]);
+  const canSeeDeptControls = hasAnyStrict(["settings.manage"]);
 
   const canSeeAdminHome = hasAny(["settings.manage", "reports.management", "audit.read", "roles.assign"]);
   const canSeeStudents = hasAny(["students.read", "records.read_all", "records.write_registry", "guardians.verify"]);
@@ -404,6 +421,38 @@ function OfficeShellInner({ children }: { children: React.ReactNode }) {
                   <span>{t("Receiving accounts", "प्राप्ति बैंक खाते")}</span>
                 </Link>
               </div>
+            </div>
+          )}
+
+          {canSeeManagement && (
+            <Link
+              href="/management"
+              onClick={() => setSidebarOpen(false)}
+              className={navLinkClass(pathname.startsWith("/management"))}
+            >
+              <CheckSquare size={18} aria-hidden="true" />
+              <span>{t("Management overview", "प्रबंधन सारांश")}</span>
+            </Link>
+          )}
+
+          {(canSeeFrontOffice || canSeeHrDept || canSeePayroll || canSeeLibrary || canSeeTransport || canSeeInventory || canSeeHostel || canSeeHealth || canSeeCounselling || canSeeCertificates || canSeeActivities || canSeeComplaints || canSeeDeptControls) && (
+            <div className="pt-2 pb-1 space-y-0.5">
+              <p className="px-3.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {t("Departments", "विभाग")}
+              </p>
+              {canSeeFrontOffice && <Link href="/staff/front-office" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/front-office"))}>{t("Front office & gate", "फ़्रंट डेस्क व गेट")}</Link>}
+              {canSeeHrDept && <Link href="/staff/hr" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/hr"))}>{t("HR & staff", "मानव संसाधन")}</Link>}
+              {canSeePayroll && <Link href="/staff/payroll" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/payroll"))}>{t("Payroll", "वेतन")}</Link>}
+              {canSeeLibrary && <Link href="/staff/library" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/library"))}>{t("Library", "पुस्तकालय")}</Link>}
+              {canSeeTransport && <Link href="/staff/transport" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/transport"))}>{t("Transport", "परिवहन")}</Link>}
+              {canSeeInventory && <Link href="/staff/inventory" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/inventory"))}>{t("Inventory & POs", "इन्वेंटरी व ख़रीद")}</Link>}
+              {canSeeHostel && <Link href="/staff/hostel" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/hostel"))}>{t("Hostel", "छात्रावास")}</Link>}
+              {canSeeHealth && <Link href="/staff/health" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/health"))}>{t("Health desk", "स्वास्थ्य डेस्क")}</Link>}
+              {canSeeCounselling && <Link href="/staff/counselling" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/counselling"))}>{t("Counselling desk", "परामर्श डेस्क")}</Link>}
+              {canSeeCertificates && <Link href="/staff/certificates" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/certificates"))}>{t("Certificates", "प्रमाणपत्र")}</Link>}
+              {canSeeActivities && <Link href="/staff/activities" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/activities"))}>{t("Clubs & alumni", "क्लब व पूर्व छात्र")}</Link>}
+              {canSeeComplaints && <Link href="/staff/complaints" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/complaints"))}>{t("Complaints", "शिकायतें")}</Link>}
+              {canSeeDeptControls && <Link href="/staff/departments" onClick={() => setSidebarOpen(false)} className={subLinkClass(pathname.startsWith("/staff/departments"))}>{t("Module controls", "मॉड्यूल नियंत्रण")}</Link>}
             </div>
           )}
 

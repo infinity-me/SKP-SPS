@@ -27,8 +27,7 @@ SKP SPS WEb/
 │   │   └── migrations/          # 6 SQL migrations (early schema history)
 │   ├── data/                    # Legacy JSON seed/storage files (pre-Postgres)
 │   ├── uploads/                 # Static upload directory (legacy disk uploads; avatars now base64 in DB)
-│   ├── scripts/addAdmin.js      # Bootstrap script (uses raw PrismaClient)
-│   ├── create-admin.js          # Alternate admin bootstrap script (uses raw PrismaClient)
+│   ├── scripts/addAdmin.js      # Legacy script (retired — use tools/bootstrap/provision-first-admin.mjs)
 │   ├── scratch/                 # Dev utilities (check-data, seedBotRules, testGroq)
 │   └── test-*.js                # Ad-hoc API / Gemini diagnostic scripts
 │

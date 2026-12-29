@@ -17,11 +17,12 @@ if (!baseArg) {
 const BASE = baseArg.slice('--base='.length).replace(/\/+$/, '');
 const isRemoteHttps = BASE.startsWith('https://');
 const expectDraftSchool = process.argv.includes('--expect-draft-school');
-const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
-const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
-const runP4 = process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6');
-const runP5 = process.argv.includes('--phase5') || process.argv.includes('--phase6');
-const runP6 = process.argv.includes('--phase6');
+const runP2 = process.argv.includes('--phase2') || process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6') || process.argv.includes('--phase7');
+const runP3 = process.argv.includes('--phase3') || process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6') || process.argv.includes('--phase7');
+const runP4 = process.argv.includes('--phase4') || process.argv.includes('--phase5') || process.argv.includes('--phase6') || process.argv.includes('--phase7');
+const runP5 = process.argv.includes('--phase5') || process.argv.includes('--phase6') || process.argv.includes('--phase7');
+const runP6 = process.argv.includes('--phase6') || process.argv.includes('--phase7');
+const runP7 = process.argv.includes('--phase7');
 const expectLiveFinanceOff = process.argv.includes('--expect-live-finance-off');
 
 const results = [];
@@ -385,6 +386,61 @@ async function main() {
       headers: { 'Content-Type': 'application/json', Origin: BASE },
       body: { consentRecorded: false, contactName: 'Test', summary: 'Need callback' },
       expectStatus: [422],
+    });
+  }
+
+  if (runP7) {
+    for (const ep of [
+      '/api/v1/staff/flags',
+      '/api/v1/staff/front-office',
+      '/api/v1/staff/hr',
+      '/api/v1/staff/payroll',
+      '/api/v1/staff/library',
+      '/api/v1/staff/transport',
+      '/api/v1/staff/inventory',
+      '/api/v1/staff/hostel',
+      '/api/v1/staff/health',
+      '/api/v1/staff/counselling',
+      '/api/v1/staff/certificates',
+      '/api/v1/staff/activities',
+      '/api/v1/staff/complaints',
+      '/api/v1/me/departments',
+    ]) {
+      await check(`GET ${ep} (anon)`, ep, {
+        expectStatus: [401],
+        expectCacheContains: ['private', 'no-store'],
+      });
+    }
+    for (const p of [
+      '/staff/departments',
+      '/staff/front-office',
+      '/staff/hr',
+      '/staff/payroll',
+      '/staff/library',
+      '/staff/transport',
+      '/staff/inventory',
+      '/staff/hostel',
+      '/staff/health',
+      '/staff/counselling',
+      '/staff/certificates',
+      '/staff/activities',
+      '/staff/complaints',
+    ]) {
+      await check(`SSR ${p} (anon)`, p, {
+        expectStatus: [307],
+        expectCacheContains: ['private', 'no-store'],
+        expectLocationPrefix: '/login?next=',
+      });
+    }
+    await check('GET /verify-certificate', '/verify-certificate', { expectStatus: [200] });
+    await check('GET /api/v1/public/verify-certificate (invalid code)', '/api/v1/public/verify-certificate?code=invalid', {
+      expectStatus: [404],
+      expectCacheContains: ['no-store'],
+    });
+    await check('GET /api/v1/public/verify-certificate (unknown 48-hex)', `/api/v1/public/verify-certificate?code=${'a'.repeat(48)}`, {
+      expectStatus: [404],
+      expectCacheContains: ['no-store'],
+      expectJson: (j) => (j?.valid === false && j?.status === 'not_found' ? null : 'unexpected body'),
     });
   }
 

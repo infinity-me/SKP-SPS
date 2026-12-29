@@ -262,6 +262,20 @@ export const ROLE_LABELS: Record<string, { name: BiText; summary: BiText }> = {
       hi: "मंज़ूर वेबसाइट पेज, सूचनाएँ और कैलेंडर की समीक्षा व प्रकाशन करते हैं।",
     },
   },
+  storekeeper: {
+    name: { en: "Storekeeper", hi: "भंडारपाल" },
+    summary: {
+      en: "Manages stock movements, stationery orders, and asset custody without approving purchases.",
+      hi: "स्टॉक गतिविधि, स्टेशनरी ऑर्डर और संपत्ति निगरानी सँभालते हैं (ख़रीद मंज़ूरी नहीं)।",
+    },
+  },
+  procurement_officer: {
+    name: { en: "Procurement Officer", hi: "ख़रीद अधिकारी" },
+    summary: {
+      en: "Prepares purchase requisitions, quotes, orders, and goods receipts without self-approval.",
+      hi: "ख़रीद माँग, कोटेशन, ऑर्डर और माल प्राप्ति जाँच सँभालते हैं।",
+    },
+  },
 };
 
 export interface PermissionDisplayMeta {
@@ -363,6 +377,51 @@ export const PERMISSION_LABELS: Record<string, PermissionDisplayMeta> = {
   "comms.delivery.read": { group: "website", label: { en: "View message delivery queues and log manual actions", hi: "संदेश वितरण कतार देखें व मैनुअल कार्रवाई दर्ज करें" } },
   "comms.preferences.manage": { group: "admin", label: { en: "Manage school notification settings and quiet hours", hi: "स्कूल सूचना सेटिंग्स व शांत समय सँभालें" } },
   "handoffs.manage": { group: "website", label: { en: "Claim and resolve visitor office follow-up requests", hi: "आगंतुक कार्यालय सहायता अनुरोध सँभालें" } },
+  "front_office.read": { group: "departments", label: { en: "View front-desk enquiries, visits, and visitor register", hi: "फ़्रंट डेस्क पूछताछ, विज़िट और आगंतुक रजिस्टर देखें" } },
+  "front_office.manage": { group: "departments", label: { en: "Check in visitors, issue badges, and print evacuation register", hi: "आगंतुक चेक-इन, बैज और आपात सूची सँभालें" } },
+  "gate.pickup.verify": { group: "departments", label: { en: "Verify authorised child pickup at the gate", hi: "गेट पर अधिकृत छात्र पिकअप सत्यापित करें" } },
+  "gate.pickup.resolve": { group: "departments", label: { en: "Resolve restricted pickup holds and conflicts", hi: "प्रतिबंधित पिकअप रोक व विवाद हल करें" } },
+  "hr.employee.read": { group: "departments", label: { en: "View staff directory and service records", hi: "स्टाफ़ सूची और सेवा रिकॉर्ड देखें" } },
+  "hr.employee.manage": { group: "departments", label: { en: "Manage hiring conversion, employee records, and documents", hi: "भर्ती, कर्मचारी रिकॉर्ड और दस्तावेज़ सँभालें" } },
+  "hr.attendance.manage": { group: "departments", label: { en: "Manage staff shifts, attendance, and corrections", hi: "स्टाफ़ शिफ़्ट, उपस्थिति और सुधार सँभालें" } },
+  "hr.leave.approve": { group: "departments", label: { en: "Approve staff leave and coverage reconciliation", hi: "स्टाफ़ अवकाश और विकल्प तय करें" } },
+  "hr.exit.manage": { group: "departments", label: { en: "Complete staff exit checklists and access revocation", hi: "स्टाफ़ निकास सूची व अधिकार समाप्ति पूरी करें" } },
+  "payroll.prepare": { group: "departments", label: { en: "Draft payroll runs and salary components", hi: "वेतन ड्राफ़्ट और घटक तैयार करें" } },
+  "payroll.review": { group: "departments", label: { en: "Independently review drafted payroll runs", hi: "वेतन ड्राफ़्ट की स्वतंत्र समीक्षा करें" } },
+  "payroll.approve": { group: "departments", label: { en: "Approve reviewed payroll runs within limit", hi: "सीमा के भीतर वेतन रन मंज़ूर करें" } },
+  "payroll.release": { group: "departments", label: { en: "Lock and release payslips and test bank export", hi: "पेस्लिप जारी व परीक्षण बैंक फ़ाइल बनाएँ" } },
+  "payroll.read_self": { group: "departments", label: { en: "View own released payslips only", hi: "केवल अपनी जारी पेस्लिप देखें" } },
+  "library.read": { group: "departments", label: { en: "View library catalogue and borrowing records", hi: "पुस्तकालय सूची व लेन-देन देखें" } },
+  "library.circulate": { group: "departments", label: { en: "Issue, renew, return, and hold books", hi: "किताब जारी, नवीनीकरण, वापसी व आरक्षण करें" } },
+  "library.catalog": { group: "departments", label: { en: "Manage book titles, barcodes, and stocktakes", hi: "पुस्तक शीर्षक, बारकोड व स्टॉक जांच सँभालें" } },
+  "transport.read": { group: "departments", label: { en: "View vehicles, stops, routes, and transport reports", hi: "वाहन, स्टॉप, रूट और परिवहन रिपोर्ट देखें" } },
+  "transport.operate": { group: "departments", label: { en: "Record assigned trip boarding, drop, and exceptions", hi: "निर्धारित यात्रा बोर्डिंग, ड्रॉप व अपवाद दर्ज करें" } },
+  "transport.assign": { group: "departments", label: { en: "Assign pupils to routes and trips within capacity", hi: "क्षमता के भीतर छात्रों को रूट व यात्रा दें" } },
+  "transport.location.manage": { group: "departments", label: { en: "Manage optional consented trip-only vehicle location", hi: "वैकल्पिक सहमति-आधारित यात्रा वाहन लोकेशन सँभालें" } },
+  "inventory.read": { group: "departments", label: { en: "View inventory stock, assets, and movement history", hi: "स्टॉक, संपत्ति और गतिविधि इतिहास देखें" } },
+  "inventory.move": { group: "departments", label: { en: "Record receipts, transfers, issues, returns, and repairs", hi: "प्राप्ति, ट्रांसफ़र, जारी, वापसी और मरम्मत दर्ज करें" } },
+  "inventory.adjust": { group: "departments", label: { en: "Approve stocktake variances and write-offs", hi: "स्टॉक अंतर और राइट-ऑफ़ मंज़ूर करें" } },
+  "purchasing.request": { group: "departments", label: { en: "Create purchase requisitions and upload quotes", hi: "ख़रीद माँग और कोटेशन जोड़ें" } },
+  "purchasing.approve": { group: "departments", label: { en: "Approve requisitions and purchase orders under budget", hi: "बजट सीमा में ख़रीद ऑर्डर मंज़ूर करें" } },
+  "purchasing.receive": { group: "departments", label: { en: "Receive goods and match vendor invoices", hi: "माल प्राप्त करें और विक्रेता बिल मिलान करें" } },
+  "store.manage": { group: "departments", label: { en: "Manage stationery store catalogue and orders via ledger", hi: "स्टेशनरी स्टोर कैटलॉग व ऑर्डर लेज़र सँभालें" } },
+  "hostel.read": { group: "departments", label: { en: "View hostel buildings, rooms, and shift occupancy", hi: "छात्रावास भवन, कमरे और उपस्थिति देखें" } },
+  "hostel.warden": { group: "departments", label: { en: "Record hostel roll call, leave passes, and gate out/in", hi: "रोल कॉल, अवकाश पास व गेट आवागमन दर्ज करें" } },
+  "hostel.allocate": { group: "departments", label: { en: "Allocate, transfer, and close out hostel beds", hi: "छात्रावास बिस्तर आवंटन, बदलाव व निकास करें" } },
+  "health.emergency.read": { group: "care", label: { en: "View minimum approved emergency contacts only", hi: "केवल न्यूनतम आपातकालीन संपर्क देखें" } },
+  "counselling.intake": { group: "care", label: { en: "Route confidential counselling intake without reading notes", hi: "नोट पढ़े बिना गोपनीय परामर्श इनटेक भेजें" } },
+  "certificates.read": { group: "departments", label: { en: "View certificate requests and issued records", hi: "प्रमाणपत्र अनुरोध और जारी रिकॉर्ड देखें" } },
+  "certificates.draft": { group: "departments", label: { en: "Draft certificate templates and eligible requests", hi: "प्रमाणपत्र टेम्पलेट और पात्र अनुरोध तैयार करें" } },
+  "certificates.approve": { group: "departments", label: { en: "Approve and issue numbered certificates", hi: "क्रमांकित प्रमाणपत्र मंज़ूर व जारी करें" } },
+  "certificates.revoke": { group: "departments", label: { en: "Revoke or reissue certificates with reason", hi: "कारण सहित प्रमाणपत्र रद्द या पुनः जारी करें" } },
+  "activities.manage": { group: "departments", label: { en: "Manage clubs, events, waitlists, and attendance", hi: "क्लब, कार्यक्रम, प्रतीक्षा सूची व उपस्थिति सँभालें" } },
+  "alumni.manage": { group: "departments", label: { en: "Review alumni registrations and listing consent", hi: "पूर्व छात्र पंजीकरण व प्रकाशन सहमति जाँचें" } },
+  "approvals.decide": { group: "admin", label: { en: "Decide assigned management approval items within limit", hi: "सीमा के भीतर प्रबंधन मंज़ूरी निर्णय लें" } },
+  "approvals.delegate": { group: "admin", label: { en: "Create bounded, expiring approval delegations", hi: "सीमित समय के मंज़ूरी प्रतिनिधि तय करें" } },
+  "reports.export": { group: "admin", label: { en: "Export audited, formula-safe reports within scope", hi: "सीमा के भीतर सुरक्षित रिपोर्ट एक्सपोर्ट करें" } },
+  "finance.budget.manage": { group: "fees", label: { en: "Allocate and adjust department budgets", hi: "विभागीय बजट आवंटित व समायोजित करें" } },
+  "finance.voucher.approve": { group: "fees", label: { en: "Approve expense vouchers within threshold", hi: "सीमा के भीतर व्यय वाउचर मंज़ूर करें" } },
+  "finance.charge_intent.approve": { group: "fees", label: { en: "Approve department fee charge intents before billing", hi: "बिलिंग से पहले विभागीय शुल्क प्रस्ताव मंज़ूर करें" } },
 };
 
 export const APPROVAL_RULES: Array<{ title: BiText; detail: BiText }> = [
@@ -404,18 +463,18 @@ export const FEATURE_FLAG_LABELS: Record<string, { title: BiText; effect: BiText
       hi: "अभिभावक सीधे स्कूल बैंक खाते में भुगतान करते हैं और स्टाफ़ जाँच के बाद रसीद देता है।",
     },
   },
-  external_ai_enabled: {
-    title: { en: "External AI assistant services", hi: "बाहरी एआई सहायक सेवाएँ" },
+  external_ai_disabled: {
+    title: { en: "External AI services disabled", hi: "बाहरी एआई सेवाएँ बंद" },
     effect: {
-      en: "Kept turned off so student data is never sent to outside AI providers.",
-      hi: "बंद रखा गया है ताकि छात्र जानकारी किसी बाहरी एआई सेवा को न जाए।",
+      en: "Kept enabled so student data is never sent to outside AI providers.",
+      hi: "चालू रखा गया है ताकि छात्र जानकारी किसी बाहरी एआई सेवा को न जाए।",
     },
   },
-  public_signup_enabled: {
-    title: { en: "Open public account signup", hi: "खुला सार्वजनिक खाता पंजीकरण" },
+  public_self_signup_disabled: {
+    title: { en: "Public account self-signup disabled", hi: "खुला सार्वजनिक खाता पंजीकरण बंद" },
     effect: {
-      en: "Kept turned off so only school-invited accounts can sign in.",
-      hi: "बंद रखा गया है ताकि केवल स्कूल द्वारा आमंत्रित खाते ही साइन इन कर सकें।",
+      en: "Kept enabled so only school-invited accounts can sign in.",
+      hi: "चालू रखा गया है ताकि केवल स्कूल द्वारा आमंत्रित खाते ही साइन इन कर सकें।",
     },
   },
   multi_school_enabled: {
@@ -446,6 +505,58 @@ export const FEATURE_FLAG_LABELS: Record<string, { title: BiText; effect: BiText
       en: "Email and WhatsApp are turned off for testing.",
       hi: "परीक्षण के लिए ईमेल और व्हाट्सएप बंद हैं।",
     },
+  },
+  front_office_enabled: {
+    title: { en: "Front office & gate security", hi: "फ़्रंट डेस्क व गेट सुरक्षा" },
+    effect: { en: "Visitor check-in, badges, host approval, and restricted pickup verification.", hi: "आगंतुक चेक-इन, बैज, होस्ट मंज़ूरी व पिकअप सत्यापन।" },
+  },
+  hr_enabled: {
+    title: { en: "HR & staff attendance", hi: "मानव संसाधन व स्टाफ़ उपस्थिति" },
+    effect: { en: "Employee records, documents, shifts, leave, and exit checklists.", hi: "कर्मचारी रिकॉर्ड, दस्तावेज़, शिफ़्ट, अवकाश व निकास सूची।" },
+  },
+  payroll_enabled: {
+    title: { en: "Payroll & payslips", hi: "वेतन व पेस्लिप" },
+    effect: { en: "Draft runs, independent review, locked slips, and test-only export.", hi: "वेतन ड्राफ़्ट, समीक्षा, लॉक पेस्लिप व परीक्षण निर्यात।" },
+  },
+  library_enabled: {
+    title: { en: "Library", hi: "पुस्तकालय" },
+    effect: { en: "Catalogue, barcodes, issues, holds, returns, and stocktake.", hi: "कैटलॉग, बारकोड, जारी, आरक्षण, वापसी व स्टॉक जाँच।" },
+  },
+  transport_enabled: {
+    title: { en: "Transport", hi: "परिवहन" },
+    effect: { en: "Vehicles, routes, capacity assignments, and trip rosters.", hi: "वाहन, रूट, क्षमता आवंटन व यात्रा सूची।" },
+  },
+  transport_location_enabled: {
+    title: { en: "Optional trip-only vehicle location", hi: "वैकल्पिक यात्रा वाहन लोकेशन" },
+    effect: { en: "Kept OFF by default until separate consent and approval.", hi: "अलग सहमति व मंज़ूरी तक बंद।" },
+  },
+  inventory_enabled: {
+    title: { en: "Inventory, purchasing & assets", hi: "इन्वेंटरी, ख़रीद व संपत्ति" },
+    effect: { en: "Stock movement ledger, requisitions, purchase orders, receipts, and store.", hi: "स्टॉक लेज़र, माँग, ख़रीद ऑर्डर, प्राप्ति व स्टोर।" },
+  },
+  hostel_enabled: {
+    title: { en: "Optional hostel module", hi: "वैकल्पिक छात्रावास मॉड्यूल" },
+    effect: { en: "Kept OFF until the school confirms hostel operations.", hi: "स्कूल पुष्टि तक बंद।" },
+  },
+  health_enabled: {
+    title: { en: "Restricted health desk", hi: "सीमित स्वास्थ्य डेस्क" },
+    effect: { en: "Separate nurse records and approved emergency instructions.", hi: "अलग नर्स रिकॉर्ड व आपातकालीन निर्देश।" },
+  },
+  counselling_enabled: {
+    title: { en: "Restricted counselling desk", hi: "सीमित परामर्श डेस्क" },
+    effect: { en: "Private counsellor notes excluded from general analytics.", hi: "निजी परामर्श नोट, सामान्य विश्लेषण से बाहर।" },
+  },
+  certificates_enabled: {
+    title: { en: "Certificates & verification", hi: "प्रमाणपत्र व सत्यापन" },
+    effect: { en: "Templates, serial allocation, PDFs, revocation, and opaque QR verification.", hi: "टेम्पलेट, क्रमांक, PDF, रद्दीकरण व QR सत्यापन।" },
+  },
+  activities_enabled: {
+    title: { en: "Clubs, events & alumni", hi: "क्लब, कार्यक्रम व पूर्व छात्र" },
+    effect: { en: "Clubs, waitlists, attendance, consent checks, and alumni directory.", hi: "क्लब, प्रतीक्षा सूची, उपस्थिति व पूर्व छात्र निर्देशिका।" },
+  },
+  complaints_enabled: {
+    title: { en: "Complaints & confidential escalation", hi: "शिकायत व गोपनीय एस्केलेशन" },
+    effect: { en: "Restricted assignment, escalation, appeals, and feedback.", hi: "सीमित आवंटन, एस्केलेशन, अपील व फ़ीडबैक।" },
   },
 };
 

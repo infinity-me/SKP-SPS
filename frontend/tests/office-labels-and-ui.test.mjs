@@ -17,7 +17,7 @@ import {
 
 const { ROLE_CATALOG, PERMISSION_CATALOG } = permsMod;
 
-test("all 22 roles have plain-language English & Hindi names and summaries (no raw codes)", () => {
+test("all 24 roles have plain-language English & Hindi names and summaries (no raw codes)", () => {
   for (const role of ROLE_CATALOG) {
     const entry = ROLE_LABELS[role.code];
     assert.ok(entry, `Missing ROLE_LABELS entry for ${role.code}`);
@@ -27,8 +27,8 @@ test("all 22 roles have plain-language English & Hindi names and summaries (no r
   }
 });
 
-test("all 72 permissions have plain-language English & Hindi labels grouped by task", () => {
-  assert.equal(PERMISSION_CATALOG.length, 72);
+test("all 117 permissions have plain-language English & Hindi labels grouped by task", () => {
+  assert.equal(PERMISSION_CATALOG.length, 117);
   for (const perm of PERMISSION_CATALOG) {
     const entry = PERMISSION_LABELS[perm.code];
     assert.ok(entry, `Missing PERMISSION_LABELS entry for ${perm.code}`);
@@ -37,8 +37,28 @@ test("all 72 permissions have plain-language English & Hindi labels grouped by t
   }
 });
 
-test("all 6 feature flags and 8 import outcomes have plain-language labels", () => {
-  for (const key of ["manual_payments_only", "external_ai_enabled", "public_signup_enabled", "multi_school_enabled", "smtp_enabled", "whatsapp_enabled"]) {
+test("all 19 feature flags and 8 import outcomes have plain-language labels", () => {
+  for (const key of [
+    "manual_payments_only",
+    "external_ai_disabled",
+    "public_self_signup_disabled",
+    "multi_school_enabled",
+    "smtp_enabled",
+    "whatsapp_enabled",
+    "front_office_enabled",
+    "hr_enabled",
+    "payroll_enabled",
+    "library_enabled",
+    "transport_enabled",
+    "transport_location_enabled",
+    "inventory_enabled",
+    "hostel_enabled",
+    "health_enabled",
+    "counselling_enabled",
+    "certificates_enabled",
+    "activities_enabled",
+    "complaints_enabled",
+  ]) {
     assert.ok(FEATURE_FLAG_LABELS[key], `Missing flag label: ${key}`);
   }
   for (const label of ["CREATE", "LINK", "UPDATE", "UNCHANGED", "DUPLICATE", "CONFLICT", "REJECT", "EXCLUDED"]) {

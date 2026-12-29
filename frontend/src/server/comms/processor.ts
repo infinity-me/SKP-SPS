@@ -11,11 +11,13 @@ export interface ProcessOutboxOptions {
   leaseSeconds?: number;
   now?: Date;
   emailAdapter?: EmailTransportAdapter | null;
-  whatsappSender?: ((msg: { destinationHash: string | null; text: string; templateName: string | null; category: string }) => Promise<{ status: "accepted" | "retryable_failure" | "unconfirmed_outcome" | "permanent_failure"; providerMessageId?: string; errorCode?: string }>) | null;
+  whatsappSender?: ((msg: { destinationHash: string | null; recipientPhoneE164?: string | null; text: string; templateName: string | null; category: string }) => Promise<{ status: "accepted" | "retryable_failure" | "unconfirmed_outcome" | "permanent_failure"; providerMessageId?: string; errorCode?: string }>) | null;
   /** Test-only flag used strictly inside isolated CI to prove activation boundary blocks pre_activation rows! */
   isolatedSimulateChannelEnabled?: boolean;
-  /** Test-only recipient email resolver for local SMTP sink tests. */
-  resolveEmail?: (recipientProfileId: string) => Promise<string | null>;
+  /** Authorised contact email resolver (never falls back to unverified raw hash). */
+  resolveEmail?: (recipientProfileId: string, expectedHash?: string | null) => Promise<string | null>;
+  /** Authorised WhatsApp phone resolver (re-verifies suppression & latest consent). */
+  resolveWhatsappPhone?: (recipientProfileId: string, expectedHash?: string | null) => Promise<string | null>;
 }
 
 /**
@@ -186,9 +188,9 @@ export async function processOutboxBatch(admin: AnyDb, opts: ProcessOutboxOption
       continue;
     }
 
-    // 6. Execute approved adapter (email recording/sink OR WhatsApp stub)
+    // 6. Execute approved adapter (email recording/sink OR official WhatsApp sender)
     if (job.channel === "email" && opts.emailAdapter && opts.resolveEmail) {
-      const recipientEmail = await opts.resolveEmail(job.recipient_id);
+      const recipientEmail = await opts.resolveEmail(job.recipient_id, job.destination_hash);
       if (!recipientEmail) {
         const res = await admin.rpc("comms_complete_outbox_attempt", {
           p_school_id: opts.schoolId,
@@ -241,9 +243,26 @@ export async function processOutboxBatch(admin: AnyDb, opts: ProcessOutboxOption
     }
 
     if (job.channel === "whatsapp" && opts.whatsappSender) {
+      const recipientPhoneE164 = opts.resolveWhatsappPhone
+        ? await opts.resolveWhatsappPhone(job.recipient_id, job.destination_hash)
+        : null;
+      if (opts.resolveWhatsappPhone && !recipientPhoneE164) {
+        const res = await admin.rpc("comms_complete_outbox_attempt", {
+          p_school_id: opts.schoolId,
+          p_outbox_id: job.id,
+          p_lease_token: job.lease_token,
+          p_worker_id: opts.workerId,
+          p_outcome: "suppressed",
+          p_error_code: "CONTACT_UNVERIFIED_OR_OPTED_OUT",
+        });
+        if (!res.data?.accepted) summary.staleRejected++;
+        else summary.suppressed++;
+        continue;
+      }
       summary.networkAttempts++;
       const waRes = await opts.whatsappSender({
         destinationHash: job.destination_hash,
+        recipientPhoneE164,
         text: String(job.payload?.body || "Please sign in to the SKP portal."),
         templateName: job.payload?.templateName ? String(job.payload.templateName) : null,
         category: job.category,

@@ -98,7 +98,11 @@ export async function PATCH(request: NextRequest) {
   if (!admin) return safeJsonResponse({ success: false, message: "Store service unavailable." }, 503);
   const schoolId = identity.memberships[0]?.schoolId || (await resolvePrimarySchoolId(admin));
   const { data: ord } = await admin.from("store_orders").select("id, profile_id").eq("id", body.orderId).eq("school_id", schoolId).maybeSingle();
-  const canManage = identity.memberships.some((m) => m.roleCode === "admin" || m.roleCode === "principal");
+  const canManage = identity.memberships.some(
+    (m) =>
+      m.schoolId === schoolId &&
+      (m.permissionCodes.includes("store.manage") || m.permissionCodes.includes("inventory.move"))
+  );
   if (!ord || (ord.profile_id !== identity.profile.id && !canManage)) {
     return safeJsonResponse({ success: false, message: "Order not found." }, 404);
   }

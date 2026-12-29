@@ -16,7 +16,7 @@ The Prisma datasource declares both:
 - `url = env("DATABASE_URL")` (pooled / runtime connection)
 - `directUrl = env("DIRECT_URL")` (direct connection for migrations)
 
-> **Warning:** Both [`backend/create-admin.js`](../backend/create-admin.js), [`backend/scripts/addAdmin.js`](../backend/scripts/addAdmin.js), and [`backend/scratch/seedBotRules.js`](../backend/scratch/seedBotRules.js) instantiate a raw `new PrismaClient()` **without** the Neon adapter. They work against a standard TCP Postgres connection, but may fail on networks that block ports `5432`/`6543`.
+> **Warning:** Legacy Prisma bootstrap scripts (`backend/scripts/addAdmin.js`, `backend/scratch/seedBotRules.js`) are retired for SKP School OS 2.0 (`backend/create-admin.js` was removed in Phase 7 C1). Provision administrators explicitly via [`tools/bootstrap/provision-first-admin.mjs`](../tools/bootstrap/provision-first-admin.mjs) per [`docs/operations/admin-provisioning.md`](operations/admin-provisioning.md).
 
 ## Entity-Relationship Diagram (Core Academic Models)
 

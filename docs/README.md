@@ -15,7 +15,7 @@ This repository is a multi-app web platform consisting of **three runnable JavaS
 | **SKP School Suite** | [`student-fee-app/`](../student-fee-app) | Next.js 16.2, React 19, Custom CSS, TypeScript | `3001`\* | Standalone staff operations dashboard (fees, students, imports, printables, exams) |
 | **Legacy Export Tool** | [`export-vidyaone-students.ps1`](../export-vidyaone-students.ps1) | PowerShell + `System.Data.SqlClient` | — | Extracts active student records from VIDYAOne SQL Server LocalDB to CSV |
 
-\* `student-fee-app` uses `next dev` (default `3000`); project scripts (`export-vidyaone-students.ps1`, `backend/create-admin.js`) expect it on port `3001` alongside `frontend`.
+\* `student-fee-app` uses `next dev` (default `3000`); `export-vidyaone-students.ps1` expects it on port `3001` alongside `frontend`. For administrator provisioning in SKP School OS 2.0, use [`tools/bootstrap/provision-first-admin.mjs`](../tools/bootstrap/provision-first-admin.mjs) and [`docs/operations/admin-provisioning.md`](operations/admin-provisioning.md).
 
 ## Reading Guide by Role
 

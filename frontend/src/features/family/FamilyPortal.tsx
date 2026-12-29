@@ -19,6 +19,7 @@ import {
   CheckCheck,
   Bell,
 } from "lucide-react";
+import FamilyDepartmentsCard from "./FamilyDepartmentsCard";
 
 type TabId = "home" | "academics" | "tasks" | "fees" | "help";
 const VALID_TABS: readonly TabId[] = ["home", "academics", "tasks", "fees", "help"];
@@ -739,6 +740,11 @@ export default function FamilyPortal({ mode }: { mode: "student" | "guardian" })
                     </button>
                   </div>
                 )}
+
+                <FamilyDepartmentsCard
+                  childId={mode === "guardian" ? selectedChildId : null}
+                  lang={locale}
+                />
               </div>
             )}
 

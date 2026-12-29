@@ -14,8 +14,8 @@ const {
   SEPARATION_OF_DUTIES_PAIRS,
 } = perms;
 
-test("all 22 role codes exist with valid permission mappings and match frontend catalog", () => {
-  assert.equal(ROLE_CATALOG.length, 22);
+test("all 24 role codes exist with valid permission mappings and match frontend catalog", () => {
+  assert.equal(ROLE_CATALOG.length, 24);
   assert.deepEqual(
     [...ALL_ROLE_CODES].sort(),
     ROLE_CATALOG.map((r) => r.code).sort(),
@@ -114,7 +114,7 @@ test("institution bootstrap dry-run emits exact confirmed data and zero fake row
   assert.equal(parsed.institution.phone, null);
   assert.equal(parsed.institution.email, null);
   assert.equal(parsed.institution.principal_name, null);
-  assert.equal(parsed.counts.roles, 22);
+  assert.equal(parsed.counts.roles, 24);
   assert.equal(parsed.counts.fake_students_teachers_or_finance_rows, 0);
 
   // SQL emission must be idempotent (ON CONFLICT DO NOTHING)

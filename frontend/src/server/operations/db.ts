@@ -1,0 +1,178 @@
+import type { NextRequest } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import contracts from "../../../../packages/contracts/src/index.js";
+import { createPhase3AdminClient } from "@/lib/phase3/server-db";
+import { privateJson, requireAdminApi } from "@/lib/auth/admin-guard";
+import { requireFamilyApi } from "@/server/academics/db";
+
+const { errorEnvelope } = contracts;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyDb = SupabaseClient<any>;
+
+export function getOpsAdminClient(): AnyDb | null {
+  const c = createPhase3AdminClient();
+  return c ? (c as unknown as AnyDb) : null;
+}
+
+export async function requireOpsStaffApi(
+  request: NextRequest,
+  allowedPerms: string[],
+  opts: { requireAal2?: boolean; featureFlagKey?: string; allowSetupWhenFlagOff?: boolean } = {}
+) {
+  const isWrite = request.method !== "GET" && request.method !== "HEAD";
+  const guard = await requireAdminApi(request, allowedPerms, {
+    requireAal2: opts.requireAal2 ?? false,
+    checkCsrf: isWrite,
+  });
+  if (!guard.ok) return guard;
+  const schoolId = guard.schoolId;
+  if (!schoolId || !guard.identity.profile) {
+    return {
+      ok: false as const,
+      response: privateJson(
+        errorEnvelope({ code: "NO_SCHOOL_MEMBERSHIP", message: "No active school membership found.", requestId: guard.requestId }),
+        403,
+        guard.requestId,
+        guard.routeCtx
+      ),
+    };
+  }
+
+  // Optional department feature-flag gate (strictly enforced server-side!)
+  if (opts.featureFlagKey && !opts.allowSetupWhenFlagOff) {
+    const admin = getOpsAdminClient();
+    if (admin) {
+      const enabled = await isDepartmentEnabled(admin, schoolId, opts.featureFlagKey);
+      if (!enabled) {
+        return {
+          ok: false as const,
+          response: privateJson(
+            errorEnvelope({
+              code: "DEPARTMENT_DISABLED",
+              message: "This department module is currently turned off for this school.",
+              requestId: guard.requestId,
+            }),
+            403,
+            guard.requestId,
+            guard.routeCtx
+          ),
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true as const,
+    routeCtx: guard.routeCtx,
+    identity: guard.identity,
+    requestId: guard.requestId,
+    schoolId,
+    profileId: guard.identity.profile.id,
+    hasPerm: (perm: string) =>
+      guard.identity.memberships.some((m) => m.schoolId === schoolId && m.permissionCodes.includes(perm)),
+    hasRole: (roleCode: string) =>
+      guard.identity.memberships.some((m) => m.schoolId === schoolId && m.roleCode === roleCode),
+    branchIds: guard.identity.memberships
+      .filter((m) => m.schoolId === schoolId)
+      .map((m) => m.branchId)
+      .filter((b): b is string => Boolean(b)),
+  };
+}
+
+export async function isDepartmentEnabled(admin: AnyDb, schoolId: string, flagKey: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from("feature_flags")
+    .select("enabled")
+    .eq("school_id", schoolId)
+    .eq("key", flagKey)
+    .maybeSingle();
+  if (error || !data) return false;
+  return Boolean(data.enabled);
+}
+
+export async function writeRestrictedAccessLog(
+  admin: AnyDb,
+  params: {
+    schoolId: string;
+    domain: "health" | "counselling" | "payroll" | "pickup" | "complaint";
+    recordId: string;
+    actorProfileId: string;
+    action: "view" | "create" | "update" | "print" | "download" | "emergency_view";
+    purpose: string;
+  }
+) {
+  await admin.from("restricted_access_logs").insert({
+    school_id: params.schoolId,
+    domain: params.domain,
+    record_id: params.recordId,
+    actor_profile_id: params.actorProfileId,
+    access_action: params.action,
+    purpose: params.purpose.slice(0, 200),
+  });
+}
+
+export async function writeAuditEvent(
+  admin: AnyDb,
+  params: {
+    schoolId: string;
+    actorProfileId: string;
+    action: string;
+    entityType: string;
+    entityId?: string | null;
+    details?: Record<string, unknown>;
+  }
+) {
+  // Never store raw notes, passwords, UTRs, tokens, or private clinical content in audit events.
+  await admin.schema("app_private").from("audit_events").insert({
+    school_id: params.schoolId,
+    actor_profile_id: params.actorProfileId,
+    action: params.action,
+    entity_type: params.entityType,
+    entity_id: params.entityId ?? null,
+    details: params.details ?? {},
+  });
+}
+
+export async function sha256HexServer(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function mapOpsError(err: unknown): { status: number; code: string; message: string } {
+  const msg = String((err as { message?: string })?.message ?? err ?? "");
+  const code = String((err as { code?: string })?.code ?? "");
+  if (code === "23505") return { status: 409, code: "DUPLICATE_RECORD", message: "This record already exists." };
+  if (code === "23514" || msg.includes("maker_checker")) {
+    return { status: 403, code: "POLICY_OR_SOD_VIOLATION", message: "Action violates policy or separation of duties." };
+  }
+  if (code === "42501") return { status: 403, code: "FORBIDDEN", message: "You do not have permission for this action." };
+  return { status: 400, code: "OPERATION_FAILED", message: "Could not save this record. Check the fields and try again." };
+}
+
+export async function fetchAllPaged<T>(
+  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
+  pageSize = 1000,
+  maxPages = 20
+): Promise<{ rows: T[]; error: string | null; truncated: boolean }> {
+  const rows: T[] = [];
+  for (let p = 0; p < maxPages; p++) {
+    const from = p * pageSize;
+    const to = from + pageSize - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) return { rows: [], error: error.message || "QUERY_FAILED", truncated: false };
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < pageSize) return { rows, error: null, truncated: false };
+  }
+  return { rows, error: null, truncated: true };
+}
+
+export function makeDeptRef(prefix: string): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return `${prefix}-${hex}`;
+}
+
+export { requireFamilyApi };

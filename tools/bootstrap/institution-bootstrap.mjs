@@ -9,9 +9,9 @@ const require = createRequire(import.meta.url);
  *
  * - Strictly separate from synthetic `supabase/seed.sql`!
  * - Default mode is `--dry-run`: writes ZERO database changes and prints exact records.
- * - Verifies exact expected total: 291 configuration records
- *   (1 school + 1 branch + 1 private settings + 1 public draft + 22 roles + 72 permissions
- *    + 183 role_permissions + 4 notification defaults + 6 feature flags = 291).
+ * - Verifies exact expected total: 471 configuration records
+ *   (1 school + 1 branch + 1 private settings + 1 public draft + 24 roles + 117 permissions
+ *    + 303 role_permissions + 4 notification defaults + 19 feature flags = 471).
  * - Supports `--compare-file=<snapshot.json>` to detect existing matching records,
  *   conflicting configuration, partial prior applications, and permission drift
  *   instead of blindly relying on `ON CONFLICT DO NOTHING`.
@@ -29,7 +29,7 @@ const {
   ROLE_PERMISSIONS,
 } = require('../../packages/domain/src/permissions.js');
 
-const EXPECTED_TOTAL_RECORDS = 291;
+const EXPECTED_TOTAL_RECORDS = 471;
 
 const CONFIRMED_INSTITUTION = Object.freeze({
   slug: 'skp-sainik-public-school',
@@ -70,6 +70,20 @@ const DEFAULT_FEATURE_FLAGS = Object.freeze([
   { key: 'multi_school_enabled', enabled: false, description: 'Multi-school SaaS mode disabled (21-SUPER-ADMIN.md).' },
   { key: 'smtp_enabled', enabled: false, description: 'Outbound transactional SMTP disabled until owner configures & approves.' },
   { key: 'whatsapp_enabled', enabled: false, description: 'Official WhatsApp Business Platform adapter disabled until owner approves.' },
+  // Phase 7 department activation flags (ALL default OFF for families/public until owner confirms service!)
+  { key: 'front_office_enabled', enabled: false, description: 'Front office visitor badges and gate pickup verification module.' },
+  { key: 'hr_enabled', enabled: false, description: 'HR employee master, staff attendance, leave and exit module.' },
+  { key: 'payroll_enabled', enabled: false, description: 'Payroll calculation, review, locked slips and test-format export (no real bank disbursement).' },
+  { key: 'library_enabled', enabled: false, description: 'Library catalogue, physical copies, loans, holds and stocktake.' },
+  { key: 'transport_enabled', enabled: false, description: 'Transport fleet, routes, capacity assignments and trip rosters.' },
+  { key: 'transport_location_enabled', enabled: false, description: 'Optional consented trip-only vehicle location (strictly OFF by default).' },
+  { key: 'inventory_enabled', enabled: false, description: 'Inventory ledger, purchasing workflow, assets and stationery integration.' },
+  { key: 'hostel_enabled', enabled: false, description: 'Optional hostel rooms, beds, roll calls and leave passes (strictly OFF by default).' },
+  { key: 'health_enabled', enabled: false, description: 'Restricted nurse visit records and emergency contact care.' },
+  { key: 'counselling_enabled', enabled: false, description: 'Strictly isolated counselling records excluded from general analytics.' },
+  { key: 'certificates_enabled', enabled: false, description: 'Versioned certificate requests, serials, PDFs and minimal public QR check.' },
+  { key: 'activities_enabled', enabled: false, description: 'Clubs, events, waitlists, attendance and consent-gated alumni directory.' },
+  { key: 'complaints_enabled', enabled: false, description: 'Confidential complaints routing, escalation, appeals and feedback.' },
 ]);
 
 const DEFAULT_NOTIFICATION_PREFERENCES = Object.freeze([

@@ -266,6 +266,45 @@ try {
     await page.screenshot({ path: path.join(OUT_DIR, "u3-student-academics-768.png"), fullPage: true });
     await ctx.close();
   });
+
+  // 6. Phase 7 D31 + C4: Principal /management dashboard, Department Controls, Front Office & public verify-certificate
+  await step("P7 D31 Management overview & public verify-certificate (1440px & 390px)", async () => {
+    const principalUser = await seedBrowserUser({ schoolId, roleCode: "principal", displayName: "Browser Principal", mfa: true });
+    const adminUser = await seedBrowserUser({ schoolId, roleCode: "admin", displayName: "Browser Admin", mfa: true });
+
+    const pCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pPage = await pCtx.newPage();
+    await loginInBrowser(pPage, principalUser);
+    await pPage.goto(`${APP_URL}/management`, { waitUntil: "networkidle" });
+    const mgmtText = await pPage.locator("body").innerText();
+    assert.ok(mgmtText.includes("What Needs a Decision Today"), "Missing P7-M management heading");
+    assert.ok(!mgmtText.includes("JSON.stringify") && !mgmtText.includes('{"'), "Raw JSON leaked on /management");
+    await pPage.screenshot({ path: path.join(OUT_DIR, "p7m-management-1440.png"), fullPage: true });
+    // Principal MUST be denied restricted health desk!
+    await pPage.goto(`${APP_URL}/staff/health`, { waitUntil: "networkidle" });
+    const healthDeny = await pPage.locator("body").innerText();
+    assert.ok(/restricted|permission/i.test(healthDeny), "Principal should see restricted error on /staff/health");
+    await pCtx.close();
+
+    const aCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const aPage = await aCtx.newPage();
+    await loginInBrowser(aPage, adminUser);
+    await aPage.goto(`${APP_URL}/staff/departments`, { waitUntil: "networkidle" });
+    await aPage.screenshot({ path: path.join(OUT_DIR, "p7a-department-controls-1440.png"), fullPage: true });
+    await aCtx.close();
+
+    // Public certificate verify (zero identity leak on invalid/unknown code)
+    const vCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const vPage = await vCtx.newPage();
+    await vPage.goto(`${APP_URL}/verify-certificate`, { waitUntil: "networkidle" });
+    await vPage.fill("input", "a".repeat(48));
+    await vPage.click('button[type="submit"]');
+    await vPage.waitForTimeout(500);
+    const vText = await vPage.locator("body").innerText();
+    assert.ok(/not found/i.test(vText), "Expected Not found status for unknown code");
+    await vPage.screenshot({ path: path.join(OUT_DIR, "p7j-verify-cert-390.png") });
+    await vCtx.close();
+  });
 } finally {
   await browser.close();
 }

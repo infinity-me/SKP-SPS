@@ -7,7 +7,7 @@
 - **Framework:** Next.js **16.2.6** (Turbopack root configured in `next.config.ts`), React **19.2.4**, TypeScript **5**
 - **Styling:** Custom CSS (`app/globals.css`, `app/page.module.css`) — no Tailwind CSS
 - **Data & UI:** Axios **1.16**, Lucide React **1.16**, Recharts **3.8**, `date-fns` **4.2**, `react-hot-toast` **2.6**
-- **Default Local Port Convention:** Expected on **`http://localhost:3001`** (referenced by `export-vidyaone-students.ps1` and `backend/create-admin.js`).
+- **Default Local Port Convention:** Expected on **`http://localhost:3001`** (referenced by `export-vidyaone-students.ps1`).
 
 ## Auth & Session Handling
 

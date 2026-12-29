@@ -26,6 +26,8 @@ export const ALL_ROLE_CODES = [
   "guard",
   "cms_editor",
   "cms_publisher",
+  "storekeeper",
+  "procurement_officer",
 ] as const;
 
 export type RoleCode = (typeof ALL_ROLE_CODES)[number];
@@ -67,6 +69,8 @@ export const STAFF_ROLE_SET: ReadonlySet<string> = new Set([
   "guard",
   "cms_editor",
   "cms_publisher",
+  "storekeeper",
+  "procurement_officer",
 ]);
 
 export interface RoleGrantSummary {
@@ -119,7 +123,9 @@ export function resolveDashboardRoute(roles: string[]): {
     set.has("counsellor") ||
     set.has("warden") ||
     set.has("driver") ||
-    set.has("guard")
+    set.has("guard") ||
+    set.has("storekeeper") ||
+    set.has("procurement_officer")
   ) {
     return { currentRoute: "/dashboard", targetRoute: "/staff" };
   }

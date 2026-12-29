@@ -85,7 +85,7 @@ NEXT_PUBLIC_APP_NAME=SKP School Suite
 NEXT_PUBLIC_APP_VERSION=1.0.0
 ```
 
-Start on port **`3001`** to avoid colliding with `frontend/` on `3000` (matches `export-vidyaone-students.ps1` and `backend/create-admin.js`):
+Start on port **`3001`** to avoid colliding with `frontend/` on `3000` (matches `export-vidyaone-students.ps1`):
 
 ```bash
 npm run dev -- -p 3001
@@ -129,12 +129,13 @@ npm run dev -- -p 3001
 
 ## Bootstrapping an Admin Account & Seed Data
 
-Three mechanisms exist — **change any default password immediately after first login**:
+For **SKP School OS 2.0**, use **only** the verified explicit Supabase provisioning flow documented in [`docs/operations/admin-provisioning.md`](operations/admin-provisioning.md):
 
-1. **`GET http://localhost:5000/api/init`** — Seeds one default admin (`admin@school.com`) **only** when the `User` table is empty.
-2. **`node backend/create-admin.js`** — Upserts an admin account (`admin@skpsainik.edu.in`). Uses raw `new PrismaClient()` without the Neon adapter.
-3. **`node backend/scripts/addAdmin.js`** — Alternate script creating a user with `email: "admin"`. Uses raw `new PrismaClient()` without the Neon adapter.
-4. **`node backend/scratch/seedBotRules.js`** — Inserts 5 sample chatbot override rules (uniform, timings, hostel, NCC, vacation). Also uses raw `new PrismaClient()`.
+```bash
+node tools/bootstrap/provision-first-admin.mjs --help
+```
+
+*(The legacy `backend/create-admin.js` hardcoded-password script was removed in Phase 7 C1. Legacy `GET /api/init` is containment-blocked (`403`), and `backend/scripts/addAdmin.js` / `backend/scratch/seedBotRules.js` are retained only as retired legacy artifacts — do not run them against SKP School OS 2.0.)*
 
 ### Checking Groq Connectivity
 
