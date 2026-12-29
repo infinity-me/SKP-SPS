@@ -180,7 +180,7 @@ const { data: s2 } = await admin.from("schools").insert({ name: "SKP P5 Other", 
 const schoolId = s1.id;
 await admin.from("school_settings_public").insert({
   school_id: schoolId, school_name: "SKP P5 Synthetic School", short_name: "SKP5",
-  village: "Manihari", road: "Deoria Road", block_city: "Salempur", district: "Deoria", state: "Uttar Pradesh", pin_code: "274509", status: "published",
+  village: "Manihari", road: "Deoria Road", block_city: "Salempur", district: "Deoria", state: "Uttar Pradesh", pin_code: "274509", status: "draft",
 });
 
 const adminUser = await createUser({ schoolId, roleCodes: ["admin"], displayName: "P5 Admin", mfa: true });
