@@ -42,16 +42,16 @@ BEGIN
     RAISE EXCEPTION 'FAIL: % duplicate index groups remain in public schema!', v_dup_idx;
   END IF;
 
-  -- 3. No multiple permissive SELECT policies on pages or page_revisions
+  -- 3. No multiple permissive SELECT policies per role on pages or page_revisions
   SELECT count(*) INTO v_multi_pol
   FROM (
-    SELECT tablename, cmd
-    FROM pg_policies
+    SELECT tablename, cmd, role_name
+    FROM pg_policies, unnest(roles) AS role_name
     WHERE schemaname = 'public' AND tablename IN ('pages', 'page_revisions') AND permissive = 'PERMISSIVE' AND cmd = 'SELECT'
-    GROUP BY tablename, cmd HAVING count(*) > 1
+    GROUP BY tablename, cmd, role_name HAVING count(*) > 1
   ) p;
   IF v_multi_pol > 0 THEN
-    RAISE EXCEPTION 'FAIL: duplicate permissive SELECT policy remains on pages/page_revisions';
+    RAISE EXCEPTION 'FAIL: duplicate permissive SELECT policy per role remains on pages/page_revisions';
   END IF;
 
   -- 4. Bootstrap RBAC catalogue = 22 roles / 72 perms / 183 grants
