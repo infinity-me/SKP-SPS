@@ -269,7 +269,7 @@ await scenario("P81-01 Exact ₹650 fee ledger parity & 1,105-row late allocatio
   const { data: debtor, error: de } = await admin.from("debtor_accounts").insert({ school_id: schoolId, student_id: stuA.id, status: "active" }).select("id").single();
   assert.ifError(de);
   const { data: inv, error: ie } = await admin.from("invoices").insert({
-    school_id: schoolId, debtor_id: debtor.id, billing_key: `P81-650-${crypto.randomUUID().slice(0, 6)}`,
+    school_id: schoolId, academic_year_id: ay.id, debtor_id: debtor.id, billing_key: `P81-650-${crypto.randomUUID().slice(0, 6)}`,
     due_date: "2026-07-01", total_paise: 150000, concession_paise: 10000, state: "partial", source_type: "manual",
   }).select("id").single();
   assert.ifError(ie);
@@ -314,7 +314,7 @@ await scenario("P81-01 Exact ₹650 fee ledger parity & 1,105-row late allocatio
 
   // Add 1,105 zero-balance extra rows? Even better: 1,105 ₹1.00 open invoices + 1 late ₹0.50 allocation -> 110450 paise!
   const batch = Array.from({ length: 1105 }, (_, idx) => ({
-    school_id: schoolId, debtor_id: debtor.id, billing_key: `P81S-${idx}-${crypto.randomUUID().slice(0, 4)}`,
+    school_id: schoolId, academic_year_id: ay.id, debtor_id: debtor.id, billing_key: `P81S-${idx}-${crypto.randomUUID().slice(0, 4)}`,
     due_date: "2026-08-01", total_paise: 100, concession_paise: 0, state: "open", source_type: "manual",
   }));
   const insertedIds = [];
