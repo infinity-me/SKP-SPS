@@ -56,16 +56,22 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     if (!certEnabled) {
       return privateJson(errorEnvelope({ code: "DEPARTMENT_DISABLED", message: "Certificates are not currently active for this school.", requestId }), 403, requestId, routeCtx);
     }
-    const { data: ownStu } = await admin
-      .from("students")
-      .select("id")
-      .eq("school_id", cert.school_id)
-      .eq("profile_id", identity.profile.id)
-      .eq("id", cert.student_id)
-      .maybeSingle();
+    const allowOwnStudent =
+      identity.authEntryMode === "student_id" || identity.authEntryMode === null;
+    const allowGuardianChildren =
+      identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+    const { data: ownStu } = allowOwnStudent
+      ? await admin
+          .from("students")
+          .select("id")
+          .eq("school_id", cert.school_id)
+          .eq("profile_id", identity.profile.id)
+          .eq("id", cert.student_id)
+          .maybeSingle()
+      : { data: null };
     if (ownStu) {
       isFamilyAllowed = true;
-    } else {
+    } else if (allowGuardianChildren) {
       const children = await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id);
       // P8-00.2: STRICT `certificates` scope — `academic` alone NEVER grants certificate PDF access!
       isFamilyAllowed = children.some(

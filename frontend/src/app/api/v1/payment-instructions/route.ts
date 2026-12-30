@@ -65,8 +65,14 @@ export async function POST(request: NextRequest) {
     return privateJson(errorEnvelope({ code: "VALIDATION_FAILED", message: "Select at least one valid fee item.", requestId }), 422, requestId, routeCtx);
   }
 
-  // Verify student self OR active guardian finance scope
-  const children = await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id);
+  // Verify student self (student_id session) OR active guardian finance scope (guardian_email session)
+  const allowGuardianChildren =
+    identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+  const allowOwnStudent =
+    identity.authEntryMode === "student_id" || identity.authEntryMode === null;
+  const children = allowGuardianChildren
+    ? await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id)
+    : [];
   const linkedChild = children.find(
     (c) => c.studentId === parsed.data.studentId && Array.isArray(c.scopes) && c.scopes.includes("finance")
   );
@@ -75,7 +81,7 @@ export async function POST(request: NextRequest) {
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Payment instruction service unavailable.", requestId }), 503, requestId, routeCtx);
 
   let schoolId: string | null = linkedChild?.schoolId ?? null;
-  if (!schoolId) {
+  if (!schoolId && allowOwnStudent) {
     const { data: own } = await admin
       .from("students")
       .select("id, school_id")

@@ -84,16 +84,24 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const allowGuardianChildren =
+    identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+  const allowOwnStudent =
+    identity.authEntryMode === "student_id" || identity.authEntryMode === null;
   const db = asFinanceClient(routeCtx.supabase);
-  const guardianChildren = await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id);
+  const guardianChildren = allowGuardianChildren
+    ? await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id)
+    : [];
   const financeChildren = guardianChildren.filter((c) => Array.isArray(c.scopes) && c.scopes.includes("finance"));
 
-  // Check if user also holds an own-student record
-  const { data: ownStudent } = await db
-    .from("students")
-    .select("id, school_id, full_name, admission_no, status")
-    .eq("profile_id", identity.profile.id)
-    .maybeSingle();
+  // Check if user also holds an own-student record (strictly gated by student_id entry mode!)
+  const { data: ownStudent } = allowOwnStudent
+    ? await db
+        .from("students")
+        .select("id, school_id, full_name, admission_no, status")
+        .eq("profile_id", identity.profile.id)
+        .maybeSingle()
+    : { data: null };
 
   const eligibleStudents: Array<{ studentId: string; schoolId: string; fullName: string; admissionNo: string; relationship: string }> = [];
   if (ownStudent) {

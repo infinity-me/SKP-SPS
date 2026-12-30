@@ -40,9 +40,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const items = identity.profile
-    ? await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id)
-    : [];
+  const allowGuardianChildren =
+    identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+  const items =
+    identity.profile && allowGuardianChildren
+      ? await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id)
+      : [];
 
   return routeCtx.applyCookies(
     NextResponse.json(

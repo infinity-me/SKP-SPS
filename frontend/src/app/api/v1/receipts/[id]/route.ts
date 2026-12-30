@@ -150,16 +150,22 @@ export async function GET(
     if (isFinanceStaff) {
       authorized = true;
     } else if (debtor?.student_id) {
-      const { data: own } = await admin
-        .from("students")
-        .select("id")
-        .eq("id", debtor.student_id)
-        .eq("school_id", receipt.school_id)
-        .eq("profile_id", identity.profile.id)
-        .maybeSingle();
+      const allowOwnStudent =
+        identity.authEntryMode === "student_id" || identity.authEntryMode === null;
+      const allowGuardianChildren =
+        identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+      const { data: own } = allowOwnStudent
+        ? await admin
+            .from("students")
+            .select("id")
+            .eq("id", debtor.student_id)
+            .eq("school_id", receipt.school_id)
+            .eq("profile_id", identity.profile.id)
+            .maybeSingle()
+        : { data: null };
       if (own) {
         authorized = true;
-      } else {
+      } else if (allowGuardianChildren) {
         const children = await resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id);
         authorized = children.some(
           (c) => c.studentId === debtor.student_id && c.schoolId === receipt.school_id && c.scopes.includes("finance")
