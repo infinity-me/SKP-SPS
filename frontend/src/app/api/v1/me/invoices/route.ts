@@ -265,7 +265,7 @@ export async function GET(request: NextRequest) {
       period_label: string | null;
       description: string | null;
     }>((from, to) =>
-      db
+      ledgerDb
         .from("invoices")
         .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description")
         .eq("school_id", selected.schoolId)
@@ -283,7 +283,7 @@ export async function GET(request: NextRequest) {
       posted_at: string | null;
       reference_masked: string | null;
     }>((from, to) =>
-      db
+      ledgerDb
         .from("payments")
         .select("id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked")
         .eq("school_id", selected.schoolId)
@@ -302,7 +302,7 @@ export async function GET(request: NextRequest) {
         .range(from, to)
     ),
     fetchPagedRows<{ id: string; instruction_ref: string; status: string; expires_at: string; amount_paise: number }>((from, to) =>
-      db
+      ledgerDb
         .from("payment_instructions")
         .select("id, instruction_ref, status, expires_at, amount_paise")
         .eq("school_id", selected.schoolId)
@@ -339,7 +339,7 @@ export async function GET(request: NextRequest) {
       ? fetchByIdsPaged<{ id: string; invoice_id: string; fee_head: string; description: string | null; amount_paise: number }>(
           invoiceIds,
           (chunk, from, to) =>
-            db
+            ledgerDb
               .from("invoice_lines")
               .select("id, invoice_id, fee_head, description, amount_paise")
               .eq("school_id", selected.schoolId)
@@ -350,7 +350,7 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ rows: [] as Array<{ id: string; invoice_id: string; fee_head: string; description: string | null; amount_paise: number }>, error: null }),
     invoiceIds.length > 0
       ? fetchByIdsPaged<{ invoice_id: string; amount_paise: number; payment_id: string }>(invoiceIds, (chunk, from, to) =>
-          db
+          ledgerDb
             .from("payment_allocations")
             .select("invoice_id, amount_paise, payment_id")
             .eq("school_id", selected.schoolId)
@@ -374,7 +374,7 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ rows: [] as Array<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>, error: null }),
     instrIds.length > 0
       ? fetchByIdsPaged<Record<string, unknown>>(instrIds, (chunk, from, to) =>
-          db
+          ledgerDb
             .from("payment_claims")
             .select("id, instruction_id, tracking_code, amount_paise, transfer_date, method, status, review_reason, clarification_note, created_at, version")
             .eq("school_id", selected.schoolId)
@@ -386,7 +386,7 @@ export async function GET(request: NextRequest) {
       : Promise.resolve({ rows: [] as Array<Record<string, unknown>>, error: null }),
     paymentIds.length > 0
       ? fetchByIdsPaged<Record<string, unknown>>(paymentIds, (chunk, from, to) =>
-          db
+          ledgerDb
             .from("receipts")
             .select("id, payment_id, series, serial, issued_at, snapshot")
             .eq("school_id", selected.schoolId)
