@@ -50,5 +50,5 @@ appId: in.skpsps.family.isolated
     id: "family-sign-out"
 - extendedWaitUntil:
     visible:
-      id: "family-login-submit"
+      id: "family-entry-guardian"
     timeout: 15000
