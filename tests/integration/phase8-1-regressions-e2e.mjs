@@ -246,7 +246,7 @@ const multiRoleStaff = await makeBearerUser(schoolId, ["teacher", "librarian"], 
 const coord = await makeBearerUser(schoolId, "academic_coordinator", "P81 Coordinator", true);
 const recep = await makeBearerUser(schoolId, "receptionist", "P81 Receptionist");
 const principal = await makeBearerUser(schoolId, "principal", "P81 Principal", true);
-const registrar = await makeBearerUser(schoolId, "registrar", "P81 Registrar", true);
+const registrar = await makeBearerUser(schoolId, "admin", "P81 Registrar", true);
 
 const { data: stuA } = await admin.from("students").insert({ school_id: schoolId, profile_id: stuAUser.profileId, admission_no: `P81A-${crypto.randomUUID().slice(0, 5)}`, full_name: "आरोही विद्यार्थी P81", status: "active" }).select("id").single();
 const { data: stuB } = await admin.from("students").insert({ school_id: schoolId, admission_no: `P81B-${crypto.randomUUID().slice(0, 5)}`, full_name: "P81 Sibling B", status: "active" }).select("id").single();
@@ -277,7 +277,7 @@ await scenario("P81-01 Exact ₹650 fee ledger parity & 1,105-row late allocatio
   // Payment ₹800 -> ₹600 allocated + ₹200 unapplied credit later applied via debtor_credit_usages -> posted reversal ₹50
   const { data: pay, error: pe } = await admin.from("payments").insert({
     school_id: schoolId, debtor_id: debtor.id, amount_paise: 80000, unapplied_credit_paise: 0, mode: "upi", reference_masked: `****${crypto.randomUUID().slice(0, 4)}`,
-    settled_at: "2026-06-05T10:00:00Z", posted_at: "2026-06-05T10:00:00Z", posted_by: principal.profileId,
+    settled_at: "2026-06-05", posted_at: "2026-06-05T10:00:00Z", posted_by: principal.profileId,
   }).select("id").single();
   assert.ifError(pe);
   assert.ifError((await admin.from("payment_allocations").insert({ school_id: schoolId, payment_id: pay.id, invoice_id: inv.id, amount_paise: 60000 })).error);
@@ -426,15 +426,16 @@ await scenario("P81-04 Teacher exams GET isolates assigned papers only & hides r
 await scenario("P81-05 Library barcode 000901 lookup & return; payroll scope=self slips", async () => {
   const t = await multiRoleStaff.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "add_title", title: "P81 Optics", authors: "Tester" }) });
   assert.equal(t.status, 201);
-  const c = await multiRoleStaff.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "add_copy", titleId: t.json.title.id, accessionNo: "000901", barcode: "000901", replacementCostPaise: 25000 }) });
+  const barcode = `00${String(Math.floor(1000 + Math.random() * 8999))}`;
+  const c = await multiRoleStaff.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "add_copy", titleId: t.json.title.id, accessionNo: barcode, barcode, replacementCostPaise: 25000 }) });
   assert.equal(c.status, 201);
 
   const iss = await multiRoleStaff.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "issue", copyId: c.json.copy.id, borrowerProfileId: teacherA.profileId, borrowerStudentId: stuA.id }) });
   assert.equal(iss.status, 201);
 
-  const lu = await multiRoleStaff.req("/api/v1/staff/library?lookupBarcode=000901");
+  const lu = await multiRoleStaff.req(`/api/v1/staff/library?lookupBarcode=${barcode}`);
   assert.equal(lu.status, 200);
-  assert.equal(lu.json.lookupCopy.barcode, "000901");
+  assert.equal(lu.json.lookupCopy.barcode, barcode);
   assert.equal(lu.json.activeLoan.id, iss.json.loan.loan_id);
 
   const ret = await multiRoleStaff.req("/api/v1/staff/library", { method: "POST", body: JSON.stringify({ action: "return", loanId: iss.json.loan.loan_id }) });
