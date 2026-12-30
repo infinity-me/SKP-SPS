@@ -4,6 +4,7 @@ import mobileContracts from "../../../../../../../packages/contracts/src/mobile.
 import financeDomain from "../../../../../../../packages/domain/src/finance.js";
 import opsDomain from "../../../../../../../packages/domain/src/operations.js";
 import { createSupabaseRouteClient } from "@/lib/supabase/server";
+import { createPhase3AdminClient } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { resolveAuthorizedChildren, resolveServerIdentity } from "@/lib/auth/identity";
 import { asFinanceClient, isLiveFinanceEnabled } from "@/server/finance/db";
@@ -235,6 +236,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // Strictly verified single-student scope above; read ledger adjustment rows (credit usages & posted reversal
+  // allocations — timestamps/amounts ONLY, never internal staff notes or IDs) server-side so guardian/student RLS
+  // on `reversals` / `reversal_allocations` can never silently understate a pupil's balance after a bounce/reversal!
+  const ledgerAdmin = createPhase3AdminClient();
+  if (!ledgerAdmin) {
+    return privateJson(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Unable to reconcile fee ledger right now. Please try again.", requestId }),
+      503,
+      requestId,
+      routeCtx
+    );
+  }
+  const ledgerDb = asFinanceClient(ledgerAdmin);
+
   // P8-00.5: Stable paged fetches scoped strictly to authorised debtor & invoice IDs (no 1,000-row silent truncation!).
   const todayIso = getSchoolTodayIso();
   const [invRes, payRes, creditUsageRes, instrRes] = await Promise.all([
@@ -278,7 +293,7 @@ export async function GET(request: NextRequest) {
         .range(from, to)
     ),
     fetchPagedRows<{ usage_type: string; invoice_id: string | null; amount_paise: number }>((from, to) =>
-      db
+      ledgerDb
         .from("debtor_credit_usages")
         .select("usage_type, invoice_id, amount_paise")
         .eq("school_id", selected.schoolId)
@@ -348,7 +363,7 @@ export async function GET(request: NextRequest) {
       ? fetchByIdsPaged<{ invoice_id: string; amount_paise: number; reversals?: { posted_at: string | null } | Array<{ posted_at: string | null }> }>(
           invoiceIds,
           (chunk, from, to) =>
-            db
+            ledgerDb
               .from("reversal_allocations")
               .select("invoice_id, amount_paise, reversals!inner(posted_at)")
               .eq("school_id", selected.schoolId)
