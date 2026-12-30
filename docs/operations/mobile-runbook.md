@@ -1,33 +1,30 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`v0.1.3` isolated candidate **`87a7336`**; **hosted staging UNCHANGED** on `acd7e19` / `000028` / Worker `a6799908-f39c-4ddb-9fdc-79c079224287` / `.staging` `v0.1.1`)
+**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`v0.1.4` isolated candidate **`23ef94d`**; **hosted staging UNCHANGED** on `acd7e19` / `000028` / Worker `a6799908-f39c-4ddb-9fdc-79c079224287` / `.staging` `v0.1.1`)
 
-> **Phase 8 `v0.1.3` Isolated Full N25 Android Verification (`87a7336`):**
-> - Isolated binaries (`in.skpsps.family.isolated` / `skpfamilyiso://`, `in.skpsps.staff.isolated` / `skpstaffiso://`, `version: 0.1.3`, `versionCode: 4`, `buildNumber: "4"`, **`newArchEnabled: false` Paper**) are configured via `tools/mobile/withSkpAndroidConfig.js` (keeps `fontScale` in `MainActivity` `configChanges` on Paper by default; sets `android:usesCleartextTraffic="true"` strictly when `EXPO_PUBLIC_APP_ENV=isolated`, `"false"` otherwise) and validated fail-closed by `tools/mobile/validate-target.mjs` (`8/8` contract/target unit tests).
-> - Zero staging URL fallbacks exist in `apps/*/src/config.ts` (`MOBILE_ISOLATED_BUNDLE_SECRET_HITS=0`, `62,605,046` B Family / `62,612,694` B Staff, cert `fac61745...b9c`).
-> - Full 7-step ordered Android CI (`52753433806`, `tools/mobile/run-ci-n25-android.sh` + `maestro-n25-full-{staff-1a,staff-1b,family-1,staff-2,family-2}.yaml`) passed **`STAFF_1=PASS`**, **`FAMILY_1=PASS`**, **`STAFF_2=PASS`**, **`FAMILY_2=PASS`** with all 4 `DB_STAGE` assertions (`finalised=1 v=3 alerts=1 externalSent=0 hwCount=1` → `rev=1 North` → `returned released=true` → `count=2 r1=North r2=South`), real in-app TOTP MFA (`aal1 → aal2`, persisted across `staff-cold-13.png`!), and `ORIG_FONT_SCALE=null` → **`FONT_SCALE_RESTORED=null (expected=null)`**.
-> - **Hardened runner safety (`5/5` mock tests `ALL_5_RUNNER_SAFETY_CASES_PASS`):** explicit single target (never prints raw serials, logs `TARGET_MODEL` + 8-char hash), `--dry-run`, refuses ambiguous multi-device & conflicting `adb reverse` ports, reuses pre-existing matching tunnels, removes only tunnels created by the run, restores initial `font_scale` (including `null`/unset via `settings delete`), verifies `.isolated` package IDs via `aapt2 dump badging` (`sed -n '1p'` avoids `SIGPIPE` `141`), never touches `.staging`, never captures MFA code-entry screens.
-> - **Paper live `font_scale` visual verdict (`PARTIAL`):** vs `v0.1.2` Fabric (`family-live-fs-15.png` / `staff-live-fs-15.png`), Paper **eliminated** RN button/title/badge clipping and preserved `Check cardinal direction|` cursor focus live across `1.0→1.3→1.5→1.0`. However, mounted RN text stayed at `1.0x` until cold start (`cold-13` scaled crisply on both apps), the native Android `EditText` placeholder `"Ask about school address, timings, admissions..."` in `LoginScreen.tsx` wrapped/clipped inside `minHeight: 44`, and `family-cold-13.png` needs bottom `insets.bottom` padding above the 3-button nav bar.
+> **Phase 8 `v0.1.4` Isolated Final Candidate (`23ef94d`, `versionCode: 5`, Paper + Activity Recreate):**
+> - Isolated binaries (`in.skpsps.family.isolated` / `skpfamilyiso://`, `in.skpsps.staff.isolated` / `skpstaffiso://`, `version: 0.1.4`, `versionCode: 5`, `buildNumber: "5"`, **`newArchEnabled: false` Paper + `removeFontScale: true`**) genuinely enlarge ALL mounted RN text **live `1.0 → 1.3 → 1.5 → 1.0`** without clipping or session/role/MFA loss on stock API 34 (`52771931279`), add shared **`SkpTextInput`** (`placeholderTextColor={SKP_COLORS.muted}`, multiline Help expanding cleanly), and apply `insets.bottom` clearance on both `LoginScreen.tsx` screens.
+> - **Hardened runners (`runner-safety.test.mjs` `2/2` PASS on Windows & Ubuntu CI `52771931255`):**
+>   - `DryRun` exits **BEFORE** any modifying `try`/`finally` block (zero installs, settings writes/deletes, tunnels, or launches).
+>   - Verifies `.isolated` package IDs, `versionCode`, `aapt2` blocked permissions (`NONE`), `apksigner` V2 cert digest (`fac61745...b9c`), and `SHA256SUMS.txt` digest before installing (fails closed if tools or manifest are missing!).
+>   - Change-tracked single-run cleanup restores `font_scale` (incl. `null`/unset) **only** when changed, removes **only** tunnels created by the run, and verifies restored state (`FONT_SCALE_RESTORED` vs `FONT_SCALE_RESTORE_UNVERIFIED`).
+> - **Windows host prerequisites checked (read-only 2026-12-30):** `docker` **`NOT_INSTALLED`**, `supabase` **`NOT_INSTALLED`**, `psql` **`NOT_INSTALLED`**, `maestro` **`NOT_INSTALLED`** (`wsl.exe` present). Signed-in `N25` runs in isolated GitHub Actions (`52771931279`); local phone-only checks use `-Mode DryRun` / `-Mode InstallOnly`. **NEVER point isolated apps at hosted `pbabwsihoffmlujgykdp`.**
+> - **Backend staging proposal (unapplied):** [`phase8-backend-staging-proposal.md`](phase8-backend-staging-proposal.md) (`000029` SHA-256 `daa6025bd954e87b2aeb0347e26e1baa34100da53dc00da05b95a66c44d8d638`).
 > - **iOS deferred by owner (2026-12-30):** `ios-simulator-builds` stays gated behind manual `workflow_dispatch` `include_ios=true`.
 
-### Reproducible Windows USB Command (`tools/mobile/run-android-isolated-usb.ps1`)
+### Reproducible Windows USB Commands (`tools/mobile/run-android-isolated-usb.ps1`)
 
-Download `skp-android-isolated-v0.1.3` from CI (`52753433806`) into `artifacts/android-isolated/` first. Requires Docker + Supabase CLI (e.g. via WSL2) for local backend services — **NEVER point at hosted `pbabwsihoffmlujgykdp`!**
+Download `skp-android-isolated-v0.1.4` from CI (`52771931279`) into `artifacts/android-isolated/` first (including `SHA256SUMS.txt`):
 
 ```powershell
-# 1. Dry-run safety check (zero installs, zero settings mutated, zero tunnels created)
-.\tools\mobile\run-android-isolated-usb.ps1 -DryRun
+# 1. Read-only verification (exits BEFORE any modifying block — zero device mutations)
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode DryRun -ExpectedVersionCode 5
 
-# 2. Install .isolated APKs side-by-side ONLY (.staging v0.1.1 untouched!) & create safe tunnels
-.\tools\mobile\run-android-isolated-usb.ps1
-# If multiple devices are attached, pass -Serial <device> explicitly (never printed in logs).
-```
+# 2. Install .isolated v0.1.4 APKs side-by-side ONLY (.staging v0.1.1 untouched!)
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode InstallOnly -ExpectedVersionCode 5
 
-For full automated Maestro N25 execution from Git Bash / WSL2 (after local Supabase + Next.js on `127.0.0.1:54321` / `127.0.0.1:3000` + `seed-isolated-n25.mjs --out=/tmp/skp-n25-fixture.json`):
-
-```bash
-bash tools/mobile/run-ci-n25-android.sh --dry-run
-bash tools/mobile/run-ci-n25-android.sh  # restores original font_scale (incl. unset/null) & removes only created tunnels
+# 3. Full signed-in N25 (requires Docker + Supabase CLI + local Next.js on 127.0.0.1:3000/54321 + fixture)
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode Full -ExpectedVersionCode 5 -RunMarker "local_n25_run1"
 ```
 
 ## 1. Products & Provisional Staging Identifiers
