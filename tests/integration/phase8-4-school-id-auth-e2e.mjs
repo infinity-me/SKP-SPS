@@ -158,8 +158,8 @@ const l415 = await fetch(`${APP_URL}/api/v1/learning`, { method: "POST", headers
 assert.equal(l415.status, 415);
 const l413 = await fetch(`${APP_URL}/api/v1/learning`, {
   method: "POST",
-  headers: { "Content-Type": "application/json", "Content-Length": String(7_000_000) },
-  body: "{}",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ action: "submit_homework", textBody: "x".repeat(7_000_000) }),
 });
 assert.equal(l413.status, 413);
 const l401Bad = await fetch(`${APP_URL}/api/v1/learning`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{not json" });
