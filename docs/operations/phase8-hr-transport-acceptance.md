@@ -2,6 +2,7 @@
 
 > These are the **two departments observed enabled** (`hr_enabled = true`, `transport_enabled = true`) on hosted staging `pbabwsihoffmlujgykdp` during the Phase 8 read-only baseline check (2026-12-29).
 > **Leave Reviewer, Date, Observed Result, and Decision blank until completed by the responsible school staff member.** Automated synthetic tests never substitute for human acceptance.
+> **How to run without touching hosted records:** Reviewers may exercise HR-1..HR-5 and TR-1..TR-6 inside an isolated synthetic test environment (`supabase start` + local app seeded via `node tools/mobile/seed-isolated-n25.mjs` with `RUN_MARKER`), keeping hosted `pbabwsihoffmlujgykdp` clean (`students=0`).
 
 ## 1. HR & Staffing (`hr_enabled = true`, `/staff/hr`)
 

@@ -8,22 +8,27 @@ import { Badge, Banner, Card, PrimaryButton, SkpTextInput, uiStyles } from "../c
 
 export function LoginScreen() {
   const insets = useSafeAreaInsets();
-  const { locale, toggleLocale, signIn, authError } = useStaff();
-  const [email, setEmail] = useState("");
+  const { locale, toggleLocale, signInTeacherId, authError } = useStaff();
+  const [teacherId, setTeacherId] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const handleLogin = async () => {
     setErr(null);
-    if (!email.trim() || !password) {
-      setErr(tr(locale, "Enter your staff email and password.", "स्टाफ़ ईमेल और पासवर्ड दर्ज करें।"));
+    const clean = teacherId.trim();
+    if (!clean || !password) {
+      setErr(tr(locale, "Enter your Teacher ID and password.", "अपनी शिक्षक आईडी और पासवर्ड दर्ज करें।"));
+      return;
+    }
+    if (clean.includes("@")) {
+      setErr(tr(locale, "Email is not accepted here. Enter your Teacher ID.", "यहाँ ईमेल मान्य नहीं है। अपनी शिक्षक आईडी दर्ज करें।"));
       return;
     }
     setBusy(true);
     try {
-      const res = await signIn(email, password);
-      if (!res.ok) setErr(res.message || tr(locale, "Sign in failed.", "साइन इन विफल।"));
+      const res = await signInTeacherId(clean, password);
+      if (!res.ok) setErr(res.message || tr(locale, "Invalid Teacher ID or password.", "गलत शिक्षक आईडी या पासवर्ड।"));
     } finally {
       setBusy(false);
     }
@@ -54,22 +59,24 @@ export function LoginScreen() {
           <Text style={uiStyles.muted}>
             {tr(
               locale,
-              "Roles, branch scope, and MFA (AAL2) are verified strictly by the school server. Local device unlock never grants privileges.",
-              "भूमिकाएँ और MFA (AAL2) सर्वर द्वारा सत्यापित होते हैं।"
+              "Teachers and non-teaching staff sign in with their school-issued Teacher ID. Roles and MFA (AAL2) are verified strictly by the server.",
+              "शिक्षक एवं स्टाफ़ अपनी शिक्षक आईडी से साइन इन करें। भूमिकाएँ और MFA (AAL2) सर्वर द्वारा सत्यापित होते हैं।"
             )}
           </Text>
           {(err || authError) && <Banner tone="error" text={err || authError || ""} />}
 
-          <Text style={styles.label}>{tr(locale, "Email", "ईमेल")}</Text>
+          <Text style={styles.label}>{tr(locale, "Teacher ID / शिक्षक आईडी", "शिक्षक आईडी / Teacher ID")}</Text>
           <SkpTextInput
-            testID="staff-login-email"
-            accessibilityLabel={tr(locale, "Email address", "ईमेल पता")}
-            autoCapitalize="none"
+            testID="staff-login-teacherid"
+            accessibilityLabel={tr(locale, "Teacher ID", "शिक्षक आईडी")}
+            autoCapitalize="characters"
             autoCorrect={false}
-            keyboardType="email-address"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="staff@skpsps.in"
+            keyboardType="default"
+            textContentType="username"
+            autoComplete="username"
+            value={teacherId}
+            onChangeText={setTeacherId}
+            placeholder={tr(locale, "e.g. TCH-0042 / EMP007", "जैसे TCH-0042 / EMP007")}
           />
           <Text style={styles.label}>{tr(locale, "Password", "पासवर्ड")}</Text>
           <SkpTextInput
@@ -78,6 +85,8 @@ export function LoginScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
+            textContentType="password"
+            autoComplete="password"
             value={password}
             onChangeText={setPassword}
             placeholder={tr(locale, "Enter password", "पासवर्ड दर्ज करें")}
@@ -88,6 +97,13 @@ export function LoginScreen() {
             onPress={() => void handleLogin()}
             disabled={busy}
           />
+          <Text style={uiStyles.muted}>
+            {tr(
+              locale,
+              "No personal email? Request an in-person recovery code from the school administrator.",
+              "ईमेल नहीं है? विद्यालय प्रशासक से एक बार का रिकवरी कोड प्राप्त करें।"
+            )}
+          </Text>
         </Card>
       </ScrollView>
     </KeyboardAvoidingView>

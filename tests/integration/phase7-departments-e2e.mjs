@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+import { resolveAndLoginCookie } from "./_school-id-helper.mjs";
 
 const SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || "";
 const SERVICE_KEY = process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY || "";
@@ -104,8 +105,16 @@ async function makeUser(schoolId, roleCode, name, mfa = false) {
     const json = await r.json().catch(() => null);
     return { status: r.status, json };
   };
-  const login = await req("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-  assert.equal(login.status, 200, `Login failed for ${roleCode}`);
+  const login = await resolveAndLoginCookie(admin, APP_URL, {
+    email,
+    password,
+    jar,
+    appReq: async (p, o) => {
+      const r = await req(p, { method: o.method || "GET", body: JSON.stringify(o.body) });
+      return { res: { status: r.status }, json: r.json };
+    },
+  });
+  assert.equal(login.res.status, 200, `Login failed for ${roleCode}`);
   if (mfa) {
     const enr = await req("/api/v1/auth/mfa/enroll", { method: "POST", body: JSON.stringify({ friendlyName: "P7 MFA" }) });
     assert.equal(enr.status, 200, `MFA enroll failed for ${roleCode}`);

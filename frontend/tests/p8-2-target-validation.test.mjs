@@ -16,9 +16,24 @@ function runValidator(extraEnv) {
 }
 
 test("v0.1.2 validate-target rejects missing, mixed, hosted-in-isolated, secret keys & missing runMarker", () => {
-  // Missing env
-  const rEmpty = runValidator({ EXPO_PUBLIC_APP_ENV: "", EXPO_PUBLIC_API_BASE_URL: "", EXPO_PUBLIC_SUPABASE_URL: "", EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "" });
+  // Missing env (even if legacy ALLOW_SMOKE_ONLY_NO_AUTH=true is passed — bypass removed!)
+  const rEmpty = runValidator({
+    EXPO_PUBLIC_APP_ENV: "",
+    EXPO_PUBLIC_API_BASE_URL: "",
+    EXPO_PUBLIC_SUPABASE_URL: "",
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
+    ALLOW_SMOKE_ONLY_NO_AUTH: "true",
+  });
   assert.notEqual(rEmpty.status, 0);
+
+  const rBypass = runValidator({
+    EXPO_PUBLIC_APP_ENV: "staging",
+    EXPO_PUBLIC_API_BASE_URL: "https://skp-school-os-staging.mauryaman2005.workers.dev",
+    EXPO_PUBLIC_SUPABASE_URL: "",
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
+    ALLOW_SMOKE_ONLY_NO_AUTH: "true",
+  });
+  assert.notEqual(rBypass.status, 0, "ALLOW_SMOKE_ONLY_NO_AUTH bypass must be removed!");
 
   // Isolated pointing to hosted staging API
   const rHostedApi = runValidator({

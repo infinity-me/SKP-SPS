@@ -5,6 +5,8 @@ import { formatInrFromPaise, formatIstDate, tr } from "@skp/design";
 import { useFamily } from "../context/FamilyContext";
 import { Badge, Banner, Card, EmptyState, LoadingState, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
 import { SubjectHeader } from "./SubjectHeader";
+import { FamilyRequestsSection } from "./FamilyRequestsSection";
+import { openAuthorizedPrivatePdf } from "./FamilyReportsSection";
 
 export { AcademicsTab } from "./AcademicsTab";
 
@@ -144,16 +146,61 @@ export function HomeTab() {
   );
 }
 
+interface FamilyLibraryLoan {
+  id: string;
+  issued_on?: string;
+  due_on?: string;
+  status?: string;
+  library_copies?: { accession_no?: string; library_titles?: { title?: string } | null } | null;
+}
+
+interface FamilyTransportRow {
+  id: string;
+  direction?: string;
+  effective_from?: string;
+  transport_routes?: { name?: string; direction?: string } | null;
+  transport_stops?: { name?: string; landmark?: string | null } | null;
+}
+
+interface FamilyClubRow {
+  id: string;
+  status?: string;
+  participation_consent?: boolean;
+  clubs?: { name?: string } | null;
+}
+
+interface FamilyCertRow {
+  id: string;
+  certificate_type?: string;
+  serial_no?: string;
+  issued_on?: string;
+  pdf_status?: string;
+  revoked_at?: string | null;
+}
+
 export function TasksTab() {
   const insets = useSafeAreaInsets();
   const fsKey = useFontScaleKey();
-  const { locale, activeMode, selectedStudentId, api, subjectGen } = useFamily();
+  const { locale, activeMode, selectedStudentId, api, getAccessToken, subjectGen } = useFamily();
   const [invData, setInvData] = useState<{
     requiresChildSelection?: boolean;
     liveFinanceEnabled?: boolean;
     summary?: { dueNowPaise?: number; awaitingVerificationPaise?: number; confirmedPaidPaise?: number; creditAvailablePaise?: number } | null;
   } | null>(null);
-  const [deptData, setDeptData] = useState<{ data?: { libraryLoans?: unknown[]; clubs?: unknown[]; certificates?: unknown[] } } | null>(null);
+  const [deptData, setDeptData] = useState<{
+    studentId?: string | null;
+    enabledModules?: Record<string, boolean>;
+    moduleErrors?: Record<string, string>;
+    data?: {
+      libraryLoans?: FamilyLibraryLoan[] | null;
+      transport?: FamilyTransportRow[] | null;
+      clubs?: FamilyClubRow[] | null;
+      certificates?: FamilyCertRow[] | null;
+      healthSummaries?: Array<{ id: string; visit_date?: string; family_summary_safe?: string }> | null;
+    } | null;
+  } | null>(null);
+  const [certBusyId, setCertBusyId] = useState<string | null>(null);
+  const [certErr, setCertErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const genRef = useRef(0);
@@ -163,6 +210,7 @@ export function TasksTab() {
     setInvData(null);
     setDeptData(null);
     setErr(null);
+    setCertErr(null);
 
     if (activeMode === "guardian" && !selectedStudentId) {
       setLoading(false);
@@ -190,8 +238,26 @@ export function TasksTab() {
     return () => ctrl.abort();
   }, [activeMode, api, selectedStudentId, subjectGen]);
 
+  const activeSubjectId = selectedStudentId || deptData?.studentId || null;
+
+  const openCertPdf = async (cert: FamilyCertRow) => {
+    setCertBusyId(cert.id);
+    setCertErr(null);
+    try {
+      const r = await openAuthorizedPrivatePdf({
+        urlPath: `/api/v1/staff/certificates/${encodeURIComponent(cert.id)}/pdf`,
+        fileName: `SKP_Cert_${cert.serial_no || cert.id.slice(0, 6)}.pdf`,
+        api,
+        getToken: getAccessToken,
+      });
+      if (!r.ok) setCertErr(r.message);
+    } finally {
+      setCertBusyId(null);
+    }
+  };
+
   return (
-    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView key={`tasks-${fsKey}`} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       {loading && <LoadingState label={tr(locale, "Loading fees & family tasks...", "शुल्क और कार्य लोड हो रहे हैं...")} />}
       {err && <Banner tone="error" text={err} />}
@@ -215,12 +281,88 @@ export function TasksTab() {
           )}
         </Card>
       )}
+      {activeSubjectId && (
+        <FamilyRequestsSection
+          locale={locale}
+          studentId={activeSubjectId}
+          api={api}
+          subjectGen={subjectGen}
+        />
+      )}
       {deptData?.data && (
         <Card>
-          <SectionTitle>{tr(locale, "Library, Clubs & Certificates", "पुस्तकालय, क्लब व प्रमाणपत्र")}</SectionTitle>
-          <Text style={uiStyles.muted}>{tr(locale, "Library loans", "पुस्तकालय किताबें")}: {(deptData.data.libraryLoans ?? []).length}</Text>
-          <Text style={uiStyles.muted}>{tr(locale, "Clubs", "क्लब")}: {(deptData.data.clubs ?? []).length}</Text>
-          <Text style={uiStyles.muted}>{tr(locale, "Certificates", "प्रमाणपत्र")}: {(deptData.data.certificates ?? []).length}</Text>
+          <SectionTitle>{tr(locale, "Library, Transport, Clubs & Certificates", "पुस्तकालय, परिवहन, क्लब व प्रमाणपत्र")}</SectionTitle>
+          {certErr && <Banner tone="error" text={certErr} />}
+          <Text style={[uiStyles.body, { fontWeight: "700" }]}>
+            {tr(locale, "Library loans", "पुस्तकालय किताबें")}: {(deptData.data.libraryLoans ?? []).length}
+          </Text>
+          {deptData.moduleErrors?.library ? (
+            <Text style={uiStyles.muted}>{tr(locale, "Library service unavailable.", "पुस्तकालय सेवा उपलब्ध नहीं।")}</Text>
+          ) : !deptData.enabledModules?.library ? (
+            <Text style={uiStyles.muted}>{tr(locale, "Library module is off or not shared for this account.", "पुस्तकालय अभी बंद या सीमित है।")}</Text>
+          ) : (deptData.data.libraryLoans ?? []).length === 0 ? (
+            <Text style={uiStyles.muted}>{tr(locale, "No active or past library loans.", "कोई पुस्तकालय किताब दर्ज नहीं।")}</Text>
+          ) : (deptData.data.libraryLoans ?? []).map((loan) => (
+            <View key={loan.id} style={{ paddingVertical: 4, borderTopWidth: 1, borderTopColor: "#E8EEF5" }}>
+              <Text style={uiStyles.body}>
+                {loan.library_copies?.library_titles?.title || "Book"} (#{loan.library_copies?.accession_no || "-"})
+              </Text>
+              <Text style={uiStyles.muted}>
+                {tr(locale, "Due:", "देय तिथि:")} {loan.due_on || "-"} · {loan.status || ""}
+              </Text>
+            </View>
+          ))}
+
+          <Text style={[uiStyles.body, { fontWeight: "700", marginTop: 8 }]}>
+            {tr(locale, "Transport", "परिवहन")}: {(deptData.data.transport ?? []).length}
+          </Text>
+          {!deptData.enabledModules?.transport ? (
+            <Text style={uiStyles.muted}>{tr(locale, "Transport details are off or not shared.", "परिवहन विवरण बंद या सीमित है।")}</Text>
+          ) : (deptData.data.transport ?? []).length === 0 ? (
+            <Text style={uiStyles.muted}>{tr(locale, "No active transport route assigned.", "कोई परिवहन मार्ग आवंटित नहीं।")}</Text>
+          ) : (deptData.data.transport ?? []).map((trRow) => (
+            <View key={trRow.id} style={{ paddingVertical: 4, borderTopWidth: 1, borderTopColor: "#E8EEF5" }}>
+              <Text style={uiStyles.body}>{trRow.transport_routes?.name || "Route"} ({trRow.direction || "morning"})</Text>
+              <Text style={uiStyles.muted}>{tr(locale, "Stop:", "स्टॉप:")} {trRow.transport_stops?.name || "-"}{trRow.transport_stops?.landmark ? ` · ${trRow.transport_stops.landmark}` : ""}</Text>
+            </View>
+          ))}
+
+          <Text style={[uiStyles.body, { fontWeight: "700", marginTop: 8 }]}>
+            {tr(locale, "Clubs", "क्लब")}: {(deptData.data.clubs ?? []).length}
+          </Text>
+          {(deptData.data.clubs ?? []).map((cl) => (
+            <Text key={cl.id} style={uiStyles.muted}>
+              • {cl.clubs?.name || "Club"} ({cl.status || "active"})
+            </Text>
+          ))}
+
+          <Text style={[uiStyles.body, { fontWeight: "700", marginTop: 8 }]}>
+            {tr(locale, "Certificates", "प्रमाणपत्र")}: {(deptData.data.certificates ?? []).length}
+          </Text>
+          {!deptData.enabledModules?.certificates ? (
+            <Text style={uiStyles.muted}>{tr(locale, "Certificates are off or restricted for this selection.", "प्रमाणपत्र अभी बंद या सीमित हैं।")}</Text>
+          ) : (deptData.data.certificates ?? []).length === 0 ? (
+            <Text style={uiStyles.muted}>{tr(locale, "No issued certificates yet.", "कोई प्रमाणपत्र जारी नहीं हुआ।")}</Text>
+          ) : (deptData.data.certificates ?? []).map((cert, idx) => (
+            <View key={cert.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
+              <View style={uiStyles.row}>
+                <Text style={[uiStyles.body, { flex: 1 }]}>
+                  {cert.certificate_type || "Certificate"} · {cert.serial_no || "-"}
+                </Text>
+                <Badge label={cert.revoked_at ? "revoked" : cert.pdf_status || "issued"} state={cert.revoked_at ? "revoked" : cert.pdf_status === "ready" ? "active" : "pending"} />
+              </View>
+              <Text style={uiStyles.muted}>{tr(locale, "Issued:", "जारी तिथि:")} {cert.issued_on || "-"}</Text>
+              {cert.pdf_status === "ready" && (
+                <PrimaryButton
+                  testID={`cert-pdf-${idx}`}
+                  tone="ghost"
+                  disabled={certBusyId === cert.id}
+                  title={certBusyId === cert.id ? tr(locale, "Opening PDF...", "PDF खुल रही है...") : tr(locale, "Open Authorized PDF", "प्रमाणपत्र PDF खोलें")}
+                  onPress={() => void openCertPdf(cert)}
+                />
+              )}
+            </View>
+          ))}
         </Card>
       )}
     </ScrollView>

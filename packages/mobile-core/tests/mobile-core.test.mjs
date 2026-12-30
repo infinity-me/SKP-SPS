@@ -361,3 +361,96 @@ test("v0.1.3: HomeworkSubmissionQueue recovers orphaned in_flight, deduplicates 
     globalThis.fetch = origFetch;
   }
 });
+
+test("v0.1.5: HomeworkSubmissionQueue handles file-only/combined attachments, retry reuse, cleanup & zero blobs in SecureStore", async () => {
+  const store = new MemoryKeyValueStore();
+  const session = new SkpMobileSession({ appKind: "family", store, supabaseUrl: "http://127.0.0.1:54321", supabaseAnonKey: "anon-key" });
+  await session.save({ accessToken: "mock.tok", refreshToken: "mock.ref", expiresAt: Math.floor(Date.now() / 1000) + 3600, userId: "stu-att", email: "s@test.local" });
+  const api = new SkpApiClient({ baseUrl: "http://127.0.0.1:3000", appVersion: "0.1.5", session });
+  const hq = new HomeworkSubmissionQueue(store, "stu-att-prof");
+  const fileA = { localUri: "file:///priv/a.pdf", fileName: "notes.pdf", fileMime: "application/pdf", fileSize: 1200, fileSha256: "a".repeat(64) };
+  const fileB = { localUri: "file:///priv/b.pdf", fileName: "notes.pdf", fileMime: "application/pdf", fileSize: 1200, fileSha256: "b".repeat(64) };
+  const sent = [];
+  const deleted = [];
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. File-only submit drops ack -> keeps op ID, stores NO base64 blob in KeyValueStore!
+    globalThis.fetch = async (_u, init) => {
+      sent.push(JSON.parse(init.body));
+      throw new TypeError("ack dropped");
+    };
+    const r1 = await hq.submit(api, {
+      schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-file", text: "", file: fileA,
+      readFileBase64: async () => "JVBERi0xLjQK",
+      deleteLocalFile: async (uri) => { deleted.push(uri); },
+    });
+    assert.equal(r1.state, "unsent");
+    assert.equal(sent[0].fileName, "notes.pdf");
+    const rawDump = await store.getItem("skp_hw_queue_v1_stu-att-prof");
+    assert.equal(String(rawDump).includes("JVBERi0xLjQK"), false, "Base64 file bytes must NEVER sit in SecureStore!");
+
+    // 2. Retry same file-only payload -> exact same idempotencyKey!
+    globalThis.fetch = async (_u, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true, replayed: true, submission: { id: "sf1", revision_no: 1 } }), { status: 200 });
+    };
+    const r2 = await hq.submit(api, {
+      schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-file", text: "", file: fileA,
+      readFileBase64: async () => "JVBERi0xLjQK",
+      deleteLocalFile: async (uri) => { deleted.push(uri); },
+    });
+    assert.equal(r2.state, "confirmed");
+    assert.equal(sent[1].idempotencyKey, sent[0].idempotencyKey);
+    assert.deepEqual(deleted, ["file:///priv/a.pdf"]);
+
+    // 3. Different bytes (SHA b..b) -> mints fresh idempotencyKey!
+    globalThis.fetch = async (_u, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ success: true, replayed: false, submission: { id: "sf2", revision_no: 2 } }), { status: 201 });
+    };
+    const r3 = await hq.submit(api, {
+      schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-file", text: "Combined", file: fileB,
+      readFileBase64: async () => "JVBERi0xLjUK",
+    });
+    assert.equal(r3.lastConfirmedRevisionNo, 2);
+    assert.notEqual(sent[2].idempotencyKey, sent[0].idempotencyKey);
+
+    // 4. Logout cleanup invokes deleteLocalFile for staged draft attachment
+    await hq.saveDraft({ schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-left", text: "", file: { ...fileB, localUri: "file:///priv/left.pdf" } });
+    await hq.clearAll(async (uri) => { deleted.push(uri); });
+    assert.equal(deleted.includes("file:///priv/left.pdf"), true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("v0.1.5: signInWithSchoolId rejects email, preserves leading zeros & targets /api/v1/auth/school-id-login", async () => {
+  const store = new MemoryKeyValueStore();
+  const session = new SkpMobileSession({ appKind: "family", store, supabaseUrl: "http://127.0.0.1:54321", supabaseAnonKey: "anon-key" });
+  const badEmail = await session.signInWithSchoolId("http://127.0.0.1:3000", { category: "student", identifier: "stu@example.com", password: "secret" });
+  assert.equal(badEmail.ok, false);
+
+  const origFetch = globalThis.fetch;
+  let captured = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      captured = { url: String(url), body: JSON.parse(init.body) };
+      return new Response(
+        JSON.stringify({
+          success: true,
+          entryMode: "student_id",
+          session: { accessToken: "acc.jwt.tok", refreshToken: "ref.tok", expiresAt: Math.floor(Date.now() / 1000) + 3600, userId: "u-stu" },
+        }),
+        { status: 200 }
+      );
+    };
+    const ok = await session.signInWithSchoolId("http://127.0.0.1:3000", { category: "student", identifier: " 000123 ", password: "pw" });
+    assert.equal(ok.ok, true);
+    assert.equal(captured.url, "http://127.0.0.1:3000/api/v1/auth/school-id-login");
+    assert.equal(captured.body.identifier, "000123");
+    assert.equal(captured.body.category, "student");
+    assert.equal(captured.body.transport, "bearer");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -134,6 +134,129 @@ export class SkpMobileSession {
     }
   }
 
+  async signInWithSchoolId(
+    apiBaseUrl: string,
+    params: { category: "student" | "staff"; identifier: string; password: string; schoolCode?: string }
+  ): Promise<ApiResult<StoredSession & { entryMode: string; activeRoles: string[] }>> {
+    const requestId = makeRequestId();
+    const cleanId = String(params.identifier || "").trim();
+    if (!cleanId || cleanId.includes("@") || /\s/.test(cleanId)) {
+      return {
+        ok: false,
+        status: 422,
+        code: cleanId.includes("@") ? "EMAIL_NOT_ALLOWED_ON_ID_PATH" : "INVALID_IDENTIFIER",
+        message:
+          params.category === "student"
+            ? "Enter your Registration Number (email is not accepted here)."
+            : "Enter your Teacher ID (email is not accepted here).",
+        requestId,
+      };
+    }
+    if (!params.password) {
+      return { ok: false, status: 422, code: "CREDENTIALS_REQUIRED", message: "Password is required.", requestId };
+    }
+    try {
+      const res = await fetch(`${apiBaseUrl.replace(/\/$/, "")}/api/v1/auth/school-id-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Request-Id": requestId },
+        body: JSON.stringify({
+          category: params.category,
+          identifier: cleanId,
+          password: params.password,
+          ...(params.schoolCode ? { schoolCode: params.schoolCode } : {}),
+          transport: "bearer",
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as Record<string, any> | null;
+      if (!res.ok || !json?.success || !json?.session?.accessToken || !json?.session?.refreshToken) {
+        return {
+          ok: false,
+          status: res.status || 401,
+          code: String(json?.code || "INVALID_CREDENTIALS"),
+          message: String(
+            json?.message ||
+              (params.category === "student"
+                ? "Invalid Registration Number or password."
+                : "Invalid Teacher ID or password.")
+          ),
+          requestId,
+        };
+      }
+      const sess: StoredSession = {
+        accessToken: String(json.session.accessToken),
+        refreshToken: String(json.session.refreshToken),
+        expiresAt: Number(json.session.expiresAt || Math.floor(Date.now() / 1000) + 3600),
+        userId: String(json.session.userId || ""),
+        email: null, // Never store internal Auth credential email for school-ID accounts!
+      };
+      await this.save(sess);
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ...sess,
+          entryMode: String(json.entryMode || (params.category === "student" ? "student_id" : "teacher_id")),
+          activeRoles: Array.isArray(json.activeRoles) ? json.activeRoles : [],
+        },
+        requestId,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        code: "NETWORK_UNAVAILABLE",
+        message: "Network unavailable. Check your connection and try again.",
+        requestId,
+      };
+    }
+  }
+
+  async signInGuardianViaBff(
+    apiBaseUrl: string,
+    email: string,
+    password: string
+  ): Promise<ApiResult<StoredSession>> {
+    const requestId = makeRequestId();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@") || !password) {
+      return { ok: false, status: 422, code: "CREDENTIALS_REQUIRED", message: "Valid email and password are required.", requestId };
+    }
+    try {
+      const res = await fetch(`${apiBaseUrl.replace(/\/$/, "")}/api/v1/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Request-Id": requestId },
+        body: JSON.stringify({ entry: "guardian", email: cleanEmail, password, transport: "bearer" }),
+      });
+      const json = (await res.json().catch(() => null)) as Record<string, any> | null;
+      if (!res.ok || !json?.success || !json?.session?.accessToken || !json?.session?.refreshToken) {
+        return {
+          ok: false,
+          status: res.status || 401,
+          code: String(json?.code || "INVALID_CREDENTIALS"),
+          message: String(json?.message || "Invalid email or password."),
+          requestId,
+        };
+      }
+      const sess: StoredSession = {
+        accessToken: String(json.session.accessToken),
+        refreshToken: String(json.session.refreshToken),
+        expiresAt: Number(json.session.expiresAt || Math.floor(Date.now() / 1000) + 3600),
+        userId: String(json.session.userId || ""),
+        email: cleanEmail,
+      };
+      await this.save(sess);
+      return { ok: true, status: 200, data: sess, requestId };
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        code: "NETWORK_UNAVAILABLE",
+        message: "Network unavailable. Check your connection and try again.",
+        requestId,
+      };
+    }
+  }
+
   async signInWithPassword(email: string, password: string): Promise<ApiResult<StoredSession>> {
     const requestId = makeRequestId();
     try {
@@ -719,16 +842,49 @@ export function validateResumeDraft(
   return { ok: true };
 }
 
+export const ALLOWED_HOMEWORK_MIMES = ["application/pdf", "image/jpeg", "image/png"] as const;
+export const MAX_HOMEWORK_BYTES = 4 * 1024 * 1024;
+
+export interface PendingAttachmentMeta {
+  localUri: string;
+  fileName: string;
+  fileMime: string;
+  fileSize: number;
+  fileSha256: string;
+}
+
+export function validateHomeworkAttachment(meta: {
+  fileName: string;
+  fileMime: string;
+  fileSize: number;
+}): { ok: true } | { ok: false; code: string; message: string } {
+  if (!meta.fileName || !meta.fileName.trim()) {
+    return { ok: false, code: "INVALID_FILE_NAME", message: "Selected file has no valid name." };
+  }
+  if (!(ALLOWED_HOMEWORK_MIMES as readonly string[]).includes(meta.fileMime)) {
+    return { ok: false, code: "INVALID_FILE_TYPE", message: "Allowed file types: PDF, JPEG, or PNG." };
+  }
+  if (!Number.isFinite(meta.fileSize) || meta.fileSize <= 0) {
+    return { ok: false, code: "EMPTY_FILE", message: "Selected file is empty." };
+  }
+  if (meta.fileSize > MAX_HOMEWORK_BYTES) {
+    return { ok: false, code: "FILE_TOO_LARGE", message: "Maximum upload size is 4 MB." };
+  }
+  return { ok: true };
+}
+
 export type HomeworkSyncState = "draft" | "unsent" | "in_flight" | "conflict" | "rejected" | "confirmed";
 
 export interface HomeworkQueueEntry {
-  scopeKey: string; // tuple of schoolId::studentId::assignmentId (NO answer text!)
+  scopeKey: string; // tuple of schoolId::studentId::assignmentId (NO answer text or file bytes!)
   schoolId: string;
   studentId: string;
   assignmentId: string;
   operationId: string | null;
   draftText: string;
+  draftFile: PendingAttachmentMeta | null;
   inFlightText: string | null;
+  inFlightFile: PendingAttachmentMeta | null;
   state: HomeworkSyncState;
   lastConfirmedSubmissionId: string | null;
   lastConfirmedRevisionNo: number | null;
@@ -793,16 +949,23 @@ export class HomeworkSubmissionQueue {
     });
   }
 
-  async clearAll(): Promise<void> {
+  async clearAll(deleteLocalFile?: (uri: string) => Promise<void>): Promise<void> {
     await this.runSerialized(async () => {
+      if (deleteLocalFile) {
+        const rows = await this.list();
+        for (const r of rows) {
+          if (r.draftFile?.localUri) await deleteLocalFile(r.draftFile.localUri).catch(() => undefined);
+          if (r.inFlightFile?.localUri) await deleteLocalFile(r.inFlightFile.localUri).catch(() => undefined);
+        }
+      }
       await this.store.deleteItem(this.storageKey);
     });
   }
 
   /**
    * Transitions any orphaned `in_flight` entries left behind by an app termination/crash
-   * back to `unsent` while preserving the exact `operationId` and `inFlightText` so retry
-   * confirms the original server receipt without creating duplicate revisions.
+   * back to `unsent` while preserving the exact `operationId`, `inFlightText`, and `inFlightFile`
+   * so retry confirms the original server receipt without creating duplicate revisions.
    */
   async recoverInFlight(): Promise<number> {
     return this.runSerialized(async () => {
@@ -817,7 +980,7 @@ export class HomeworkSubmissionQueue {
             state: "unsent" as const,
             lastErrorCode: e.lastErrorCode || "INTERRUPTED_IN_FLIGHT",
             lastErrorMessage:
-              "Previous submission was interrupted — your answer is kept safely on this device. Tap Retry to confirm receipt.",
+              "Previous submission was interrupted — your answer and attachment reference are kept safely on this device. Tap Retry to confirm receipt.",
             updatedAtIso: now,
           };
         }
@@ -828,13 +991,37 @@ export class HomeworkSubmissionQueue {
     });
   }
 
-  async saveDraft(params: { schoolId: string; studentId: string; assignmentId: string; text: string }): Promise<HomeworkQueueEntry> {
+  private static samePayload(
+    textA: string,
+    fileA: PendingAttachmentMeta | null | undefined,
+    textB: string,
+    fileB: PendingAttachmentMeta | null | undefined
+  ): boolean {
+    return (
+      textA === textB &&
+      (fileA?.fileName ?? "") === (fileB?.fileName ?? "") &&
+      (fileA?.fileSha256 ?? "") === (fileB?.fileSha256 ?? "")
+    );
+  }
+
+  async saveDraft(params: {
+    schoolId: string;
+    studentId: string;
+    assignmentId: string;
+    text: string;
+    file?: PendingAttachmentMeta | null;
+  }): Promise<HomeworkQueueEntry> {
     return this.runSerialized(async () => {
       const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
       const all = await this.list();
       const prev = all.find((e) => e.scopeKey === scopeKey) ?? null;
       const now = new Date().toISOString();
-      const keepPendingOp = Boolean(prev?.operationId && prev.state === "unsent" && prev.inFlightText === params.text);
+      const nextFile = params.file === undefined ? (prev?.draftFile ?? null) : params.file;
+      const keepPendingOp = Boolean(
+        prev?.operationId &&
+          prev.state === "unsent" &&
+          HomeworkSubmissionQueue.samePayload(prev.inFlightText ?? "", prev.inFlightFile, params.text, nextFile)
+      );
       const next: HomeworkQueueEntry = {
         scopeKey,
         schoolId: params.schoolId,
@@ -842,7 +1029,9 @@ export class HomeworkSubmissionQueue {
         assignmentId: params.assignmentId,
         operationId: keepPendingOp ? prev!.operationId : prev?.state === "in_flight" ? prev.operationId : null,
         draftText: params.text,
+        draftFile: nextFile,
         inFlightText: prev?.state === "in_flight" || keepPendingOp ? (prev?.inFlightText ?? null) : null,
+        inFlightFile: prev?.state === "in_flight" || keepPendingOp ? (prev?.inFlightFile ?? null) : null,
         state: prev?.state === "in_flight" ? "in_flight" : keepPendingOp ? "unsent" : "draft",
         lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
         lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
@@ -863,10 +1052,17 @@ export class HomeworkSubmissionQueue {
 
   async submit(
     api: SkpApiClient,
-    params: { schoolId: string; studentId: string; assignmentId: string; text?: string }
+    params: {
+      schoolId: string;
+      studentId: string;
+      assignmentId: string;
+      text?: string;
+      file?: PendingAttachmentMeta | null;
+      readFileBase64?: (localUri: string) => Promise<string>;
+      deleteLocalFile?: (localUri: string) => Promise<void>;
+    }
   ): Promise<HomeworkQueueEntry> {
     const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
-    // Deduplicate concurrent double-taps for the exact same assignment while in flight!
     const existingFlight = this.activeSubmits.get(scopeKey);
     if (existingFlight) return existingFlight;
 
@@ -875,13 +1071,18 @@ export class HomeworkSubmissionQueue {
         const all = await this.list();
         const prev = all.find((e) => e.scopeKey === scopeKey) ?? null;
         const snapshotText = String(params.text !== undefined ? params.text : prev?.draftText ?? "").trim();
-        if (!snapshotText) {
+        const snapshotFile = params.file === undefined ? (prev?.draftFile ?? null) : params.file;
+        if (!snapshotText && !snapshotFile) {
           throw new Error("EMPTY_SUBMISSION");
+        }
+        if (snapshotFile) {
+          const v = validateHomeworkAttachment(snapshotFile);
+          if (!v.ok) throw new Error(v.code);
         }
         const canReuseOp =
           Boolean(prev?.operationId) &&
           (prev!.state === "unsent" || prev!.state === "in_flight") &&
-          prev!.inFlightText === snapshotText;
+          HomeworkSubmissionQueue.samePayload(prev!.inFlightText ?? "", prev!.inFlightFile, snapshotText, snapshotFile);
         const operationId = canReuseOp ? prev!.operationId! : `hwop-${makeRequestId()}`;
         const attemptCount = (canReuseOp ? prev!.attemptCount : 0) + 1;
         const row: HomeworkQueueEntry = {
@@ -891,7 +1092,9 @@ export class HomeworkSubmissionQueue {
           assignmentId: params.assignmentId,
           operationId,
           draftText: prev?.draftText ?? snapshotText,
+          draftFile: prev?.draftFile ?? snapshotFile,
           inFlightText: snapshotText,
+          inFlightFile: snapshotFile,
           state: "in_flight",
           lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
           lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
@@ -909,8 +1112,44 @@ export class HomeworkSubmissionQueue {
         return row;
       });
 
-      const snapshotText = sending.inFlightText!;
+      const snapshotText = sending.inFlightText ?? "";
+      const snapshotFile = sending.inFlightFile;
       const operationId = sending.operationId!;
+
+      let fileBase64: string | undefined;
+      if (snapshotFile) {
+        if (!params.readFileBase64) {
+          const missing: HomeworkQueueEntry = {
+            ...sending,
+            state: "rejected",
+            operationId: null,
+            inFlightText: null,
+            inFlightFile: null,
+            lastErrorCode: "FILE_READER_MISSING",
+            lastErrorMessage: "Cannot read attached file on this device.",
+            updatedAtIso: new Date().toISOString(),
+          };
+          await this.upsert(missing);
+          return missing;
+        }
+        try {
+          fileBase64 = await params.readFileBase64(snapshotFile.localUri);
+        } catch {
+          const missing: HomeworkQueueEntry = {
+            ...sending,
+            state: "rejected",
+            operationId: null,
+            inFlightText: null,
+            inFlightFile: null,
+            draftFile: null,
+            lastErrorCode: "PENDING_FILE_MISSING",
+            lastErrorMessage: "Attached file is no longer available on this device. Please select the file again.",
+            updatedAtIso: new Date().toISOString(),
+          };
+          await this.upsert(missing);
+          return missing;
+        }
+      }
 
       const res = await api.request<{
         replayed?: boolean;
@@ -921,15 +1160,18 @@ export class HomeworkSubmissionQueue {
           action: "submit_assignment",
           assignmentId: params.assignmentId,
           studentId: params.studentId,
-          textBody: snapshotText,
+          ...(snapshotText ? { textBody: snapshotText } : {}),
+          ...(snapshotFile && fileBase64 ? { fileName: snapshotFile.fileName, fileBase64 } : {}),
           idempotencyKey: operationId,
         },
       });
 
-      return this.runSerialized(async () => {
+      const resultRow = await this.runSerialized(async () => {
         const all = await this.list();
         const latest = all.find((e) => e.scopeKey === scopeKey) ?? sending;
-        const userEditedInFlight = latest.draftText.trim() !== "" && latest.draftText.trim() !== snapshotText;
+        const userEditedInFlight =
+          (latest.draftText.trim() !== "" || latest.draftFile !== null) &&
+          !HomeworkSubmissionQueue.samePayload(latest.draftText.trim(), latest.draftFile, snapshotText, snapshotFile);
         const now = new Date().toISOString();
         let nextRow: HomeworkQueueEntry;
 
@@ -938,7 +1180,9 @@ export class HomeworkSubmissionQueue {
             ...latest,
             operationId: null,
             inFlightText: null,
+            inFlightFile: null,
             draftText: userEditedInFlight ? latest.draftText : "",
+            draftFile: userEditedInFlight ? latest.draftFile : null,
             state: userEditedInFlight ? "draft" : "confirmed",
             lastConfirmedSubmissionId: res.data.submission?.id ?? latest.lastConfirmedSubmissionId,
             lastConfirmedRevisionNo: res.data.submission?.revision_no ?? latest.lastConfirmedRevisionNo,
@@ -953,9 +1197,10 @@ export class HomeworkSubmissionQueue {
             ...latest,
             operationId,
             inFlightText: snapshotText,
+            inFlightFile: snapshotFile,
             state: "unsent",
             lastErrorCode: res.code,
-            lastErrorMessage: "Connection interrupted — your answer is kept safely on this device. Retry to confirm receipt.",
+            lastErrorMessage: "Connection interrupted — your answer and attachment are kept safely on this device. Retry to confirm receipt.",
             updatedAtIso: now,
           };
         } else if (res.status === 409) {
@@ -963,6 +1208,7 @@ export class HomeworkSubmissionQueue {
             ...latest,
             operationId: null,
             inFlightText: null,
+            inFlightFile: null,
             state: "conflict",
             lastErrorCode: res.code,
             lastErrorMessage: res.message,
@@ -973,6 +1219,7 @@ export class HomeworkSubmissionQueue {
             ...latest,
             operationId: null,
             inFlightText: null,
+            inFlightFile: null,
             state: "rejected",
             lastErrorCode: res.code,
             lastErrorMessage: res.message,
@@ -985,6 +1232,11 @@ export class HomeworkSubmissionQueue {
         await this.writeAll(all);
         return nextRow;
       });
+
+      if (res.ok && snapshotFile && params.deleteLocalFile && resultRow.draftFile?.localUri !== snapshotFile.localUri) {
+        await params.deleteLocalFile(snapshotFile.localUri).catch(() => undefined);
+      }
+      return resultRow;
     })();
 
     this.activeSubmits.set(scopeKey, flightPromise);

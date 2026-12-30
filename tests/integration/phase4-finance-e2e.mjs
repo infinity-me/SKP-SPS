@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+import { resolveAndLoginCookie } from "./_school-id-helper.mjs";
 
 function base32Decode(str) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -148,8 +149,16 @@ async function createUserWithRole({ schoolId, roleCodes, displayName, enrollMfa 
   }
 
   const jar = new JarSession();
-  const login = await jar.req("/api/v1/auth/login", { method: "POST", json: { email, password } });
-  assert.equal(login.status, 200, `Login failed for ${displayName}: ${login.text}`);
+  const login = await resolveAndLoginCookie(admin, APP_URL, {
+    email,
+    password,
+    jar,
+    appReq: async (p, o) => {
+      const r = await o.jar.req(p, { method: o.method || "GET", json: o.body });
+      return { res: { status: r.status }, json: r.json, text: r.text };
+    },
+  });
+  assert.equal(login.res.status, 200, `Login failed for ${displayName}: ${login.text}`);
 
   if (enrollMfa) {
     const enroll = await jar.req("/api/v1/auth/mfa/enroll", { method: "POST", json: { friendlyName: displayName } });

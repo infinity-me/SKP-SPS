@@ -3,6 +3,12 @@ import type { Database } from "../../../../packages/database-types/src/index";
 import { getBearerTokenForClient, getTransportAuthErrorForClient } from "@/lib/supabase/server";
 import { getSchoolTodayIso } from "@/lib/school";
 import {
+  extractJwtSessionId,
+  isRoleAllowedForEntryMode,
+  readSessionEntryMode,
+  type ResolvedAuthEntryMode,
+} from "./school-id";
+import {
   isGuardianLinkActive,
   isMembershipDateActive,
   isMfaRequiredForRoles,
@@ -39,6 +45,7 @@ export type IdentityResolutionResult =
         email: string | null;
         lastSignInAt: string | null;
       };
+      authEntryMode: ResolvedAuthEntryMode | null;
       profile: {
         id: string;
         displayName: string;
@@ -60,7 +67,8 @@ export type IdentityResolutionResult =
  * NEVER trusts `user_metadata`, `localStorage`, query params, or client role headers.
  */
 export async function resolveServerIdentity(
-  supabase: SupabaseClient<Database> | null
+  supabase: SupabaseClient<Database> | null,
+  options?: { skipEntryModeFilter?: boolean }
 ): Promise<IdentityResolutionResult> {
   if (!supabase) {
     return {
@@ -95,6 +103,23 @@ export async function resolveServerIdentity(
       message: "Please sign in to access this resource.",
     };
   }
+
+  // Resolve verified session entry mode (`student_id`, `teacher_id`, `guardian_email`, `admin_email`).
+  let sessionId = extractJwtSessionId(bearerToken);
+  if (!sessionId && !bearerToken) {
+    try {
+      const { data: sData } = await supabase.auth.getSession();
+      sessionId = extractJwtSessionId(sData?.session?.access_token);
+    } catch {
+      sessionId = null;
+    }
+  }
+  const entryLookup = await readSessionEntryMode(sessionId);
+  const authEntryMode: ResolvedAuthEntryMode | null = entryLookup.mode
+    ? entryLookup.mode
+    : entryLookup.tablePresent
+    ? "direct_provider"
+    : null;
 
   const { data: profile } = await supabase
     .from("profiles")
@@ -158,6 +183,15 @@ export async function resolveServerIdentity(
       for (const row of activeRows) {
         const role = roleById.get(row.role_id);
         if (!role) continue;
+        // Strict server-side entry-mode gate: a guardian email session, student ID session,
+        // teacher ID session, or unrecorded direct provider session can NEVER cross roles!
+        if (
+          !options?.skipEntryModeFilter &&
+          authEntryMode !== null &&
+          !isRoleAllowedForEntryMode(authEntryMode, role.code)
+        ) {
+          continue;
+        }
         memberships.push({
           membershipId: row.id,
           schoolId: row.school_id,
@@ -204,6 +238,7 @@ export async function resolveServerIdentity(
       email: user.email ?? null,
       lastSignInAt: user.last_sign_in_at ?? null,
     },
+    authEntryMode,
     profile: profile
       ? {
           id: profile.id,

@@ -7,8 +7,8 @@ appId: in.skpsps.staff.isolated
 - assertVisible: "SKP Sainik Public School"
 - assertVisible: "ISOLATED BUILD"
 - tapOn:
-    id: "staff-login-email"
-- inputText: ${STAFF_EMAIL}
+    id: "staff-login-teacherid"
+- inputText: ${STAFF_TEACHER_ID}
 - tapOn:
     id: "staff-login-password"
 - inputText: ${STAFF_PASSWORD}

@@ -1,19 +1,11 @@
 import axios from 'axios';
 
-const api = axios.create({
-    baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api',
-});
+// Retired legacy Express Axios client: never inline NEXT_PUBLIC_API_URL or fall back
+// to any loopback host in Worker/browser bundles.
+const api = axios.create({});
 
-
-// 🔐 Attach JWT token automatically
-api.interceptors.request.use((config) => {
-    if (typeof window !== "undefined") {
-        const token = localStorage.getItem("token");
-        if (token) {
-            config.headers.Authorization = token;
-        }
-    }
-    return config;
+api.interceptors.request.use(() => {
+    return Promise.reject(new Error('Legacy backend API is retired. Use the current school portal module.'));
 });
 
 

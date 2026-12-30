@@ -38,6 +38,7 @@ const menuItems = [
             { name: "Institution Profile", href: "/admin/institution", icon: <Building2 size={18} /> },
             { name: "Academics Setup", href: "/admin/academics", icon: <Layers size={18} /> },
             { name: "Roles & Permissions", href: "/admin/roles", icon: <ShieldCheck size={18} /> },
+{ name: "School Login IDs", href: "/admin/login-ids", icon: <ShieldCheck size={18} /> },
             { name: "Audit History", href: "/admin/audit", icon: <History size={18} /> },
         ]
     },

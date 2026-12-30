@@ -99,6 +99,7 @@ export async function GET(request: NextRequest) {
       minSupportedAppVersion: MIN_SUPPORTED_APP_VERSION,
       clientVersionSupported: versionOk,
       authMode: routeCtx.authMode,
+      authEntryMode: identity.authEntryMode,
       schoolId: primarySchoolId,
       availableSchoolIds: schoolIds,
       school,

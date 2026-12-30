@@ -1,0 +1,64 @@
+# Supabase Free-Plan Logical Backup & Recovery Runbook
+
+> **Status (2026-12-30):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan**, which does **not** include managed daily backups or Point-in-Time Recovery (PITR). A restorable backup of the actual hosted project has **not** yet been created or verified. Live student onboarding and live finance remain **ON HOLD** until an owner-held encrypted export and off-project restore drill are completed.
+>
+> Reference: [Supabase Database Backups](https://supabase.com/docs/guides/platform/backups)
+
+## What Existing Checks Do **Not** Prove
+
+- Postgres `pg_stat_archiver` counters confirm WAL archiving inside the host infrastructure only; on the Free plan they do **not** provide owner-downloadable snapshots or PITR.
+- Clean schema replay (`000001..000030`) and CI synthetic T15 `pg_dump`/`pg_restore` prove schema and script mechanics on disposable databases — **never** recoverability of real hosted records.
+
+## Owner-Controlled Export Procedure (Run Privately — Never in CI)
+
+> **Safety rules:** Never commit dumps to Git, never upload dumps to GitHub Actions artifacts, never store unencrypted dumps inside OneDrive/synced Desktop folders, and never paste secrets or connection strings into chat.
+
+### 1. Logical Database Export (Application Data, Schema & Roles)
+
+Connect directly with the Supabase CLI using the owner's direct/session database URL (stored only in a transient shell variable):
+
+```bash
+# 1. Roles (metadata only; excludes managed superuser passwords)
+supabase db dump --db-url "$DIRECT_DB_URL" --role-only -f skp-roles-$(date -u +%Y%m%d).sql
+
+# 2. Application schemas (public + app_private) — schema + data
+pg_dump "$DIRECT_DB_URL" --format=custom --no-owner --no-privileges \
+  --schema=public --schema=app_private \
+  -f skp-app-$(date -u +%Y%m%d).dump
+
+# 3. Checksum manifest
+sha256sum skp-roles-*.sql skp-app-*.dump > SHA256SUMS.txt
+```
+
+### 2. Documented Managed-Schema & Auth Limitations
+
+- **Supabase Auth (`auth.*`):** Password hashes, TOTP MFA factors/secrets, active sessions, and identity rows reside in the managed `auth` schema. A plain `public`/`app_private` dump **does not** restore user passwords or enrolled MFA factors. After restoring to a fresh project, users must re-verify or re-enrol MFA unless Supabase-supported project migration tooling preserves `auth` safely under matching secrets/keys.
+- **Managed extensions/triggers:** `storage.*`, `realtime.*`, and `supabase_migrations.*` are managed by the platform. Restore schema migrations cleanly first before loading application data if rebuilding from scratch.
+- **App configuration outside SQL:** Keep an encrypted inventory (without committing values) of:
+  - Worker environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_APP_ORIGIN`, `ENABLE_EXTERNAL_DELIVERY=false`, `ENABLE_LIVE_FINANCE` state)
+  - Encrypted Worker secret slot names (`SUPABASE_SECRET_KEY`, `FINANCE_VAULT_KEY` if ever enabled)
+  - Supabase Auth redirect URLs and provider settings
+  - Cloudflare Worker deployment ID / Git commit SHA
+
+### 3. Storage Object Export & Checksum Manifest
+
+Export every object from **both** public and private buckets (`public-media`, `academic-files`, `certificates`, `payment-proofs`, etc.) via an owner-run script reading `SUPABASE_URL` + `SUPABASE_SECRET_KEY` from local memory only, writing to a private encrypted directory with a matching `storage-SHA256SUMS.txt` manifest mapping `<bucket>/<object_path>` → `sha256` + byte length.
+
+### 4. Encryption, Storage & Retention
+
+- Encrypt the export bundle (`skp-roles-*.sql`, `skp-app-*.dump`, `storage/`, manifests) using `age` or `gpg` with an owner-held key stored separately from the archive.
+- Store encrypted archives outside this repository and outside synced Desktop/OneDrive folders (e.g., offline encrypted drive + separate private cloud vault).
+- Suggested retention before production onboarding: daily exports (14 days), weekly (8 weeks), monthly (12 months). Verify zero stale plaintext copies remain after encryption.
+
+### 5. Isolated Restore Rehearsal (Never Over Hosted Staging!)
+
+1. Start a disposable local Postgres / Supabase stack (`supabase start` or ephemeral container).
+2. Restore roles/schema/data with `pg_restore --exit-on-error --no-owner --no-privileges`.
+3. Verify table counts (`roles=24`, `permissions=117`, `role_permissions=303` as of `000030`), RLS enabled (`relrowsecurity = true`) on `public.login_identifiers`, `app_private.session_auth_entries`, and all application tables, and an application read via `/api/v1/public/school` + authenticated RLS query.
+4. Re-upload sample Storage objects into the local bucket and compare SHA-256 against `storage-SHA256SUMS.txt`.
+5. Destroy the disposable container and record the date, operator, dump checksum prefix, and pass/fail result.
+
+## Current Rehearsal Gap
+
+- **Verified in CI (synthetic only):** `supabase-integration.yml` runs `pg_dump --format=custom` → `pg_restore --exit-on-error`, checks restored catalog counts + RLS on `public.login_identifiers` & `app_private.session_auth_entries`, and verifies a synthetic Storage upload/download SHA-256 roundtrip.
+- **Not yet run on hosted staging:** Actual owner-controlled export of `pbabwsihoffmlujgykdp` and offline restore test. Upgrade to a Supabase plan with managed backups/PITR **or** complete and schedule this owner-controlled encrypted export workflow before any live student onboarding or live finance activation.

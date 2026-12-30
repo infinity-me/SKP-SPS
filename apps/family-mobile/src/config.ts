@@ -7,7 +7,7 @@ const isIsolated = appEnv === "isolated";
 export const APP_CONFIG = {
   appKind: "family" as const,
   appEnv,
-  appVersion: Constants.expoConfig?.version || "0.1.4",
+  appVersion: Constants.expoConfig?.version || "0.1.5",
   // Configured strictly via app.config.ts extra.* (never embeds hosted staging URLs inside isolated bundles!).
   apiBaseUrl: (extra.apiBaseUrl || process.env.EXPO_PUBLIC_API_BASE_URL || "").replace(/\/$/, ""),
   supabaseUrl: (extra.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || "").replace(/\/$/, ""),

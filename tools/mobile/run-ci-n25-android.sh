@@ -6,8 +6,8 @@ export MAESTRO_CLI_NO_ANALYTICS=1
 
 MODE="full"
 EXPLICIT_SERIAL="${ANDROID_SERIAL:-}"
-FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.4.apk"
-STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.4.apk"
+FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.5.apk"
+STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.5.apk"
 EXPECTED_MANIFEST="artifacts/android-isolated/SHA256SUMS.txt"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c}"
 EXPECTED_VERSION_CODE=""
@@ -236,21 +236,27 @@ const api = "http://127.0.0.1:3000";
 if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(sb)) { console.error("ABORT: non-loopback SB"); process.exit(1); }
 for (const key of ["teacher", "guardian", "pupilA"]) {
   const acc = fix.accounts[key];
-  const r = await fetch(`${sb}/auth/v1/token?grant_type=password`, {
+  const isGuard = key === "guardian";
+  const loginUrl = isGuard ? `${api}/api/v1/auth/login` : `${api}/api/v1/auth/school-id-login`;
+  const loginPayload = isGuard
+    ? { entry: "guardian", email: acc.email, password: acc.password, transport: "bearer" }
+    : { category: key === "pupilA" ? "student" : "staff", identifier: key === "pupilA" ? acc.registrationNo : acc.teacherId, password: acc.password, transport: "bearer" };
+  const r = await fetch(loginUrl, {
     method: "POST",
-    headers: { "Content-Type": "application/json", apikey: anon },
-    body: JSON.stringify({ email: acc.email, password: acc.password }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(loginPayload),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) {
+  const tok = j?.session?.accessToken;
+  if (!r.ok || !tok) {
     console.error(`PREFLIGHT_FAIL auth ${key} status=${r.status}`);
     process.exit(1);
   }
   const cr = await fetch(`${api}/api/v1/mobile/capabilities`, {
-    headers: { Authorization: `Bearer ${j.access_token}`, "x-skp-app-version": "0.1.4" },
+    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.5" },
   });
   const cj = await cr.json().catch(() => ({}));
-  console.log(`PREFLIGHT_OK ${key}: auth=${r.status} caps=${cr.status} role=${cj.selectedRoleCode || "-"} mfa=${cj.mfa?.currentLevel || "-"}`);
+  console.log(`PREFLIGHT_OK ${key}: auth=${r.status} entry=${cj.authEntryMode || "-"} caps=${cr.status} role=${cj.selectedRoleCode || "-"} mfa=${cj.mfa?.currentLevel || "-"}`);
   if (cr.status !== 200) process.exit(1);
 }
 '
@@ -267,12 +273,12 @@ adb_t install -r "$STAFF_APK"
 read_fix() {
   FIXTURE_PATH="$FIXTURE_PATH" node -e "const f=JSON.parse(require('fs').readFileSync(process.env.FIXTURE_PATH,'utf8')); console.log($1);"
 }
-STAFF_EMAIL="$(read_fix 'f.accounts.teacher.email')"
+STAFF_TEACHER_ID="$(read_fix 'f.accounts.teacher.teacherId')"
 STAFF_PASSWORD="$(read_fix 'f.accounts.teacher.password')"
 STAFF_TOTP_SECRET="$(read_fix 'f.accounts.teacher.totpSecret')"
 GUARDIAN_EMAIL="$(read_fix 'f.accounts.guardian.email')"
 GUARDIAN_PASSWORD="$(read_fix 'f.accounts.guardian.password')"
-PUPIL_EMAIL="$(read_fix 'f.accounts.pupilA.email')"
+PUPIL_REG_NO="$(read_fix 'f.accounts.pupilA.registrationNo')"
 PUPIL_PASSWORD="$(read_fix 'f.accounts.pupilA.password')"
 echo "::add-mask::$STAFF_PASSWORD"
 echo "::add-mask::$STAFF_TOTP_SECRET"
@@ -398,7 +404,7 @@ export MAESTRO_DEVICE="$TARGET_SERIAL"
 # Never screenshot MFA code entry screen!
 echo "=== N25 Step 1a: Staff Login & Open MFA Card ==="
 if maestro --device "$TARGET_SERIAL" test \
-  -e STAFF_EMAIL="$STAFF_EMAIL" \
+  -e STAFF_TEACHER_ID="$STAFF_TEACHER_ID" \
   -e STAFF_PASSWORD="$STAFF_PASSWORD" \
   tests/mobile/maestro-n25-full-staff-1a.yaml; then
   REM=$(( 30 - ( $(date +%s) % 30 ) ))
@@ -427,7 +433,7 @@ if [ "$OVERALL_RC" -eq 0 ]; then
   if maestro --device "$TARGET_SERIAL" test \
     -e GUARDIAN_EMAIL="$GUARDIAN_EMAIL" \
     -e GUARDIAN_PASSWORD="$GUARDIAN_PASSWORD" \
-    -e PUPIL_EMAIL="$PUPIL_EMAIL" \
+    -e PUPIL_REG_NO="$PUPIL_REG_NO" \
     -e PUPIL_PASSWORD="$PUPIL_PASSWORD" \
     tests/mobile/maestro-n25-full-family-1.yaml; then
     echo "MAESTRO_N25_FAMILY_1=PASS"

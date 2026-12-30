@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { resolveAndLoginCookie } from './_school-id-helper.mjs';
 
 const LOCAL_SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || 'http://127.0.0.1:54321';
 const LOCAL_APP_URL = process.env.LOCAL_APP_URL || 'http://127.0.0.1:3000';
@@ -135,7 +136,7 @@ async function main() {
 
   async function loginAal2(email) {
     const jar = new Map();
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email, password: pw } });
+    const r = await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email, password: pw, jar, appReq });
     assert(r.res.status === 200, `Login failed: ${r.res.status}`);
     const en = await appReq('/api/v1/auth/mfa/enroll', { method: 'POST', jar });
     assert(en.res.status === 200 && en.json?.factorId && en.json?.secret, 'MFA enroll failed');
@@ -166,7 +167,7 @@ async function main() {
   const reg2Jar = await loginAal2(reg2.email);
   const itJar = await loginAal2(itAdmin.email);
   const teacherJar = new Map();
-  await appReq('/api/v1/auth/login', { method: 'POST', jar: teacherJar, body: { email: teacher.email, password: pw } });
+  await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: teacher.email, password: pw, jar: teacherJar, appReq });
   const gJar = new Map();
   await appReq('/api/v1/auth/login', { method: 'POST', jar: gJar, body: { email: guardUser.email, password: pw } });
 

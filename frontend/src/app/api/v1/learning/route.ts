@@ -3,6 +3,9 @@ import { z } from "zod";
 import contracts from "../../../../../../packages/contracts/src/index.js";
 import academicsDomain from "../../../../../../packages/domain/src/academics.js";
 import { createPhase3AdminClient, detectAllowedFileMime } from "@/lib/phase3/server-db";
+import { createSupabaseRouteClient } from "@/lib/supabase/server";
+import { resolveServerIdentity } from "@/lib/auth/identity";
+import { isSameOriginRequest } from "@/lib/security/csrf";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { getSchoolTodayIso } from "@/lib/school";
 import {
@@ -477,14 +480,133 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const raw = await request.json().catch(() => null);
+  const requestId = request.headers.get("x-request-id") || contracts.createRequestId();
+
+  // 1. Enforce media type and size bounds before reading/parsing the body.
+  const contentType = (request.headers.get("content-type") || "").toLowerCase();
+  if (!contentType.includes("application/json")) {
+    return privateJson(
+      errorEnvelope({
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        message: "Expected an application/json request body.",
+        requestId,
+      }),
+      415,
+      requestId
+    );
+  }
+  const declaredLen = Number(request.headers.get("content-length") || "0");
+  const MAX_LEARNING_BODY_BYTES = 6_800_000;
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_LEARNING_BODY_BYTES) {
+    return privateJson(
+      errorEnvelope({
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Request body exceeds maximum permitted upload size.",
+        requestId,
+      }),
+      413,
+      requestId
+    );
+  }
+
+  // 2. Establish authenticated context (Bearer or same-origin cookie) BEFORE validation or privileged DB client creation!
+  const routeCtx = createSupabaseRouteClient(request);
+  if (!routeCtx) {
+    return privateJson(
+      errorEnvelope({ code: "AUTH_UNCONFIGURED", message: "Authentication service unavailable.", requestId }),
+      503,
+      requestId
+    );
+  }
+  if (routeCtx.authError) {
+    return privateJson(
+      errorEnvelope({ code: routeCtx.authError.code, message: routeCtx.authError.message, requestId }),
+      routeCtx.authError.status,
+      requestId
+    );
+  }
+  if (
+    routeCtx.authMode === "cookie" &&
+    !isSameOriginRequest({
+      requestUrl: request.url,
+      originHeader: request.headers.get("origin"),
+      refererHeader: request.headers.get("referer"),
+      appOriginEnv: process.env.NEXT_PUBLIC_APP_ORIGIN,
+    })
+  ) {
+    return privateJson(
+      errorEnvelope({
+        code: "CSRF_ORIGIN_DENIED",
+        message: "Cross-origin requests are not permitted.",
+        requestId,
+      }),
+      403,
+      requestId
+    );
+  }
+  const authIdentity = await resolveServerIdentity(routeCtx.supabase);
+  if (!authIdentity.ok) {
+    return privateJson(
+      errorEnvelope({ code: authIdentity.code, message: authIdentity.message, requestId }),
+      authIdentity.status,
+      requestId,
+      routeCtx
+    );
+  }
+
+  // 3. Enforce actual body byte size, parse JSON, and validate action schema.
+  const rawText = await request.text().catch(() => null);
+  if (rawText === null) {
+    return privateJson(
+      errorEnvelope({ code: "INVALID_JSON", message: "Could not read request body.", requestId }),
+      422,
+      requestId,
+      routeCtx
+    );
+  }
+  if (new TextEncoder().encode(rawText).byteLength > MAX_LEARNING_BODY_BYTES) {
+    return privateJson(
+      errorEnvelope({
+        code: "PAYLOAD_TOO_LARGE",
+        message: "Request body exceeds maximum permitted upload size.",
+        requestId,
+      }),
+      413,
+      requestId,
+      routeCtx
+    );
+  }
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return privateJson(
+      errorEnvelope({ code: "VALIDATION_FAILED", message: "Review learning submission fields.", requestId }),
+      422,
+      requestId,
+      routeCtx
+    );
+  }
+
   const parsed = LearningActionSchema.safeParse(raw);
   if (!parsed.success) {
-    return privateJson(errorEnvelope({ code: "VALIDATION_FAILED", message: "Review learning submission fields.", requestId: "val-err" }), 422, "val-err");
+    return privateJson(
+      errorEnvelope({ code: "VALIDATION_FAILED", message: "Review learning submission fields.", requestId }),
+      422,
+      requestId,
+      routeCtx
+    );
   }
 
   const admin = createPhase3AdminClient();
-  if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: "no-admin" }), 503, "no-admin");
+  if (!admin) {
+    return privateJson(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId }),
+      503,
+      requestId,
+      routeCtx
+    );
+  }
 
   const d = parsed.data;
 

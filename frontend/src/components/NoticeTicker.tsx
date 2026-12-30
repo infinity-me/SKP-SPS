@@ -3,25 +3,32 @@
 import React, { useEffect, useState } from "react"
 import { motion } from "framer-motion"
 import { Bell, ArrowRight } from "lucide-react"
-import { publicDataService } from "@/lib/api"
-import { cn } from "@/lib/utils"
+
+interface PublicNoticeItem {
+    id?: string
+    title: string
+    published_at?: string | null
+    created_at?: string | null
+}
 
 export default function NoticeTicker() {
-    const [notices, setNotices] = useState<any[]>([])
+    const [notices, setNotices] = useState<PublicNoticeItem[]>([])
     const [isLoading, setIsLoading] = useState(true)
 
     useEffect(() => {
         const fetchNotices = async () => {
             try {
-                const res = await publicDataService.getNotices()
-                setNotices(res.data.data || [])
+                const res = await fetch("/api/v1/public/notices?limit=10", { cache: "no-store" })
+                if (!res.ok) return
+                const json = (await res.json()) as { items?: PublicNoticeItem[] } | null
+                setNotices(Array.isArray(json?.items) ? json.items : [])
             } catch (err) {
                 console.error("Failed to fetch notices for ticker:", err)
             } finally {
                 setIsLoading(false)
             }
         }
-        fetchNotices()
+        void fetchNotices()
     }, [])
 
     if (isLoading || notices.length === 0) return null
@@ -60,7 +67,9 @@ export default function NoticeTicker() {
                             <div key={i} className="flex items-center gap-4 text-white/80 hover:text-gold-500 transition-colors cursor-pointer group/item">
                                 <span className="text-xs font-bold leading-none">{notice.title}</span>
                                 <div className="w-1 h-1 rounded-full bg-gold-500/40" />
-                                <span className="text-[10px] opacity-40 uppercase tracking-tighter">{new Date(notice.date).toLocaleDateString()}</span>
+                                <span className="text-[10px] opacity-40 uppercase tracking-tighter">
+                                    {notice.published_at || notice.created_at ? new Date(notice.published_at || notice.created_at || "").toLocaleDateString() : ""}
+                                </span>
                                 <ArrowRight size={12} className="opacity-0 group-hover/item:opacity-100 transition-opacity ml-1" />
                             </div>
                         ))}

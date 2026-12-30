@@ -6,8 +6,10 @@ appId: in.skpsps.family.isolated
     clearState: false
 - extendedWaitUntil:
     visible:
-      id: "family-login-submit"
+      id: "family-entry-guardian"
     timeout: 15000
+- tapOn:
+    id: "family-entry-guardian"
 - tapOn:
     id: "family-login-email"
 - inputText: ${GUARDIAN_EMAIL}

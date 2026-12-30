@@ -96,14 +96,23 @@ export async function requireFamilyApi(request: NextRequest): Promise<FamilyAuth
     };
   }
 
+  const allowOwnStudent =
+    identity.authEntryMode === "student_id" || identity.authEntryMode === null;
+  const allowGuardianChildren =
+    identity.authEntryMode === "guardian_email" || identity.authEntryMode === null;
+
   const db = asAcademicsClient(routeCtx.supabase);
   const [{ data: own }, linked] = await Promise.all([
-    db
-      .from("students")
-      .select("id, school_id, full_name, admission_no, status")
-      .eq("profile_id", identity.profile.id)
-      .maybeSingle(),
-    resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id),
+    allowOwnStudent
+      ? db
+          .from("students")
+          .select("id, school_id, full_name, admission_no, status")
+          .eq("profile_id", identity.profile.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    allowGuardianChildren
+      ? resolveAuthorizedChildren(routeCtx.supabase, identity.profile.id)
+      : Promise.resolve([]),
   ]);
 
   return {

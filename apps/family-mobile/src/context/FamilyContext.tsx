@@ -3,6 +3,7 @@ import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
 import { HomeworkSubmissionQueue, ScopedSubjectCache, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
 import { APP_CONFIG } from "../config";
 import { secureStoreAdapter } from "../storage";
+import { deletePendingAttachmentFile } from "../lib/pendingFiles";
 
 export interface LinkedChild {
   studentId: string;
@@ -34,6 +35,7 @@ interface FamilyContextValue {
   signedIn: boolean;
   caps: CapabilitiesState | null;
   activeMode: "student" | "guardian" | null;
+  authEntryMode: string | null;
   setActiveMode: (mode: "student" | "guardian") => void;
   childrenList: LinkedChild[];
   selectedStudentId: string | null;
@@ -44,8 +46,10 @@ interface FamilyContextValue {
   cache: ScopedSubjectCache;
   homeworkQueue: HomeworkSubmissionQueue | null;
   subjectGen: number;
-  signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
+  signInStudent: (registrationNo: string, password: string) => Promise<{ ok: boolean; message?: string }>;
+  signInGuardian: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
+  getAccessToken: () => Promise<string | null>;
   refreshIdentity: () => Promise<void>;
   clearLocalCache: () => void;
 }
@@ -78,6 +82,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [activeMode, setActiveModeState] = useState<"student" | "guardian" | null>(null);
+  const [authEntryMode, setAuthEntryMode] = useState<string | null>(null);
   const [childrenList, setChildrenList] = useState<LinkedChild[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [lastRefreshIso, setLastRefreshIso] = useState<string | null>(null);
@@ -92,6 +97,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     setSignedIn(false);
     setCaps(null);
     setActiveModeState(null);
+    setAuthEntryMode(null);
     setChildrenList([]);
     setSelectedStudentId(null);
     setLastRefreshIso(null);
@@ -130,7 +136,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     }
 
     const d = capRes.data;
-    const fModes: string[] = Array.isArray(d.familyModes) ? d.familyModes : [];
+    const entryModeVal = typeof d.authEntryMode === "string" ? d.authEntryMode : null;
+    const rawModes: string[] = Array.isArray(d.familyModes) ? d.familyModes : [];
+    // Enforce server entry mode on UI too (never show student mode on a guardian email session!)
+    const fModes =
+      entryModeVal === "student_id"
+        ? rawModes.filter((m) => m === "student")
+        : entryModeVal === "guardian_email"
+        ? rawModes.filter((m) => m === "guardian")
+        : rawModes;
+    setAuthEntryMode(entryModeVal);
     const nextCaps: CapabilitiesState = {
       schoolId: d.schoolId ?? null,
       schoolName: d.school?.schoolName || SCHOOL_IDENTITY_DEFAULT.name,
@@ -208,12 +223,16 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [activeMode, cache, caps?.profileId]
   );
 
-  const signIn = useCallback(
-    async (email: string, password: string) => {
-      if (!APP_CONFIG.supabaseUrl || !APP_CONFIG.supabasePublishableKey) {
-        return { ok: false, message: "App authentication settings are missing for this build." };
+  const signInStudent = useCallback(
+    async (registrationNo: string, password: string) => {
+      if (!APP_CONFIG.apiBaseUrl) {
+        return { ok: false, message: "App API endpoint is not configured for this build." };
       }
-      const res = await session.signInWithPassword(email, password);
+      const res = await session.signInWithSchoolId(APP_CONFIG.apiBaseUrl, {
+        category: "student",
+        identifier: registrationNo,
+        password,
+      });
       if (!res.ok) return { ok: false, message: res.message };
       await refreshIdentity();
       return { ok: true };
@@ -221,8 +240,23 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [refreshIdentity, session]
   );
 
+  const signInGuardian = useCallback(
+    async (email: string, password: string) => {
+      if (!APP_CONFIG.apiBaseUrl) {
+        return { ok: false, message: "App API endpoint is not configured for this build." };
+      }
+      const res = await session.signInGuardianViaBff(APP_CONFIG.apiBaseUrl, email, password);
+      if (!res.ok) return { ok: false, message: res.message };
+      await refreshIdentity();
+      return { ok: true };
+    },
+    [refreshIdentity, session]
+  );
+
+  const getAccessToken = useCallback(() => session.getValidAccessToken(false), [session]);
+
   const signOut = useCallback(async (scope: "local" | "global" = "local") => {
-    await homeworkQueue?.clearAll();
+    await homeworkQueue?.clearAll(deletePendingAttachmentFile);
     if (caps?.profileId) await secureStoreAdapter.deleteItem(`skp_fam_ui_${caps.profileId}`);
     const out = await session.signOut(scope);
     resetProtectedState();
@@ -243,6 +277,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         signedIn,
         caps,
         activeMode,
+        authEntryMode,
         setActiveMode,
         childrenList,
         selectedStudentId,
@@ -253,8 +288,10 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         cache,
         homeworkQueue,
         subjectGen,
-        signIn,
+        signInStudent,
+        signInGuardian,
         signOut,
+        getAccessToken,
         refreshIdentity,
         clearLocalCache,
       }}

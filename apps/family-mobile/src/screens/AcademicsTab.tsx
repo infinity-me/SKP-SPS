@@ -2,10 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
-import { buildHomeworkScopeKey, type HomeworkQueueEntry } from "@skp/mobile-core";
+import { buildHomeworkScopeKey, type HomeworkQueueEntry, type PendingAttachmentMeta } from "@skp/mobile-core";
 import { useFamily } from "../context/FamilyContext";
 import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, SkpTextInput, uiStyles } from "../components/Ui";
+import {
+  deletePendingAttachmentFile,
+  formatBytesCompact,
+  pickAndStageHomeworkAttachment,
+  readPendingAttachmentBase64,
+} from "../lib/pendingFiles";
 import { SubjectHeader } from "./SubjectHeader";
+import { FamilyQuizSection, type FamilyQuiz, type FamilyQuizAttempt } from "./FamilyQuizSection";
+import { FamilyReportsSection, type ReportSummaryRow } from "./FamilyReportsSection";
 
 interface FamilyAssignment {
   id: string;
@@ -15,6 +23,7 @@ interface FamilyAssignment {
   state: string;
   max_score?: number | null;
   allow_late?: boolean;
+  allowed_mimes?: string[] | null;
   subjects?: { name?: string } | null;
 }
 
@@ -24,6 +33,7 @@ interface FamilySubmission {
   revision_no: number;
   text_body: string | null;
   file_name: string | null;
+  file_size?: number | null;
   status: string;
   is_late: boolean;
   score: number | null;
@@ -35,27 +45,25 @@ interface FamilySubmission {
 interface OverviewPayload {
   student?: { fullName?: string; studentId?: string };
   attendance?: { ratePercent?: number | null; numerator?: number; denominator?: number } | null;
-  reports?: Array<{
-    id: string;
-    revision: number;
-    state: string;
-    snapshot?: { examinationName?: string; percentage?: number; grade?: string } | null;
-  }>;
+  reports?: ReportSummaryRow[];
 }
 
 interface LearningPayload {
   studentId?: string;
   assignments?: FamilyAssignment[];
   submissions?: FamilySubmission[];
+  quizzes?: FamilyQuiz[];
+  attempts?: FamilyQuizAttempt[];
 }
 
 export function AcademicsTab() {
   const insets = useSafeAreaInsets();
-  const { locale, caps, activeMode, selectedStudentId, api, homeworkQueue, subjectGen } = useFamily();
+  const { locale, caps, activeMode, selectedStudentId, api, getAccessToken, homeworkQueue, subjectGen } = useFamily();
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [learning, setLearning] = useState<LearningPayload | null>(null);
   const [queueMap, setQueueMap] = useState<Record<string, HomeworkQueueEntry>>({});
   const [hwTextById, setHwTextById] = useState<Record<string, string>>({});
+  const [hwFileById, setHwFileById] = useState<Record<string, PendingAttachmentMeta | null>>({});
   const [err, setErr] = useState<string | null>(null);
   const [hwMsg, setHwMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -73,12 +81,15 @@ export function AcademicsTab() {
     const rows = await homeworkQueue.list();
     const map: Record<string, HomeworkQueueEntry> = {};
     const draftSeed: Record<string, string> = {};
+    const fileSeed: Record<string, PendingAttachmentMeta | null> = {};
     for (const r of rows) {
       map[r.assignmentId] = r;
       if (r.draftText) draftSeed[r.assignmentId] = r.draftText;
+      if (r.draftFile) fileSeed[r.assignmentId] = r.draftFile;
     }
     setQueueMap(map);
     setHwTextById((prev) => ({ ...draftSeed, ...prev }));
+    setHwFileById((prev) => ({ ...fileSeed, ...prev }));
   }, [homeworkQueue]);
 
   const load = useCallback(async () => {
@@ -118,6 +129,7 @@ export function AcademicsTab() {
   useEffect(() => {
     setHwMsg(null);
     setHwTextById({});
+    setHwFileById({});
     void load();
     return () => {
       genRef.current += 1;
@@ -136,11 +148,59 @@ export function AcademicsTab() {
     }
   };
 
-  const submitHomework = async (assignmentId: string, retryText?: string) => {
+  const handlePickFile = async (a: FamilyAssignment) => {
     if (activeMode !== "student" || !homeworkQueue || !caps?.schoolId || !effectiveStudentId) return;
-    const text = (retryText !== undefined ? retryText : hwTextById[assignmentId] || "").trim();
-    if (!text) {
-      setErr(tr(locale, "Write your answer before submitting.", "जमा करने से पहले अपना उत्तर लिखें।"));
+    setErr(null);
+    const scopeKey = buildHomeworkScopeKey(caps.schoolId, effectiveStudentId, a.id);
+    const picked = await pickAndStageHomeworkAttachment(scopeKey);
+    if (picked.cancelled) return;
+    if (!picked.ok) {
+      setErr(picked.message);
+      return;
+    }
+    const allowed = a.allowed_mimes && a.allowed_mimes.length > 0 ? a.allowed_mimes : ["application/pdf", "image/jpeg", "image/png"];
+    if (!allowed.includes(picked.file.fileMime)) {
+      await deletePendingAttachmentFile(picked.file.localUri);
+      setErr(tr(locale, `This assignment accepts: ${allowed.join(", ")}`, "यह फ़ाइल प्रकार इस गृहकार्य में अनुमत नहीं है।"));
+      return;
+    }
+    const prevFile = hwFileById[a.id];
+    if (prevFile && prevFile.localUri !== picked.file.localUri) {
+      await deletePendingAttachmentFile(prevFile.localUri);
+    }
+    setHwFileById((p) => ({ ...p, [a.id]: picked.file }));
+    await homeworkQueue.saveDraft({
+      schoolId: caps.schoolId,
+      studentId: effectiveStudentId,
+      assignmentId: a.id,
+      text: hwTextById[a.id] ?? "",
+      file: picked.file,
+    });
+    await loadQueue();
+  };
+
+  const handleRemoveFile = async (assignmentId: string) => {
+    const prevFile = hwFileById[assignmentId];
+    if (prevFile) await deletePendingAttachmentFile(prevFile.localUri);
+    setHwFileById((p) => ({ ...p, [assignmentId]: null }));
+    if (activeMode === "student" && homeworkQueue && caps?.schoolId && effectiveStudentId) {
+      await homeworkQueue.saveDraft({
+        schoolId: caps.schoolId,
+        studentId: effectiveStudentId,
+        assignmentId,
+        text: hwTextById[assignmentId] ?? "",
+        file: null,
+      });
+      await loadQueue();
+    }
+  };
+
+  const submitHomework = async (assignmentId: string, retryEntry?: HomeworkQueueEntry) => {
+    if (activeMode !== "student" || !homeworkQueue || !caps?.schoolId || !effectiveStudentId) return;
+    const text = (retryEntry ? (retryEntry.inFlightText ?? "") : (hwTextById[assignmentId] || "")).trim();
+    const file = retryEntry ? retryEntry.inFlightFile : (hwFileById[assignmentId] ?? null);
+    if (!text && !file) {
+      setErr(tr(locale, "Write your answer or attach a PDF/JPEG/PNG file before submitting.", "जमा करने से पहले उत्तर लिखें या फ़ाइल संलग्न करें।"));
       return;
     }
     setHwBusyId(assignmentId);
@@ -152,6 +212,9 @@ export function AcademicsTab() {
         studentId: effectiveStudentId,
         assignmentId,
         text,
+        file,
+        readFileBase64: readPendingAttachmentBase64,
+        deleteLocalFile: deletePendingAttachmentFile,
       });
       await loadQueue();
       if (entry.state === "confirmed" || (entry.state === "draft" && entry.lastConfirmedRevisionNo)) {
@@ -163,10 +226,11 @@ export function AcademicsTab() {
         );
         if (entry.state === "confirmed") {
           setHwTextById((p) => ({ ...p, [assignmentId]: "" }));
+          setHwFileById((p) => ({ ...p, [assignmentId]: null }));
         }
         await load();
       } else if (entry.state === "unsent") {
-        setErr(entry.lastErrorMessage || tr(locale, "Connection interrupted. Your draft is saved — tap Retry to confirm receipt.", "कनेक्शन टूट गया। ड्राफ्ट सुरक्षित है — पुनः प्रयास करें।"));
+        setErr(entry.lastErrorMessage || tr(locale, "Connection interrupted. Draft & attachment kept safely — tap Retry to confirm receipt.", "कनेक्शन टूट गया। ड्राफ्ट सुरक्षित है — पुनः प्रयास करें।"));
       } else if (entry.state === "conflict") {
         setErr(entry.lastErrorMessage || tr(locale, "Conflict with an earlier submission key. Edit or submit again as a new revision.", "पिछले जमा से टकराव मिला। नए संस्करण के रूप में जमा करें।"));
       } else {
@@ -220,6 +284,7 @@ export function AcademicsTab() {
             const qEntry = queueMap[a.id];
             const scopeCheck = caps?.schoolId && effectiveStudentId ? buildHomeworkScopeKey(caps.schoolId, effectiveStudentId, a.id) : null;
             const activeQ = qEntry && (!scopeCheck || qEntry.scopeKey === scopeCheck) ? qEntry : null;
+            const stagedFile = hwFileById[a.id] ?? null;
 
             return (
               <View key={a.id} style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
@@ -242,7 +307,11 @@ export function AcademicsTab() {
                       <Text style={uiStyles.muted}>{formatIstDate(sub.submitted_at)}</Text>
                     </View>
                     {sub.text_body && <Text style={uiStyles.body}>{sub.text_body}</Text>}
-                    {sub.file_name && <Text style={uiStyles.muted}>Attachment: {sub.file_name}</Text>}
+                    {sub.file_name && (
+                      <Text style={uiStyles.muted}>
+                        Attachment: {sub.file_name}{sub.file_size ? ` (${formatBytesCompact(sub.file_size)})` : ""}
+                      </Text>
+                    )}
                     {sub.feedback_released_at && (sub.feedback || sub.score != null) ? (
                       <Banner
                         tone={sub.status === "returned" ? "warning" : "success"}
@@ -271,10 +340,31 @@ export function AcademicsTab() {
                       accessibilityLabel={`Homework answer for ${a.title}`}
                       value={hwTextById[a.id] ?? ""}
                       onChangeText={(t) => handleDraftChange(a.id, t)}
-                      placeholder={subs.length > 0 ? tr(locale, "Write revised answer...", "संशोधित उत्तर लिखें...") : tr(locale, "Type your answer...", "अपना उत्तर लिखें...")}
+                      placeholder={subs.length > 0 ? tr(locale, "Write revised answer (optional if attaching file)...", "संशोधित उत्तर लिखें...") : tr(locale, "Type your answer (optional if attaching file)...", "अपना उत्तर लिखें...")}
                       multiline
                     />
+                    {stagedFile && (
+                      <View style={{ backgroundColor: SKP_COLORS.navySoft, borderRadius: SKP_RADIUS.md, padding: 8, gap: 4 }}>
+                        <Text testID={`hw-file-${asgIdx}`} style={[uiStyles.body, { fontWeight: "600" }]}>
+                          {stagedFile.fileName} · {formatBytesCompact(stagedFile.fileSize)}
+                        </Text>
+                        <Text style={uiStyles.muted}>{stagedFile.fileMime}</Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                          <PrimaryButton tone="ghost" title={tr(locale, "Replace File", "फ़ाइल बदलें")} onPress={() => void handlePickFile(a)} />
+                          <PrimaryButton tone="danger" title={tr(locale, "Remove File", "फ़ाइल हटाएँ")} onPress={() => void handleRemoveFile(a.id)} />
+                        </View>
+                      </View>
+                    )}
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      {!stagedFile && (
+                        <PrimaryButton
+                          testID={`hw-attach-${asgIdx}`}
+                          tone="ghost"
+                          title={tr(locale, "Attach PDF/JPG/PNG", "फ़ाइल जोड़ें")}
+                          disabled={hwBusyId === a.id}
+                          onPress={() => void handlePickFile(a)}
+                        />
+                      )}
                       <PrimaryButton
                         testID={`hw-submit-${asgIdx}`}
                         title={
@@ -287,16 +377,17 @@ export function AcademicsTab() {
                         disabled={hwBusyId === a.id}
                         onPress={() => void submitHomework(a.id)}
                       />
-                      {activeQ?.state === "unsent" && activeQ.inFlightText && (
+                      {activeQ?.state === "unsent" && (activeQ.inFlightText || activeQ.inFlightFile) && (
                         <PrimaryButton
                           testID={`hw-retry-${asgIdx}`}
                           tone="gold"
                           title={tr(locale, "Retry Pending", "पुनः भेजें")}
                           disabled={hwBusyId === a.id}
-                          onPress={() => void submitHomework(a.id, activeQ.inFlightText ?? undefined)}
+                          onPress={() => void submitHomework(a.id, activeQ)}
                         />
                       )}
                     </View>
+                    <Text style={uiStyles.muted}>{tr(locale, "PDF, JPEG, or PNG up to 4 MB. Stored privately on device until confirmed.", "अधिकतम 4 MB PDF, JPEG या PNG। पुष्टि होने तक डिवाइस पर सुरक्षित।")}</Text>
                   </View>
                 )}
               </View>
@@ -304,21 +395,24 @@ export function AcademicsTab() {
           })}
         </Card>
       )}
+      {learning && effectiveStudentId && (
+        <FamilyQuizSection
+          locale={locale}
+          activeMode={activeMode}
+          studentId={effectiveStudentId}
+          api={api}
+          quizzes={learning.quizzes ?? []}
+          attempts={learning.attempts ?? []}
+          onSubmitted={load}
+        />
+      )}
       {overview && (
-        <Card>
-          <SectionTitle>{tr(locale, "Published Report Cards", "प्रकाशित रिपोर्ट कार्ड")}</SectionTitle>
-          {(overview.reports ?? []).length === 0 ? (
-            <Text style={uiStyles.muted}>{tr(locale, "No released reports yet.", "कोई रिपोर्ट प्रकाशित नहीं हुई है।")}</Text>
-          ) : (overview.reports ?? []).map((rep) => (
-            <View key={rep.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
-              <View style={uiStyles.row}>
-                <Text style={[uiStyles.body, { flex: 1 }]}>{rep.snapshot?.examinationName || "Report"} (Rev {rep.revision})</Text>
-                <Badge label={rep.state} state={rep.state} />
-              </View>
-              <Text style={uiStyles.muted}>{rep.snapshot?.percentage != null ? `${Number(rep.snapshot.percentage).toFixed(2)}%` : "Unavailable"}{rep.snapshot?.grade ? ` · Grade ${rep.snapshot.grade}` : ""}</Text>
-            </View>
-          ))}
-        </Card>
+        <FamilyReportsSection
+          locale={locale}
+          reports={overview.reports ?? []}
+          api={api}
+          getToken={getAccessToken}
+        />
       )}
     </ScrollView>
   );

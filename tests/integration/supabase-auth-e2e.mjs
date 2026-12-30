@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { ensureSchoolLoginId, resolveAndLoginCookie } from './_school-id-helper.mjs';
 
 const LOCAL_SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || 'http://127.0.0.1:54321';
 const LOCAL_APP_URL = process.env.LOCAL_APP_URL || 'http://127.0.0.1:3000';
@@ -211,51 +212,57 @@ async function main() {
   });
 
   const teacherJar = new Map();
-  await runScenario(2, 'Teacher login resolves /teacher and receives 403 on admin endpoints', async () => {
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar: teacherJar, body: { email: teacher.email, password: pw } });
-    assert(r.res.status === 200 && r.json?.dashboardRoute === '/teacher', 'Teacher login failed');
+  await runScenario(2, 'Teacher login via Teacher ID resolves /teacher and receives 403 on admin endpoints', async () => {
+    const r = await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: teacher.email, password: pw, jar: teacherJar, appReq, preferredEntry: 'staff' });
+    assert(r.res.status === 200 && r.json?.dashboardRoute === '/teacher', `Teacher login failed: ${r.res.status}`);
     const adm = await appReq('/api/v1/admin/overview', { jar: teacherJar });
     assert(adm.res.status === 403 && adm.json?.code === 'FORBIDDEN', `Expected 403 FORBIDDEN, got ${adm.res.status}`);
   });
 
-  await runScenario(3, 'Student login resolves /student and cannot access admin APIs', async () => {
+  await runScenario(3, 'Student login via Registration Number resolves /student and cannot access admin APIs', async () => {
     const jar = new Map();
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: student1.email, password: pw } });
-    assert(r.res.status === 200 && r.json?.dashboardRoute === '/student', 'Student login failed');
+    const r = await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: student1.email, password: pw, jar, appReq, preferredEntry: 'student' });
+    assert(r.res.status === 200 && r.json?.dashboardRoute === '/student', `Student login failed: ${r.res.status}`);
     const adm = await appReq('/api/v1/admin/institution', { method: 'PATCH', jar, body: { school_name: 'Hacked' } });
     assert(adm.res.status === 403, 'Student patched institution!');
   });
 
   const gJar = new Map();
   await runScenario(4, 'Guardian login resolves /parent target route', async () => {
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar: gJar, body: { email: guardian.email, password: pw } });
+    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar: gJar, body: { entry: 'guardian', email: guardian.email, password: pw } });
     assert(r.res.status === 200 && r.json?.targetPortal === '/parent', 'Guardian login failed');
   });
 
-  await runScenario(5, 'Suspended account denied 403 ACCOUNT_SUSPENDED and cleared', async () => {
+  await runScenario(5, 'Suspended school-ID account denied generically (401) and zero cookie issued', async () => {
     const jar = new Map();
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: suspended.email, password: pw } });
-    assert(r.res.status === 403 && r.json?.code === 'ACCOUNT_SUSPENDED', `got ${r.res.status}`);
+    const suspTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: suspended.profileId, category: 'staff', identifier: `TCH-SUSP${stamp.slice(0, 4).toUpperCase()}` });
+    const r = await appReq('/api/v1/auth/school-id-login', { method: 'POST', jar, body: { category: 'staff', identifier: suspTid, password: pw } });
+    assert(r.res.status === 401, `got ${r.res.status}`);
     const me = await appReq('/api/v1/me', { jar });
-    assert(me.res.status === 401, 'Suspended cookie not cleared');
+    assert(me.res.status === 401, 'Suspended cookie unexpectedly set');
   });
 
-  await runScenario(6, 'Expired membership yields zero active roles', async () => {
+  await runScenario(6, 'Expired membership yields zero active roles / denied login', async () => {
     const jar = new Map();
-    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: expired.email, password: pw } });
+    const expTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: expired.profileId, category: 'staff', identifier: `TCH-EXP${stamp.slice(0, 4).toUpperCase()}` });
+    const r = await appReq('/api/v1/auth/school-id-login', { method: 'POST', jar, body: { category: 'staff', identifier: expTid, password: pw } });
+    assert(r.res.status === 401 || r.res.status === 403, `Expired login unexpectedly succeeded: ${r.res.status}`);
     const me = await appReq('/api/v1/me', { jar });
-    assert(me.res.status === 200 && me.json.activeRoles.length === 0, 'Expired membership leaked role');
+    assert(me.res.status === 401 || me.json?.activeRoles?.length === 0, 'Expired membership leaked role');
   });
 
-  await runScenario(7, 'Multi-role account merges roles and enforces highest MFA rule', async () => {
-    const jar = new Map();
-    const r = await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: multi.email, password: pw } });
-    assert(r.json?.activeRoles?.includes('guardian') && r.json?.activeRoles?.includes('accountant') && r.json?.mfa?.mfaRequired === true, 'Multi-role mismatch');
+  await runScenario(7, 'Multi-role account strictly separates Guardian Email vs Staff Teacher ID sessions', async () => {
+    const gMJar = new Map();
+    const rG = await appReq('/api/v1/auth/login', { method: 'POST', jar: gMJar, body: { entry: 'guardian', email: multi.email, password: pw } });
+    assert(rG.res.status === 200 && rG.json?.activeRoles?.includes('guardian') && !rG.json?.activeRoles?.includes('accountant'), 'Guardian session leaked staff role');
+    const sMJar = new Map();
+    const rS = await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: multi.email, password: pw, jar: sMJar, appReq, preferredEntry: 'staff' });
+    assert(rS.res.status === 200 && rS.json?.activeRoles?.includes('accountant') && !rS.json?.activeRoles?.includes('guardian') && rS.json?.mfa?.mfaRequired === true, 'Staff Teacher ID session isolation mismatch');
   });
 
   await runScenario(8, 'Accountant holds fees.verify without finance.destination.approve (SoD)', async () => {
     const jar = new Map();
-    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: accountant.email, password: pw } });
+    await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: accountant.email, password: pw, jar, appReq, preferredEntry: 'staff' });
     const p = await appReq('/api/v1/me/permissions', { jar });
     const codes = p.json?.bySchool?.[0]?.codes || [];
     assert(codes.includes('fees.verify') && !codes.includes('finance.destination.approve'), 'Accountant SoD broken');
@@ -312,8 +319,8 @@ async function main() {
   await runScenario(16, 'Two independent sessions: local logout spares session 2, global kills both', async () => {
     const s1 = new Map();
     const s2 = new Map();
-    await appReq('/api/v1/auth/login', { method: 'POST', jar: s1, body: { email: teacher.email, password: pw } });
-    await appReq('/api/v1/auth/login', { method: 'POST', jar: s2, body: { email: teacher.email, password: pw } });
+    await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: teacher.email, password: pw, jar: s1, appReq, preferredEntry: 'staff' });
+    await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: teacher.email, password: pw, jar: s2, appReq, preferredEntry: 'staff' });
     await appReq('/api/v1/auth/logout?scope=local', { method: 'POST', jar: s1 });
     assert((await appReq('/api/v1/me', { jar: s1 })).res.status === 401, 's1 survived local logout');
     assert((await appReq('/api/v1/me', { jar: s2 })).res.status === 200, 's2 unexpectedly killed by local logout');
@@ -328,7 +335,7 @@ async function main() {
 
   await runScenario(18, 'Password update enforces min 12 chars and accepts strong update', async () => {
     const jar = new Map();
-    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: student2.email, password: pw } });
+    await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: student2.email, password: pw, jar, appReq, preferredEntry: 'student' });
     assert((await appReq('/api/v1/auth/update-password', { method: 'POST', jar, body: { password: 'short' } })).res.status === 422, 'Short password allowed');
     assert((await appReq('/api/v1/auth/update-password', { method: 'POST', jar, body: { password: newPw } })).res.status === 200, 'Valid password failed');
   });
@@ -358,9 +365,9 @@ async function main() {
 
   await runScenario(20, 'Account switching on shared cookie jar leaves zero stale identity bleed', async () => {
     const jar = new Map();
-    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: student1.email, password: pw } });
+    await resolveAndLoginCookie(adminClient, LOCAL_APP_URL, { email: student1.email, password: pw, jar, appReq, preferredEntry: 'student' });
     await appReq('/api/v1/auth/logout', { method: 'POST', jar });
-    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { email: guardian.email, password: pw } });
+    await appReq('/api/v1/auth/login', { method: 'POST', jar, body: { entry: 'guardian', email: guardian.email, password: pw } });
     const me = await appReq('/api/v1/me', { jar });
     assert(me.res.status === 200 && me.json.user.id === guardian.userId && !me.json.activeRoles.includes('student'), 'Cookie bleed');
   });

@@ -69,12 +69,23 @@ async function makeUser(schoolId, roleCode, displayName, mfa = false) {
   assert.ifError(pe);
   const { data: role } = await admin.from("roles").select("id").eq("code", roleCode).single();
   assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
-  return { email, password, profileId: prof.id, mfa };
+  const entry = roleCode === "admin" ? "admin" : roleCode === "guardian" ? "guardian" : roleCode === "student" ? "student" : "staff";
+  let schoolLoginId = null;
+  if (entry === "student" || entry === "staff") {
+    schoolLoginId = entry === "student" ? `00${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}` : `TCH-${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    await admin.from("login_identifiers").insert({ school_id: schoolId, profile_id: prof.id, category: entry, identifier_raw: schoolLoginId, identifier_norm: schoolLoginId, source_kind: entry === "student" ? "student_admission_no" : "employee_no", has_personal_email: true, status: "active" });
+  }
+  return { email, password, profileId: prof.id, mfa, entry, schoolLoginId };
 }
 
 async function loginBrowser(page, user) {
   await page.goto(`${APP_URL}/login`, { waitUntil: "networkidle" });
-  await page.fill('input[type="email"]', user.email);
+  await page.click(`[data-testid="login-entry-${user.entry}"]`);
+  if (user.entry === "student" || user.entry === "staff") {
+    await page.fill("#login-school-id", user.schoolLoginId);
+  } else {
+    await page.fill("#login-email", user.email);
+  }
   await page.fill('input[type="password"]', user.password);
   await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 }), page.click('button[type="submit"]')]);
   if (user.mfa) {

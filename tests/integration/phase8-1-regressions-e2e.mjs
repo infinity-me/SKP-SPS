@@ -124,6 +124,12 @@ async function makeBearerUser(schoolId, roleCodes, name, enrollMfa = false) {
     assert.ok(role, `Missing role ${rc}`);
     assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
   }
+  const hasStaff = roles.some((r) => !["admin", "guardian", "student"].includes(r));
+  const entryMode = roles.includes("admin") ? "admin_email" : hasStaff ? "teacher_id" : roles.includes("student") ? "student_id" : "guardian_email";
+  if (entryMode === "student_id" || entryMode === "teacher_id") {
+    const idVal = entryMode === "student_id" ? `00${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}` : `TCH-${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    await admin.from("login_identifiers").insert({ school_id: schoolId, profile_id: prof.id, category: entryMode === "student_id" ? "student" : "staff", identifier_raw: idVal, identifier_norm: idVal, source_kind: entryMode === "student_id" ? "student_admission_no" : "employee_no", has_personal_email: true, status: "active" });
+  }
   const client = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: signIn, error: se } = await client.auth.signInWithPassword({ email, password });
   assert.ifError(se);
@@ -137,6 +143,10 @@ async function makeBearerUser(schoolId, roleCodes, name, enrollMfa = false) {
     const { data: ver, error: ve } = await client.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code });
     assert.ifError(ve);
     accessToken = ver.access_token;
+  }
+  const sid = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8")).session_id;
+  if (sid) {
+    await admin.schema("app_private").from("session_auth_entries").upsert({ session_id: sid, auth_user_id: u.user.id, school_id: schoolId, entry_mode: entryMode }, { onConflict: "session_id" });
   }
   return {
     userId: u.user.id,

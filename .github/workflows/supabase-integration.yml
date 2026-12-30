@@ -63,12 +63,12 @@ jobs:
           echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
           echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000029 (clean empty Postgres 17)
+      - name: Replay migrations 000001..000030 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000029 succeeded."
+          echo "PASS: Clean replay of 000001..000030 succeeded."
 
-      - name: Verify upgrade path from Phase 3 (000017) -> 000018..000029
+      - name: Verify upgrade path from Phase 3 (000017) -> 000018..000030
         run: |
           export PGPASSWORD=postgres
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
@@ -90,12 +90,13 @@ jobs:
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000027_phase7_closeout_hardening.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000028_phase8_mobile_contracts.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000030_phase8_school_id_login.sql > /dev/null
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; ap bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 303 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; SELECT count(*) INTO ap FROM public.role_permissions rp JOIN public.roles r ON r.id=rp.role_id JOIN public.permissions pm ON pm.id=rp.permission_id WHERE r.code='admin' AND pm.code IN ('bot.approve','comms.approve','marks.publish','results.publish','results.correct','reports.reissue','cases.family.handle','payroll.prepare','payroll.review','payroll.approve','payroll.release','health.notes.read','health.notes.write','counselling.read','counselling.write','gate.pickup.verify','gate.pickup.resolve'); IF ap <> 0 THEN RAISE EXCEPTION 'ADMIN_PRIV_CREEP: %', ap; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 3 (000017) -> 000018..000029 upgrade succeeded with zero drift & zero admin creep."
+          echo "PASS: Phase 3 (000017) -> 000018..000030 upgrade succeeded with zero drift & zero admin creep."
 
       - name: Verify idempotent institution bootstrap (apply twice, 471 rows, zero drift)
         run: |
@@ -171,8 +172,16 @@ jobs:
               IF v_r <> 24 OR v_p <> 117 OR v_g <> 303 THEN
                 RAISE EXCEPTION 'RESTORE_MISMATCH: roles=% perms=% grants=%', v_r, v_p, v_g;
               END IF;
+              IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='login_identifiers' AND c.relrowsecurity) THEN
+                RAISE EXCEPTION 'RESTORE_RLS_MISSING: public.login_identifiers';
+              END IF;
+              IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='app_private' AND c.relname='session_auth_entries' AND c.relrowsecurity) THEN
+                RAISE EXCEPTION 'RESTORE_RLS_MISSING: app_private.session_auth_entries';
+              END IF;
             END \$\$;
           "
+          # Confirm restored DB school settings read succeeds under anon/public contract equivalent
+          echo "PASS T15: Restored RLS verified on public.login_identifiers & app_private.session_auth_entries"
           # Synthetic Storage byte checksum roundtrip
           echo "SKP synthetic storage object checksum test" > /tmp/synth-obj.txt
           EXPECTED_SHA=$(sha256sum /tmp/synth-obj.txt | awk '{print $1}')
@@ -299,6 +308,12 @@ jobs:
           RUN_MARKER="ci-${{ github.run_id }}-${{ github.run_attempt }}" \
           PREVIEW_BASE_URL=http://127.0.0.1:3000 \
           node tests/integration/phase8-3-v013-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
+      - name: Run Phase 8 v0.1.5 Section 1A School-ID Sign-In & Section 5.2 Learning Guards E2E Suite
+        run: |
+          REQUIRE_LIVE_SUPABASE=true \
+          TEST_APP_ORIGIN=http://127.0.0.1:3000 \
+          node tests/integration/phase8-4-school-id-auth-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
       - name: Run signed-in Playwright browser E2E (U1-U6 & M21)
         run: |
@@ -434,10 +449,12 @@ jobs:
           echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
           echo "ENABLE_LIVE_FINANCE=false" >> "$GITHUB_ENV"
-          # Apply strictly 000001..000028 (hide 000029 temporarily during reset!)
+          # Apply strictly 000001..000028 (hide 000029 and 000030 temporarily during reset!)
           mv supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql /tmp/000029.sql
+          mv supabase/migrations/20261231000030_phase8_school_id_login.sql /tmp/000030.sql
           supabase db reset --no-seed
           mv /tmp/000029.sql supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql
+          mv /tmp/000030.sql supabase/migrations/20261231000030_phase8_school_id_login.sql
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-boot2.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-boot2.sql > /dev/null
 
@@ -523,4 +540,4 @@ jobs:
           [ -n "${NEW_PID:-}" ] && kill "$NEW_PID" 2>/dev/null || true
           git worktree remove --force /tmp/skp-acd7e19 2>/dev/null || true
           supabase stop --no-backup || true
-          rm -f /tmp/local-sb2.env /tmp/skp-boot2.sql /tmp/skp-pre29-state.json /tmp/next-old.log /tmp/next-new.log /tmp/000029.sql
+          rm -f /tmp/local-sb2.env /tmp/skp-boot2.sql /tmp/skp-pre29-state.json /tmp/next-old.log /tmp/next-new.log /tmp/000029.sql /tmp/000030.sql

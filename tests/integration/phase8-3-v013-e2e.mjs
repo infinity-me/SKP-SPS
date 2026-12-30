@@ -79,6 +79,11 @@ async function createActor(schoolId, roleCode, displayName, withMfa = false) {
   const { data: role } = await admin.from("roles").select("id").eq("code", roleCode).single();
   assert.ok(role, `Missing role ${roleCode}`);
   assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
+  const entryMode = roleCode === "admin" ? "admin_email" : roleCode === "guardian" ? "guardian_email" : roleCode === "student" ? "student_id" : "teacher_id";
+  if (entryMode === "student_id" || entryMode === "teacher_id") {
+    const idVal = entryMode === "student_id" ? `00${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}` : `TCH-${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    await admin.from("login_identifiers").insert({ school_id: schoolId, profile_id: prof.id, category: entryMode === "student_id" ? "student" : "staff", identifier_raw: idVal, identifier_norm: idVal, source_kind: entryMode === "student_id" ? "student_admission_no" : "employee_no", has_personal_email: true, status: "active" });
+  }
 
   const cli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: si, error: se } = await cli.auth.signInWithPassword({ email, password });
@@ -92,6 +97,10 @@ async function createActor(schoolId, roleCode, displayName, withMfa = false) {
     const { data: vr, error: ve } = await cli.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code: totp(enr.totp.secret) });
     assert.ifError(ve);
     token = vr.access_token;
+  }
+  const sid = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")).session_id;
+  if (sid) {
+    await admin.schema("app_private").from("session_auth_entries").upsert({ session_id: sid, auth_user_id: u.user.id, school_id: schoolId, entry_mode: entryMode }, { onConflict: "session_id" });
   }
 
   return {

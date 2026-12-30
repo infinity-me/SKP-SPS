@@ -54,6 +54,7 @@ function RootNavigator() {
           headerShown: false,
           tabBarActiveTintColor: SKP_COLORS.navy,
           tabBarInactiveTintColor: SKP_COLORS.muted,
+          tabBarLabelStyle: { lineHeight: 16, paddingBottom: 2 },
           tabBarIcon: ({ color, size }) => {
             const name =
               route.name === "Home"

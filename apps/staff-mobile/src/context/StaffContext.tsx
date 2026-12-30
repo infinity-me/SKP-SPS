@@ -32,7 +32,7 @@ interface StaffContextValue {
   api: SkpApiClient;
   draftQueue: AttendanceDraftQueue | null;
   finaliseOpStore: FinaliseOperationStore | null;
-  signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
+  signInTeacherId: (teacherId: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
   refreshIdentity: (roleOverride?: string | null) => Promise<void>;
   listMfaFactors: () => Promise<{ ok: boolean; totp: Array<{ id: string; friendlyName: string; status: string }>; message?: string }>;
@@ -143,12 +143,16 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     void refreshIdentity(role);
   }, [caps?.profileId, refreshIdentity]);
 
-  const signIn = useCallback(
-    async (email: string, password: string) => {
-      if (!APP_CONFIG.supabaseUrl || !APP_CONFIG.supabasePublishableKey) {
-        return { ok: false, message: "App authentication settings are missing for this build." };
+  const signInTeacherId = useCallback(
+    async (teacherId: string, password: string) => {
+      if (!APP_CONFIG.apiBaseUrl) {
+        return { ok: false, message: "App API endpoint is not configured for this build." };
       }
-      const r = await session.signInWithPassword(email, password);
+      const r = await session.signInWithSchoolId(APP_CONFIG.apiBaseUrl, {
+        category: "staff",
+        identifier: teacherId,
+        password,
+      });
       if (!r.ok) return { ok: false, message: r.message };
       await refreshIdentity(null);
       return { ok: true };
@@ -205,7 +209,7 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         api,
         draftQueue,
         finaliseOpStore,
-        signIn,
+        signInTeacherId,
         signOut,
         refreshIdentity,
         listMfaFactors,

@@ -15,7 +15,6 @@ const sbUrl = String(process.env.EXPO_PUBLIC_SUPABASE_URL || "").trim();
 const sbKey = String(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "").trim();
 const runMarker = String(process.env.EXPO_PUBLIC_RUN_MARKER || "").trim();
 const requireRunMarker = process.env.REQUIRE_RUN_MARKER === "true";
-const allowMissingAuth = process.env.ALLOW_SMOKE_ONLY_NO_AUTH === "true";
 
 function fail(msg) {
   console.error(`TARGET_VALIDATION_FAILED: ${msg}`);
@@ -33,14 +32,6 @@ try {
   fail("EXPO_PUBLIC_API_BASE_URL is not a valid URL.");
 }
 const apiHost = apiParsed.hostname;
-
-if (allowMissingAuth) {
-  if (envName === "isolated" && /workers\.dev|skpsps\.in/i.test(apiHost)) {
-    fail(`Isolated build must NOT target hosted API (${apiHost}).`);
-  }
-  console.log(`TARGET_VALIDATED (SMOKE_ONLY_NO_AUTH): env=${envName} apiHost=${apiHost} supabaseConfigured=false`);
-  process.exit(0);
-}
 
 if (!sbUrl) fail("EXPO_PUBLIC_SUPABASE_URL is required.");
 if (!sbKey) fail("EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY is required.");

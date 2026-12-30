@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { resolveAndLoginCookie } from './_school-id-helper.mjs';
 
 const LOCAL_SUPABASE_URL = process.env.LOCAL_SUPABASE_URL || 'http://127.0.0.1:54321';
 const LOCAL_APP_URL = process.env.LOCAL_APP_URL || 'http://127.0.0.1:3000';
@@ -165,7 +166,7 @@ async function main() {
 
   // Sign in all 6 + enrol & verify MFA (AAL2) for admin, admissions, hr, and storekeeper officers
   for (const u of [adminUser, admissionsUser, hrUser, storeUser, teacherUser, buyerUser]) {
-    const login = await appReq('/api/v1/auth/login', { method: 'POST', jar: u.jar, body: { email: u.email, password: u.pw } });
+    const login = await resolveAndLoginCookie(adminSb, LOCAL_APP_URL, { email: u.email, password: u.pw, jar: u.jar, appReq });
     assert(login.res.status === 200, `Login failed for ${u.email}: ${login.res.status}`);
   }
   for (const u of [adminUser, admissionsUser, hrUser, storeUser]) {

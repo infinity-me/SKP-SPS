@@ -59,7 +59,7 @@ function generateTotp(secret) {
   return ((hmac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, "0");
 }
 
-async function createUserAccount(schoolId, roleCode, displayName, enrollMfa = false) {
+async function createUserAccount(schoolId, roleCode, displayName, enrollMfa = false, schoolIdVal = null) {
   const tag = `${RUN_MARKER.slice(0, 8)}-${crypto.randomUUID().slice(0, 6)}`;
   const email = `n25-${roleCode}-${tag}@test.local`;
   const password = `N25!${crypto.randomBytes(12).toString("hex")}aA1`;
@@ -74,6 +74,24 @@ async function createUserAccount(schoolId, roleCode, displayName, enrollMfa = fa
   const { data: role } = await admin.from("roles").select("id").eq("code", roleCode).single();
   assert.ok(role, `Missing role ${roleCode}`);
   assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
+
+  let registrationNo = null;
+  let teacherId = null;
+  if (roleCode === "student" || (roleCode !== "guardian" && roleCode !== "admin")) {
+    const idStr = schoolIdVal || (roleCode === "student" ? `00${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}` : `TCH-${prof.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`);
+    assert.ifError((await admin.from("login_identifiers").insert({
+      school_id: schoolId,
+      profile_id: prof.id,
+      category: roleCode === "student" ? "student" : "staff",
+      identifier_raw: idStr,
+      identifier_norm: idStr.toUpperCase(),
+      source_kind: roleCode === "student" ? "student_admission_no" : "employee_no",
+      has_personal_email: false,
+      status: "active",
+    })).error);
+    if (roleCode === "student") registrationNo = idStr;
+    else teacherId = idStr;
+  }
 
   let totpSecret = null;
   if (enrollMfa) {
@@ -90,7 +108,7 @@ async function createUserAccount(schoolId, roleCode, displayName, enrollMfa = fa
     void si;
   }
 
-  return { userId: u.user.id, profileId: prof.id, email, password, totpSecret };
+  return { userId: u.user.id, profileId: prof.id, email, password, totpSecret, registrationNo, teacherId };
 }
 
 const { data: school } = await admin.from("schools").select("id").limit(1).single();

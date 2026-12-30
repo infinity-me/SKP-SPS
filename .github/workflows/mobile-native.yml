@@ -1,4 +1,4 @@
-name: Mobile Native (Expo SDK 54 — v0.1.4 Isolated Android APKs, Full N25 & Live Font Scale)
+name: Mobile Native (Expo SDK 54 — v0.1.5 Isolated Android APKs, Full N25 & School-ID Sign-In)
 
 on:
   push:
@@ -13,10 +13,16 @@ on:
       - 'tests/mobile/**'
       - 'tools/mobile/**'
       - 'supabase/migrations/20261231000029_*'
+      - 'supabase/migrations/20261231000030_*'
       - '.github/workflows/mobile-native.yml'
   pull_request:
   workflow_dispatch:
     inputs:
+      build_staging:
+        description: "Build distinct SKP staging Android APKs (public vars only; never relabels isolated)"
+        required: false
+        type: boolean
+        default: false
       include_ios:
         description: "Also build iOS Simulator apps on macOS"
         required: false
@@ -128,7 +134,7 @@ jobs:
           curl -i http://127.0.0.1:3000/api/v1/health || true
           cat /tmp/next-n25.log || true
           exit 1
-      - name: Prebuild & assemble isolated v0.1.4 (versionCode 5) APKs + manifest/permission audit
+      - name: Prebuild & assemble isolated v0.1.5 (versionCode 6) APKs + manifest/permission audit
         run: |
           export EXPO_PUBLIC_APP_ENV=isolated
           export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:3000
@@ -141,7 +147,7 @@ jobs:
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building ISOLATED $APP (v0.1.4 / versionCode 5 / Paper + Activity recreate on fontScale) ==="
+            echo "=== Building ISOLATED $APP (v0.1.5 / versionCode 6 / Paper + live fontScale) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
             MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
             if ! grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
@@ -153,7 +159,7 @@ jobs:
               exit 1
             fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.4.apk"
+            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.5.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -190,15 +196,73 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           script: bash tools/mobile/run-ci-n25-android.sh
-      - name: Upload isolated v0.1.4 Android APKs & sanitized screenshots
+      - name: Upload isolated v0.1.5 Android APKs & sanitized screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-isolated-v0.1.4
+          name: skp-android-isolated-v0.1.5
           path: |
             artifacts/android-isolated/*.apk
             artifacts/android-isolated/SHA256SUMS.txt
             artifacts/android-isolated/screenshots/*.png
+          retention-days: 14
+
+  android-staging-apks:
+    needs: mobile-verify
+    if: github.event_name == 'workflow_dispatch' && inputs.build_staging == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Expo workspace
+        run: npm ci
+      - name: Build distinct staging v0.1.5 (versionCode 6) APKs (strictly public repo Variables)
+        env:
+          EXPO_PUBLIC_APP_ENV: staging
+          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          node tools/mobile/validate-target.mjs
+          mkdir -p artifacts/android-staging
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          for APP in family-mobile staff-mobile; do
+            (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
+            MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
+            if grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
+              echo "ERROR: Staging build must disable cleartext traffic in $MANIFEST!"
+              exit 1
+            fi
+            (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
+            OUT="artifacts/android-staging/skp-$APP-staging-v0.1.5.apk"
+            cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
+            "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
+            PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
+            for FORBIDDEN in SYSTEM_ALERT_WINDOW READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION READ_CONTACTS READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do
+              if echo "$PERMS" | grep -q "android.permission.$FORBIDDEN"; then
+                echo "ERROR: Forbidden permission android.permission.$FORBIDDEN in staging $APP APK!"
+                exit 1
+              fi
+            done
+          done
+          sha256sum artifacts/android-staging/*.apk | tee artifacts/android-staging/SHA256SUMS.txt
+      - name: Upload distinct staging v0.1.5 Android APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-android-staging-v0.1.5
+          path: |
+            artifacts/android-staging/*.apk
+            artifacts/android-staging/SHA256SUMS.txt
           retention-days: 14
       - name: Tear down isolated stack & transient fixture
         if: always()

@@ -32,6 +32,28 @@ interface PayslipRow {
   payroll_runs?: { period_month?: string; run_kind?: string; status?: string } | null;
 }
 
+interface StaffTransportTrip {
+  id: string;
+  route_name?: string;
+  vehicle_no?: string;
+  trip_date: string;
+  direction: string;
+  status: string;
+  roster_snapshot?: Array<{ studentId: string; name: string; stop: string }>;
+  exception_note?: string | null;
+}
+
+interface StaffDeviceRow {
+  id: string;
+  app_kind: string;
+  platform: string;
+  device_label: string;
+  push_opt_in: boolean;
+  app_version: string;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+}
+
 /** Native TOTP MFA Challenge / Verify inside SKP Staff (upgrades token to AAL2 in-app!). */
 function NativeMfaCard() {
   const { locale, caps, listMfaFactors, enrollTotp, verifyTotp } = useStaff();
@@ -191,9 +213,27 @@ export function TodayTab() {
 
 export function ScheduleTab() {
   const insets = useSafeAreaInsets();
-  const { locale, api } = useStaff();
+  const { locale, caps, hasPerm, api } = useStaff();
   const [sections, setSections] = useState<Array<{ sectionId: string; label: string; isSubstitute?: boolean }>>([]);
+  const [trips, setTrips] = useState<StaffTransportTrip[]>([]);
+  const [locationEnabled, setLocationEnabled] = useState(false);
+  const [tripMsg, setTripMsg] = useState<string | null>(null);
+  const [tripErr, setTripErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const canTransport = Boolean(
+    caps?.featureFlags.transport_enabled &&
+      (hasPerm("transport.read_assigned") || hasPerm("transport.operate") || hasPerm("transport.read"))
+  );
+
+  const loadTrips = useCallback(async () => {
+    if (!canTransport) { setTrips([]); return; }
+    const trRes = await api.request<{ trips?: StaffTransportTrip[]; locationEnabled?: boolean }>("/api/v1/staff/transport");
+    if (trRes.ok) {
+      setTrips(trRes.data.trips ?? []);
+      setLocationEnabled(Boolean(trRes.data.locationEnabled));
+    }
+  }, [api, canTransport]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -202,8 +242,20 @@ export function ScheduleTab() {
       if (r.ok) setSections(r.data.sections ?? []);
       setLoading(false);
     });
+    void loadTrips();
     return () => ctrl.abort();
-  }, [api]);
+  }, [api, loadTrips]);
+
+  const tripAct = async (body: Record<string, unknown>, okText: string) => {
+    setTripMsg(null);
+    setTripErr(null);
+    const r = await api.request("/api/v1/staff/transport", { method: "POST", body });
+    if (!r.ok) setTripErr(r.message);
+    else {
+      setTripMsg(okText);
+      await loadTrips();
+    }
+  };
 
   return (
     <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
@@ -221,6 +273,51 @@ export function ScheduleTab() {
           </View>
         ))}
       </Card>
+      {canTransport && (
+        <Card>
+          <SectionTitle>{tr(locale, "Assigned Transport Trips", "आवंटित परिवहन यात्राएँ")}</SectionTitle>
+          <Banner
+            tone="info"
+            text={
+              locationEnabled
+                ? tr(locale, "GPS tracking is enabled by school policy.", "जीपीएस ट्रैकिंग स्कूल नीति के अनुसार सक्रिय है।")
+                : tr(locale, "GPS location tracking is OFF. Only manual boarding/drop events are recorded.", "जीपीएस ट्रैकिंग बंद है। केवल मैन्युअल बोर्डिंग/ड्रॉप दर्ज होता है।")
+            }
+          />
+          {tripMsg && <Banner tone="success" text={tripMsg} />}
+          {tripErr && <Banner tone="error" text={tripErr} />}
+          {trips.length === 0 ? (
+            <Text style={uiStyles.muted}>{tr(locale, "No assigned transport trips.", "कोई आवंटित यात्रा नहीं है।")}</Text>
+          ) : trips.map((t) => (
+            <View key={t.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
+              <View style={uiStyles.row}>
+                <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>
+                  {t.route_name || "Route"} · {t.trip_date} ({t.direction})
+                </Text>
+                <Badge label={t.status} state={t.status === "closed" ? "active" : t.status === "breakdown" ? "revoked" : "pending"} />
+              </View>
+              {(t.roster_snapshot ?? []).slice(0, 12).map((rider) => (
+                <View key={rider.studentId} style={[uiStyles.row, { gap: 6 }]}>
+                  <Text style={[uiStyles.muted, { flex: 1 }]}>{rider.name} · {rider.stop}</Text>
+                  {t.status !== "closed" && (
+                    <>
+                      <PrimaryButton tone="ghost" title={tr(locale, "Boarded", "चढ़े")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "boarded" }, tr(locale, "Boarding recorded.", "बोर्डिंग दर्ज हुई।"))} />
+                      <PrimaryButton tone="ghost" title={tr(locale, "Dropped", "उतरे")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "dropped" }, tr(locale, "Drop recorded.", "ड्रॉप दर्ज हुआ।"))} />
+                    </>
+                  )}
+                </View>
+              ))}
+              {t.status !== "closed" && (
+                <PrimaryButton
+                  tone="gold"
+                  title={tr(locale, "Close Trip", "यात्रा समाप्त करें")}
+                  onPress={() => void tripAct({ action: "close_trip", tripId: t.id }, tr(locale, "Trip closed safely.", "यात्रा सुरक्षित रूप से समाप्त हुई।"))}
+                />
+              )}
+            </View>
+          ))}
+        </Card>
+      )}
     </ScrollView>
   );
 }
@@ -274,6 +371,41 @@ export function MoreTab() {
   const { locale, toggleLocale, caps, activeRole, setActiveRole, hasPerm, signOut, api } = useStaff();
   const [slips, setSlips] = useState<PayslipRow[]>([]);
   const [slipState, setSlipState] = useState<"idle" | "disabled" | "denied" | "error" | "ok">("idle");
+  const [devices, setDevices] = useState<StaffDeviceRow[]>([]);
+  const [devMsg, setDevMsg] = useState<string | null>(null);
+  const [devErr, setDevErr] = useState<string | null>(null);
+
+  const loadDevices = useCallback(async () => {
+    const res = await api.request<{ devices?: StaffDeviceRow[] }>("/api/v1/me/devices");
+    if (res.ok) setDevices(res.data.devices ?? []);
+  }, [api]);
+
+  useEffect(() => { void loadDevices(); }, [loadDevices]);
+
+  const togglePushOptIn = async (d: StaffDeviceRow) => {
+    setDevMsg(null);
+    setDevErr(null);
+    const r = await api.request("/api/v1/me/devices", {
+      method: "PATCH",
+      body: { deviceId: d.id, pushOptIn: !d.push_opt_in },
+    });
+    if (!r.ok) setDevErr(r.message);
+    else {
+      setDevMsg(tr(locale, "Preference saved. External push delivery remains OFF on this environment.", "प्राथमिकता सहेजी गई। पुश डिलीवरी अभी बंद है।"));
+      void loadDevices();
+    }
+  };
+
+  const removeDevice = async (deviceId: string) => {
+    setDevMsg(null);
+    setDevErr(null);
+    const r = await api.request(`/api/v1/me/devices?deviceId=${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+    if (!r.ok) setDevErr(r.message);
+    else {
+      setDevMsg(tr(locale, "Push device registration removed. Use Sign out all devices to revoke active sessions.", "डिवाइस पंजीकरण हटाया गया। सक्रिय सत्र समाप्त करने के लिए सभी डिवाइस से साइन आउट करें।"));
+      void loadDevices();
+    }
+  };
 
   useEffect(() => {
     if (!caps?.featureFlags.payroll_enabled) {
@@ -308,6 +440,35 @@ export function MoreTab() {
             ))}
           </View>
         )}
+      </Card>
+      <Card>
+        <SectionTitle>{tr(locale, "Registered Devices & Push Preference", "पंजीकृत डिवाइस एवं पुश विकल्प")}</SectionTitle>
+        <Text style={uiStyles.muted}>
+          {tr(
+            locale,
+            "Push delivery is disabled. Removing a device clears push registration only — use Sign out all devices to revoke active sessions elsewhere.",
+            "पुश बंद है। डिवाइस हटाने से केवल पंजीकरण हटता है; सभी सत्र बंद करने हेतु सभी डिवाइस से साइन आउट करें।"
+          )}
+        </Text>
+        {devMsg && <Banner tone="success" text={devMsg} />}
+        {devErr && <Banner tone="error" text={devErr} />}
+        {devices.length === 0 ? (
+          <Text style={uiStyles.muted}>{tr(locale, "No registered devices.", "कोई पंजीकृत डिवाइस नहीं है।")}</Text>
+        ) : devices.map((d) => (
+          <View key={d.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
+            <View style={uiStyles.row}>
+              <Text style={[uiStyles.body, { flex: 1 }]}>{d.device_label} ({d.platform})</Text>
+              <Badge label={d.revoked_at ? "removed" : d.push_opt_in ? "opt-in (off)" : "opt-out"} state={d.revoked_at ? "revoked" : "active"} />
+            </View>
+            <Text style={uiStyles.muted}>{tr(locale, "Last seen:", "अंतिम सक्रिय:")} {formatIstDate(d.last_seen_at)} · v{d.app_version}</Text>
+            {!d.revoked_at && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <PrimaryButton tone="ghost" title={d.push_opt_in ? tr(locale, "Turn off opt-in", "पुश बंद रखें") : tr(locale, "Opt in (disabled)", "पुश चुनें (बंद)")} onPress={() => void togglePushOptIn(d)} />
+                <PrimaryButton tone="ghost" title={tr(locale, "Remove device", "डिवाइस हटाएँ")} onPress={() => void removeDevice(d.id)} />
+              </View>
+            )}
+          </View>
+        ))}
       </Card>
       <Card>
         <SectionTitle>{tr(locale, "My Released Payslips", "मेरी जारी वेतन पर्चियाँ")}</SectionTitle>

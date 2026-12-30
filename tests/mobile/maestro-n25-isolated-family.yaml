@@ -7,6 +7,8 @@ appId: in.skpsps.family.isolated
 - assertVisible: "SKP Sainik Public School"
 - assertVisible: "ISOLATED BUILD"
 - tapOn:
+    id: "family-entry-guardian"
+- tapOn:
     id: "family-login-email"
 - inputText: ${GUARDIAN_EMAIL}
 - tapOn:
@@ -39,11 +41,13 @@ appId: in.skpsps.family.isolated
     id: "family-sign-out"
 - extendedWaitUntil:
     visible:
-      id: "family-login-submit"
+      id: "family-entry-student"
     timeout: 15000
 - tapOn:
-    id: "family-login-email"
-- inputText: ${PUPIL_EMAIL}
+    id: "family-entry-student"
+- tapOn:
+    id: "family-login-regno"
+- inputText: ${PUPIL_REG_NO}
 - tapOn:
     id: "family-login-password"
 - inputText: ${PUPIL_PASSWORD}

@@ -27,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
+import { resolveAndLoginCookie } from "./_school-id-helper.mjs";
 import commsDomain from "../../packages/domain/src/comms.js";
 
 const { evaluateBroadcastAudience, sha256Hex } = commsDomain;
@@ -152,8 +153,16 @@ async function createUser({ schoolId, roleCodes, displayName, mfa = false }) {
     }
   }
   const jar = new JarSession();
-  const loginRes = await jar.req("/api/v1/auth/login", { method: "POST", json: { email, password } });
-  assert.equal(loginRes.status, 200, `Login failed for ${roleCodes}: ${loginRes.text}`);
+  const loginRes = await resolveAndLoginCookie(admin, APP_URL, {
+    email,
+    password,
+    jar,
+    appReq: async (p, o) => {
+      const r = await o.jar.req(p, { method: o.method || "GET", json: o.body });
+      return { res: { status: r.status }, json: r.json, text: r.text };
+    },
+  });
+  assert.equal(loginRes.res.status, 200, `Login failed for ${roleCodes}: ${loginRes.text}`);
 
   if (mfa) {
     const enr = await jar.req("/api/v1/auth/mfa/enroll", { method: "POST", json: { friendlyName: displayName } });
