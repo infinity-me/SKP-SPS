@@ -16,6 +16,12 @@ on:
       - '.github/workflows/mobile-native.yml'
   pull_request:
   workflow_dispatch:
+    inputs:
+      include_ios:
+        description: "Also build iOS Simulator apps on macOS"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,7 +89,8 @@ jobs:
           (cd frontend && npm ci)
       - name: Start disposable isolated Supabase stack & reset DB
         run: |
-          supabase start -x studio,imgproxy,vector,logflare
+          supabase stop --no-backup >/dev/null 2>&1 || true
+          supabase start -x studio,imgproxy,vector,logflare || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare)
           supabase status -o env > /tmp/local-supabase.env
           source /tmp/local-supabase.env
           echo "::add-mask::$ANON_KEY"
@@ -202,6 +209,7 @@ jobs:
 
   ios-simulator-builds:
     needs: mobile-verify
+    if: github.event_name == 'workflow_dispatch' && inputs.include_ios == true
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
