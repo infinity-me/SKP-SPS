@@ -149,7 +149,26 @@ await addId(schoolId, multiUser.profileId, "staff", multiTch, "employee_no", tru
 const { data: multiOwnStu } = await admin.from("students").insert({ school_id: schoolId, profile_id: multiUser.profileId, admission_no: multiReg, full_name: "P84 Multi Student", status: "active" }).select("id").single();
 const { data: linkedKid } = await admin.from("students").insert({ school_id: schoolId, admission_no: `KID-${tag}`, full_name: "P84 Linked Child", status: "active" }).select("id").single();
 const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: multiUser.profileId, full_name: "P84 Multi Guardian", verification_status: "verified" }).select("id").single();
-await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: linkedKid.id, relationship: "father", scopes: ["academic"], starts_at: "2026-01-01" });
+assert.ifError((await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: linkedKid.id, relationship: "father", scopes: ["academic", "finance", "certificates"], starts_at: "2026-01-01" })).error);
+assert.ifError((await admin.from("feature_flags").upsert({ school_id: schoolId, key: "certificates_enabled", enabled: true }, { onConflict: "school_id,key" })).error);
+
+// Seed real receipts & ready certificate PDFs for BOTH multiOwnStu and linkedKid!
+const { data: ownDebtor } = await admin.from("debtor_accounts").insert({ school_id: schoolId, student_id: multiOwnStu.id, status: "active" }).select("id").single();
+const { data: kidDebtor } = await admin.from("debtor_accounts").insert({ school_id: schoolId, student_id: linkedKid.id, status: "active" }).select("id").single();
+const { data: ownPay } = await admin.from("payments").insert({ school_id: schoolId, debtor_id: ownDebtor.id, mode: "cash", amount_paise: 10000, unapplied_credit_paise: 0, settled_at: "2026-06-01", posted_by: adminUser.profileId }).select("id").single();
+const { data: kidPay } = await admin.from("payments").insert({ school_id: schoolId, debtor_id: kidDebtor.id, mode: "cash", amount_paise: 20000, unapplied_credit_paise: 0, settled_at: "2026-06-01", posted_by: adminUser.profileId }).select("id").single();
+const { data: ownRcpt } = await admin.from("receipts").insert({ school_id: schoolId, payment_id: ownPay.id, series: `P84O${tag}`, serial: 1, snapshot: { totalPaise: 10000 } }).select("id").single();
+const { data: kidRcpt } = await admin.from("receipts").insert({ school_id: schoolId, payment_id: kidPay.id, series: `P84K${tag}`, serial: 1, snapshot: { totalPaise: 20000 } }).select("id").single();
+const fakePdfBytes = Buffer.from("%PDF-1.4\n% P84 synthetic\n%%EOF\n", "utf8");
+const ownCertKey = `${schoolId}/p84-own-${tag}.pdf`;
+const kidCertKey = `${schoolId}/p84-kid-${tag}.pdf`;
+assert.ifError((await admin.storage.from("certificates").upload(ownCertKey, fakePdfBytes, { contentType: "application/pdf", upsert: true })).error);
+assert.ifError((await admin.storage.from("certificates").upload(kidCertKey, fakePdfBytes, { contentType: "application/pdf", upsert: true })).error);
+const { data: ownCre } = await admin.from("certificate_requests").insert({ school_id: schoolId, student_id: multiOwnStu.id, certificate_type: "bonafide", purpose: "P84 test", status: "issued", requested_by: adminUser.profileId }).select("id").single();
+const { data: kidCre } = await admin.from("certificate_requests").insert({ school_id: schoolId, student_id: linkedKid.id, certificate_type: "bonafide", purpose: "P84 test", status: "issued", requested_by: adminUser.profileId }).select("id").single();
+const { data: ownCert } = await admin.from("issued_certificates").insert({ school_id: schoolId, request_id: ownCre.id, student_id: multiOwnStu.id, certificate_type: "bonafide", serial_no: `P84-OWN-${tag}`, verification_code_hash: crypto.createHash("sha256").update(`own-${tag}`).digest("hex"), issued_on: "2026-06-01", pdf_object_key: ownCertKey, pdf_status: "ready", issued_by: adminUser.profileId }).select("id").single();
+const { data: kidCert } = await admin.from("issued_certificates").insert({ school_id: schoolId, request_id: kidCre.id, student_id: linkedKid.id, certificate_type: "bonafide", serial_no: `P84-KID-${tag}`, verification_code_hash: crypto.createHash("sha256").update(`kid-${tag}`).digest("hex"), issued_on: "2026-06-01", pdf_object_key: kidCertKey, pdf_status: "ready", issued_by: adminUser.profileId }).select("id").single();
+const dummyInvId = crypto.randomUUID();
 
 const suspUser = await mkUser(schoolId, ["student"], "P84 Suspended", { status: "suspended" });
 await addId(schoolId, suspUser.profileId, "student", suspReg, "student_admission_no", false);
@@ -274,44 +293,144 @@ assert.deepEqual(libJson.activeRoles, ["librarian"]);
 assert.equal(libJson.activeRoles.includes("teacher"), false);
 pass("S1A staff Teacher ID + privileged MFA enforced (accountant) + non-teaching role isolation");
 
-// 6. Multi-role isolation (Student ID vs Guardian Email vs Teacher ID on SAME auth account!)
-const mStu = await (await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
+// 6. Multi-role isolation across ALL 5 endpoints fixed in 565047c + refresh & MFA AAL2!
+const mStuResp = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ category: "student", identifier: multiReg, password: multiUser.password, transport: "bearer" }),
-})).json();
+});
+assert.equal(mStuResp.status, 200);
+const mStu = await mStuResp.json();
 assert.deepEqual(mStu.activeRoles, ["student"]);
-const mStuChildren = await (await fetch(`${APP_URL}/api/v1/me/children`, {
-  headers: { Authorization: `Bearer ${mStu.session.accessToken}` },
-})).json();
-assert.equal((mStuChildren.items ?? []).length, 0, "Student ID session must NOT see guardian children!");
+const mStuTok = mStu.session.accessToken;
 
-const mGuard = await (await fetch(`${APP_URL}/api/v1/auth/login`, {
+const mGuardResp = await fetch(`${APP_URL}/api/v1/auth/login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ entry: "guardian", email: multiUser.email, password: multiUser.password, transport: "bearer" }),
-})).json();
+});
+assert.equal(mGuardResp.status, 200);
+const mGuard = await mGuardResp.json();
 assert.deepEqual(mGuard.activeRoles, ["guardian"]);
-const mGuardCaps = await (await fetch(`${APP_URL}/api/v1/mobile/capabilities`, {
-  headers: { Authorization: `Bearer ${mGuard.session.accessToken}` },
-})).json();
-assert.deepEqual(mGuardCaps.activeRoles, ["guardian"]);
-assert.equal(mGuardCaps.authEntryMode, "guardian_email");
-assert.equal(mGuardCaps.staffRoles.length, 0);
+const mGuardTok = mGuard.session.accessToken;
 
-const mTch = await (await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
+const mTchResp = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ category: "staff", identifier: multiTch, password: multiUser.password, transport: "bearer" }),
-})).json();
-assert.deepEqual(mTch.activeRoles, ["teacher"]);
-const mTchOwnStu = await fetch(`${APP_URL}/api/v1/me/student/overview`, {
-  headers: { Authorization: `Bearer ${mTch.session.accessToken}` },
 });
-assert.equal(mTchOwnStu.status, 403, "Teacher ID session must NOT access own student overview!");
-void multiOwnStu;
+assert.equal(mTchResp.status, 200);
+const mTch = await mTchResp.json();
+assert.deepEqual(mTch.activeRoles, ["teacher"]);
+const mTchTok = mTch.session.accessToken;
+
+// 6a. GET /api/v1/me/children
+const mcStuR = await fetch(`${APP_URL}/api/v1/me/children`, { headers: { Authorization: `Bearer ${mStuTok}` } });
+assert.equal(mcStuR.status, 200);
+const mcStu = await mcStuR.json();
+assert.equal(Array.isArray(mcStu.items), true);
+assert.equal(mcStu.items.length, 0, "Student ID must see 0 guardian children");
+
+const mcGuardR = await fetch(`${APP_URL}/api/v1/me/children`, { headers: { Authorization: `Bearer ${mGuardTok}` } });
+assert.equal(mcGuardR.status, 200);
+const mcGuard = await mcGuardR.json();
+assert.equal(Array.isArray(mcGuard.items), true);
+assert.equal(mcGuard.items.length, 1);
+assert.equal(mcGuard.items[0].studentId, linkedKid.id);
+
+const mcTchR = await fetch(`${APP_URL}/api/v1/me/children`, { headers: { Authorization: `Bearer ${mTchTok}` } });
+assert.equal(mcTchR.status, 200);
+const mcTch = await mcTchR.json();
+assert.equal(Array.isArray(mcTch.items), true);
+assert.equal(mcTch.items.length, 0, "Teacher ID must see 0 guardian children");
+
+// 6b. GET /api/v1/me/invoices (strict key & scope checks!)
+const invStuOwnR = await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${multiOwnStu.id}`, { headers: { Authorization: `Bearer ${mStuTok}` } });
+assert.equal(invStuOwnR.status, 200);
+const invStuOwn = await invStuOwnR.json();
+assert.equal(invStuOwn.selectedStudentId, multiOwnStu.id);
+assert.equal((await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${linkedKid.id}`, { headers: { Authorization: `Bearer ${mStuTok}` } })).status, 403);
+
+const invGuardKidR = await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${linkedKid.id}`, { headers: { Authorization: `Bearer ${mGuardTok}` } });
+assert.equal(invGuardKidR.status, 200);
+const invGuardKid = await invGuardKidR.json();
+assert.equal(invGuardKid.selectedStudentId, linkedKid.id);
+assert.equal((await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${multiOwnStu.id}`, { headers: { Authorization: `Bearer ${mGuardTok}` } })).status, 403);
+
+const invTchOwn = await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${multiOwnStu.id}`, { headers: { Authorization: `Bearer ${mTchTok}` } });
+const invTchKid = await fetch(`${APP_URL}/api/v1/me/invoices?studentId=${linkedKid.id}`, { headers: { Authorization: `Bearer ${mTchTok}` } });
+assert.equal(invTchOwn.status, 403);
+assert.equal(invTchKid.status, 403);
+
+// 6c. POST /api/v1/payment-instructions (same-origin CSRF passed; cross-entry denied with 403 FORBIDDEN!)
+const piCall = (tok, studentId) => fetch(`${APP_URL}/api/v1/payment-instructions`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Origin: APP_URL, Authorization: `Bearer ${tok}` },
+  body: JSON.stringify({ studentId, allocations: [{ invoiceId: dummyInvId, amountPaise: 100 }] }),
+});
+const piStuKid = await piCall(mStuTok, linkedKid.id);
+assert.equal(piStuKid.status, 403);
+assert.equal((await piStuKid.json()).code, "FORBIDDEN");
+const piGuardOwn = await piCall(mGuardTok, multiOwnStu.id);
+assert.equal(piGuardOwn.status, 403);
+assert.equal((await piGuardOwn.json()).code, "FORBIDDEN");
+const piTchOwn = await piCall(mTchTok, multiOwnStu.id);
+assert.equal(piTchOwn.status, 403);
+assert.equal((await piTchOwn.json()).code, "FORBIDDEN");
+
+// 6d. GET /api/v1/receipts/[id]
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${ownRcpt.id}`, { headers: { Authorization: `Bearer ${mStuTok}` } })).status, 200);
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${kidRcpt.id}`, { headers: { Authorization: `Bearer ${mStuTok}` } })).status, 403);
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${kidRcpt.id}`, { headers: { Authorization: `Bearer ${mGuardTok}` } })).status, 200);
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${ownRcpt.id}`, { headers: { Authorization: `Bearer ${mGuardTok}` } })).status, 403);
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${ownRcpt.id}`, { headers: { Authorization: `Bearer ${mTchTok}` } })).status, 403);
+assert.equal((await fetch(`${APP_URL}/api/v1/receipts/${kidRcpt.id}`, { headers: { Authorization: `Bearer ${mTchTok}` } })).status, 403);
+
+// 6e. GET /api/v1/staff/certificates/[id]/pdf
+const certStuOwnR = await fetch(`${APP_URL}/api/v1/staff/certificates/${ownCert.id}/pdf`, { headers: { Authorization: `Bearer ${mStuTok}` } });
+assert.equal(certStuOwnR.status, 200);
+assert.match(certStuOwnR.headers.get("content-type") || "", /application\/pdf/i);
+assert.equal((await fetch(`${APP_URL}/api/v1/staff/certificates/${kidCert.id}/pdf`, { headers: { Authorization: `Bearer ${mStuTok}` } })).status, 403);
+
+const certGuardKidR = await fetch(`${APP_URL}/api/v1/staff/certificates/${kidCert.id}/pdf`, { headers: { Authorization: `Bearer ${mGuardTok}` } });
+assert.equal(certGuardKidR.status, 200);
+assert.match(certGuardKidR.headers.get("content-type") || "", /application\/pdf/i);
+assert.equal((await fetch(`${APP_URL}/api/v1/staff/certificates/${ownCert.id}/pdf`, { headers: { Authorization: `Bearer ${mGuardTok}` } })).status, 403);
+
+assert.equal((await fetch(`${APP_URL}/api/v1/staff/certificates/${ownCert.id}/pdf`, { headers: { Authorization: `Bearer ${mTchTok}` } })).status, 403);
+assert.equal((await fetch(`${APP_URL}/api/v1/staff/certificates/${kidCert.id}/pdf`, { headers: { Authorization: `Bearer ${mTchTok}` } })).status, 403);
+
+// 6f. Student overview isolation + Guardian capabilities + Refresh keeps entryMode + Accountant MFA AAL2 keeps teacher_id!
+const mGuardCaps = await (await fetch(`${APP_URL}/api/v1/mobile/capabilities`, { headers: { Authorization: `Bearer ${mGuardTok}` } })).json();
+assert.deepEqual(mGuardCaps.activeRoles, ["guardian"]);
+assert.equal(mGuardCaps.authEntryMode, "guardian_email");
+assert.equal(Array.isArray(mGuardCaps.staffRoles) && mGuardCaps.staffRoles.length === 0, true);
+assert.equal((await fetch(`${APP_URL}/api/v1/me/student/overview`, { headers: { Authorization: `Bearer ${mTchTok}` } })).status, 403);
+
+const refCli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
+const { data: refStu, error: refStuErr } = await refCli.auth.refreshSession({ refresh_token: mStu.session.refreshToken });
+assert.ifError(refStuErr);
+const refStuCapsR = await fetch(`${APP_URL}/api/v1/mobile/capabilities`, { headers: { Authorization: `Bearer ${refStu.session.access_token}` } });
+assert.equal(refStuCapsR.status, 200);
+const refStuCaps = await refStuCapsR.json();
+assert.equal(refStuCaps.authEntryMode, "student_id");
+assert.deepEqual(refStuCaps.activeRoles, ["student"]);
+
+// Accountant MFA AAL1 -> AAL2 keeps authEntryMode === "teacher_id"
+const mfaCli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
+assert.ifError((await mfaCli.auth.setSession({ access_token: aStfJson.session.accessToken, refresh_token: aStfJson.session.refreshToken })).error);
+const { data: stfFacts } = await mfaCli.auth.mfa.listFactors();
+const { data: stfCh } = await mfaCli.auth.mfa.challenge({ factorId: stfFacts.totp[0].id });
+const { data: stfVer, error: stfVerErr } = await mfaCli.auth.mfa.verify({ factorId: stfFacts.totp[0].id, challengeId: stfCh.id, code: totp(acctUser.totpSecret) });
+assert.ifError(stfVerErr);
+const stfAal2CapsR = await fetch(`${APP_URL}/api/v1/mobile/capabilities`, { headers: { Authorization: `Bearer ${stfVer.access_token}` } });
+assert.equal(stfAal2CapsR.status, 200);
+const stfAal2Caps = await stfAal2CapsR.json();
+assert.equal(stfAal2Caps.authEntryMode, "teacher_id");
+assert.deepEqual(stfAal2Caps.activeRoles, ["accountant"]);
+assert.equal(stfAal2Caps.mfa?.currentLevel, "aal2");
 void stuRow;
-pass("S1A multi-role session isolation", "student_id / guardian_email / teacher_id strictly partitioned");
+pass("S1A multi-role isolation (ALL 5 routes + refresh + MFA AAL2)", "children, invoices, payment-instructions, receipts, cert PDFs strictly separated");
 
 // 7. Direct GoTrue provider session (no session_auth_entries row) FAILS CLOSED!
 const directCli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -377,13 +496,41 @@ const recJson = await recIssue.json();
 assert.equal(recIssue.status, 201, JSON.stringify(recJson));
 assert.ok(recJson.recoveryToken);
 
-const newPw = `Recov!${crypto.randomBytes(8).toString("hex")}aA9`;
-const redeem1 = await fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
+// Expired recovery token rejected with 401!
+const expPlain = crypto.randomBytes(24).toString("hex");
+assert.ifError((await admin.rpc("p8_issue_id_recovery_token", {
+  p_school_id: schoolId,
+  p_login_identifier_id: stuIdRow.id,
+  p_profile_id: stuUser.profileId,
+  p_token_hash: crypto.createHash("sha256").update(expPlain).digest("hex"),
+  p_issued_by: adminUser.profileId,
+  p_expires_at: new Date(Date.now() - 60_000).toISOString(),
+})).error);
+const redeemExp = await fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ category: "student", identifier: stuReg, recoveryToken: recJson.recoveryToken, newPassword: newPw }),
+  body: JSON.stringify({ category: "student", identifier: stuReg, recoveryToken: expPlain, newPassword: `Expir!${crypto.randomBytes(8).toString("hex")}aA9` }),
 });
-assert.equal(redeem1.status, 200);
+assert.equal(redeemExp.status, 401);
+
+// Concurrent redemption race: EXACTLY 1 wins (200) and 1 loses (401)!
+const newPw = `Recov!${crypto.randomBytes(8).toString("hex")}aA9`;
+const [redeemA, redeemB] = await Promise.all([
+  fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category: "student", identifier: stuReg, recoveryToken: recJson.recoveryToken, newPassword: newPw }),
+  }),
+  fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category: "student", identifier: stuReg, recoveryToken: recJson.recoveryToken, newPassword: newPw + "B" }),
+  }),
+]);
+const raceStatuses = [redeemA.status, redeemB.status].sort((a, b) => a - b);
+assert.deepEqual(raceStatuses, [200, 401], `Concurrent recovery race failed: ${raceStatuses.join(",")}`);
+const winnerPw = redeemA.status === 200 ? newPw : newPw + "B";
+
 // Token reuse denied!
 const redeem2 = await fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
   method: "POST",
@@ -391,19 +538,40 @@ const redeem2 = await fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
   body: JSON.stringify({ category: "student", identifier: stuReg, recoveryToken: recJson.recoveryToken, newPassword: newPw + "x" }),
 });
 assert.equal(redeem2.status, 401);
-// Old session revoked in session_auth_entries!
-const oldCaps = await (await fetch(`${APP_URL}/api/v1/mobile/capabilities`, {
+
+// Old session MUST be rejected (strict HTTP 401 AUTH_REQUIRED from GoTrue session revocation)!
+const oldCapsR = await fetch(`${APP_URL}/api/v1/mobile/capabilities`, {
   headers: { Authorization: `Bearer ${sJson.session.accessToken}` },
-})).json();
-assert.equal(oldCaps.authEntryMode, "direct_provider");
-assert.equal((oldCaps.activeRoles ?? []).length, 0);
-// New password works!
+});
+assert.equal(oldCapsR.status, 401, `Expected old session 401 after recovery, got ${oldCapsR.status}`);
+const oldCapsJson = await oldCapsR.json();
+assert.equal(oldCapsJson.code, "AUTH_REQUIRED");
+
+// Direct session_auth_entries revocation independently strips access even while JWT stays valid!
+const { error: revSepErr } = await admin.rpc("p8_revoke_user_session_entries", { p_auth_user_id: multiUser.userId });
+assert.ifError(revSepErr);
+const revSepR = await fetch(`${APP_URL}/api/v1/mobile/capabilities`, { headers: { Authorization: `Bearer ${mTchTok}` } });
+assert.equal(revSepR.status, 200);
+const revSepJson = await revSepR.json();
+assert.equal(revSepJson.authEntryMode, "direct_provider");
+assert.equal(Array.isArray(revSepJson.activeRoles) && revSepJson.activeRoles.length === 0, true);
+
+// Old password fails (401)! New password works (200)!
+const oldPwTry = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ category: "student", identifier: stuReg, password: stuUser.password, transport: "bearer" }),
+});
+assert.equal(oldPwTry.status, 401);
 const sRelogin = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ category: "student", identifier: stuReg, password: newPw, transport: "bearer" }),
+  body: JSON.stringify({ category: "student", identifier: stuReg, password: winnerPw, transport: "bearer" }),
 });
 assert.equal(sRelogin.status, 200);
-pass("S1A office-assisted recovery token", "issued(AAL2), redeemed, old session revoked, reuse 401, new pw works");
+const sReloginJson = await sRelogin.json();
+assert.equal(sReloginJson.entryMode, "student_id");
+assert.deepEqual(sReloginJson.activeRoles, ["student"]);
+pass("S1A office-assisted recovery token", "expired=401, race=[200,401], reuse=401, oldSession=401 AUTH_REQUIRED, entryRevoke=direct_provider/0 roles, oldPw=401, newPw=200");
 
 console.log(`PHASE8_4_SCHOOL_ID_E2E_PASS: ${results.length}/${results.length}`);

@@ -308,7 +308,8 @@ BEGIN
      SET used_at = now()
    WHERE id = p_token_id
      AND used_at IS NULL
-     AND revoked_at IS NULL;
+     AND revoked_at IS NULL
+     AND expires_at > now();
   GET DIAGNOSTICS v_updated = ROW_COUNT;
   RETURN v_updated = 1;
 END;

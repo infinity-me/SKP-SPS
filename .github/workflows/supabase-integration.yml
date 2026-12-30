@@ -68,6 +68,48 @@ jobs:
           supabase db reset --no-seed
           echo "PASS: Clean replay of 000001..000030 succeeded."
 
+      - name: Verify 000030 database TypeScript definitions parity (fails CI on drift)
+        run: |
+          mkdir -p artifacts
+          supabase gen types typescript --local --schema public > artifacts/generated-database-types-000030.ts
+          node -e '
+            const fs = require("fs");
+            const gen = fs.readFileSync("artifacts/generated-database-types-000030.ts", "utf8").replace(/\r\n/g, "\n");
+            const required = [
+              "login_identifiers",
+              "p8_record_session_entry",
+              "p8_read_session_entry",
+              "p8_revoke_user_session_entries",
+              "p8_check_login_throttle",
+              "p8_log_login_attempt",
+              "p8_issue_id_recovery_token",
+              "p8_lookup_id_recovery_token",
+              "p8_mark_id_recovery_token_used",
+            ];
+            for (const sym of required) {
+              if (!gen.includes(sym)) {
+                console.error("MISSING_000030_TYPE_SYMBOL:", sym);
+                process.exit(1);
+              }
+            }
+            console.log("GENERATED_TYPES_000030_VERIFIED_9_OF_9 bytes=" + gen.length);
+            const committed = fs.readFileSync("packages/database-types/src/index.ts", "utf8").replace(/\r\n/g, "\n");
+            const exact = committed.trim() === gen.trim();
+            console.log("COMMITTED_TYPES_000030_EXACT_MATCH=" + exact);
+            if (!exact) {
+              console.error("TYPE_DRIFT: packages/database-types/src/index.ts differs from isolated 000030 schema!");
+              process.exitCode = 1;
+            }
+          '
+
+      - name: Upload generated 000030 database types artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-database-types-000030
+          path: artifacts/generated-database-types-000030.ts
+          if-no-files-found: warn
+
       - name: Verify upgrade path from Phase 3 (000017) -> 000018..000030
         run: |
           export PGPASSWORD=postgres

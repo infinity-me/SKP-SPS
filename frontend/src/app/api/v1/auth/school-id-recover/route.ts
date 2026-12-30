@@ -99,12 +99,18 @@ export async function POST(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminDb = admin as SupabaseClient<any>;
   const tokenHash = await sha256HexText(recoveryToken);
-  const { data: tokRows } = await adminDb.rpc("p8_lookup_id_recovery_token", {
+  const { data: tokRows, error: lookupErr } = await adminDb.rpc("p8_lookup_id_recovery_token", {
     p_token_hash: tokenHash,
   });
+  if (lookupErr) {
+    return NextResponse.json(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Could not verify recovery code right now.", requestId }),
+      { status: 503, headers }
+    );
+  }
   const tok = Array.isArray(tokRows) ? tokRows[0] : tokRows;
 
-  if (!tok || tok.used_at || tok.revoked_at || new Date(tok.expires_at).getTime() < Date.now()) {
+  if (!tok || tok.used_at || tok.revoked_at || new Date(tok.expires_at).getTime() <= Date.now()) {
     await logLoginAttempt({ bucketHash: throttle.bucketHash, category, succeeded: false });
     return NextResponse.json(
       errorEnvelope({ code: "INVALID_RECOVERY_TOKEN", message: "Recovery code is invalid or expired.", requestId }),
@@ -112,11 +118,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data: ident } = await adminDb
+  const { data: ident, error: identErr } = await adminDb
     .from("login_identifiers")
     .select("id, category, identifier_norm, profile_id, status")
     .eq("id", tok.login_identifier_id)
     .maybeSingle();
+
+  if (identErr) {
+    return NextResponse.json(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Could not verify recovery identity right now.", requestId }),
+      { status: 503, headers }
+    );
+  }
 
   if (
     !ident ||
@@ -132,11 +145,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data: prof } = await adminDb
+  const { data: prof, error: profErr } = await adminDb
     .from("profiles")
     .select("id, auth_user_id, status")
     .eq("id", tok.profile_id)
     .maybeSingle();
+  if (profErr) {
+    return NextResponse.json(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Could not verify account status right now.", requestId }),
+      { status: 503, headers }
+    );
+  }
   if (!prof || prof.status !== "active" || !prof.auth_user_id) {
     return NextResponse.json(
       errorEnvelope({ code: "ACCOUNT_SUSPENDED", message: "Account is inactive. Visit the school office.", requestId }),
@@ -144,26 +163,68 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Atomically consume the one-time token BEFORE mutating the password so concurrent
+  // redemptions cannot both succeed (zero TOCTOU race!).
+  const { data: claimed, error: claimErr } = await adminDb.rpc("p8_mark_id_recovery_token_used", {
+    p_token_id: tok.id,
+  });
+  if (claimErr) {
+    return NextResponse.json(
+      errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Could not claim recovery code right now.", requestId }),
+      { status: 503, headers }
+    );
+  }
+  if (claimed !== true) {
+    await logLoginAttempt({ bucketHash: throttle.bucketHash, category, succeeded: false });
+    return NextResponse.json(
+      errorEnvelope({ code: "INVALID_RECOVERY_TOKEN", message: "Recovery code is invalid or already used.", requestId }),
+      { status: 401, headers }
+    );
+  }
+
   const { error: updErr } = await admin.auth.admin.updateUserById(prof.auth_user_id, { password: newPassword });
   if (updErr) {
+    await writeAuditEvent(adminDb, {
+      schoolId: tok.school_id,
+      actorProfileId: tok.profile_id,
+      action: "auth.school_id_password_recovery_failed",
+      entityType: "login_identifiers",
+      entityId: ident.id,
+      details: { category, stage: "auth_update" },
+    }).catch(() => undefined);
     return NextResponse.json(
-      errorEnvelope({ code: "PASSWORD_UPDATE_FAILED", message: "Could not update password. Please try again.", requestId }),
+      errorEnvelope({ code: "PASSWORD_UPDATE_FAILED", message: "Could not update password. Contact the school office for a fresh code.", requestId }),
       { status: 500, headers }
     );
   }
 
-  await Promise.all([
-    adminDb.rpc("p8_mark_id_recovery_token_used", { p_token_id: tok.id }),
-    adminDb.rpc("p8_revoke_user_session_entries", { p_auth_user_id: prof.auth_user_id }),
-    writeAuditEvent(adminDb, {
+  // Explicitly check session revocation RPC error — never report false 200 success!
+  const { error: revErr } = await adminDb.rpc("p8_revoke_user_session_entries", {
+    p_auth_user_id: prof.auth_user_id,
+  });
+  if (revErr) {
+    await writeAuditEvent(adminDb, {
       schoolId: tok.school_id,
       actorProfileId: tok.profile_id,
-      action: "auth.school_id_password_recovered",
+      action: "auth.school_id_session_revoke_failed",
       entityType: "login_identifiers",
       entityId: ident.id,
-      details: { category },
-    }),
-  ]);
+      details: { category, stage: "session_revoke" },
+    }).catch(() => undefined);
+    return NextResponse.json(
+      errorEnvelope({ code: "SESSION_REVOCATION_FAILED", message: "Password was updated, but active sessions could not be revoked automatically. Contact the school office.", requestId }),
+      { status: 500, headers }
+    );
+  }
+
+  await writeAuditEvent(adminDb, {
+    schoolId: tok.school_id,
+    actorProfileId: tok.profile_id,
+    action: "auth.school_id_password_recovered",
+    entityType: "login_identifiers",
+    entityId: ident.id,
+    details: { category },
+  }).catch(() => undefined);
 
   await logLoginAttempt({ bucketHash: throttle.bucketHash, category, succeeded: true });
   return NextResponse.json(
