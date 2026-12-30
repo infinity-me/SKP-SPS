@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
-import { ScopedSubjectCache, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
+import { HomeworkSubmissionQueue, ScopedSubjectCache, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
 import { APP_CONFIG } from "../config";
 import { secureStoreAdapter } from "../storage";
 
@@ -42,6 +42,7 @@ interface FamilyContextValue {
   authError: string | null;
   api: SkpApiClient;
   cache: ScopedSubjectCache;
+  homeworkQueue: HomeworkSubmissionQueue | null;
   subjectGen: number;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
@@ -67,11 +68,15 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [session]
   );
   const cache = useMemo(() => new ScopedSubjectCache(), []);
+  const [caps, setCaps] = useState<CapabilitiesState | null>(null);
+  const homeworkQueue = useMemo(
+    () => (caps?.profileId ? new HomeworkSubmissionQueue(secureStoreAdapter, caps.profileId) : null),
+    [caps?.profileId]
+  );
 
   const [locale, setLocale] = useState<AppLocale>("en");
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
-  const [caps, setCaps] = useState<CapabilitiesState | null>(null);
   const [activeMode, setActiveModeState] = useState<"student" | "guardian" | null>(null);
   const [childrenList, setChildrenList] = useState<LinkedChild[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
@@ -201,10 +206,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async (scope: "local" | "global" = "local") => {
+    await homeworkQueue?.clearAll();
     const out = await session.signOut(scope);
     resetProtectedState();
     return { serverRevoked: out.serverRevoked };
-  }, [resetProtectedState, session]);
+  }, [homeworkQueue, resetProtectedState, session]);
 
   const clearLocalCache = useCallback(() => {
     cache.clearAll();
@@ -228,6 +234,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
         authError,
         api,
         cache,
+        homeworkQueue,
         subjectGen,
         signIn,
         signOut,

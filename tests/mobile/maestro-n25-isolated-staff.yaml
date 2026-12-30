@@ -1,0 +1,60 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — Isolated N25 Staff Flow (NEVER targets .staging!)
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- assertVisible: "SKP Sainik Public School"
+- assertVisible: "ISOLATED BUILD"
+- tapOn:
+    id: "staff-login-email"
+- inputText: ${STAFF_EMAIL}
+- tapOn:
+    id: "staff-login-password"
+- inputText: ${STAFF_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "staff-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "staff-display-name"
+    timeout: 25000
+- assertVisible:
+    id: "staff-mfa-badge"
+- tapOn:
+    id: "staff-tab-work"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-title"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-hw-title"
+- inputText: "Compass N25"
+- tapOn:
+    id: "staff-hw-instructions"
+- inputText: "Write direction"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-publish"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-publish"
+- extendedWaitUntil:
+    visible: "Compass N25"
+    timeout: 20000
+- tapOn:
+    id: "staff-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "staff-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "staff-login-submit"
+    timeout: 15000

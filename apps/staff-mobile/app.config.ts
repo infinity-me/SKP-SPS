@@ -2,12 +2,15 @@ import type { ExpoConfig } from "expo/config";
 
 const appEnv = process.env.EXPO_PUBLIC_APP_ENV || "staging";
 const isIsolated = appEnv === "isolated";
-const isStaging = appEnv !== "production";
+const isStaging = appEnv === "staging";
+const apiBaseUrl = isIsolated
+  ? process.env.EXPO_PUBLIC_API_BASE_URL || ""
+  : process.env.EXPO_PUBLIC_API_BASE_URL || "https://skp-school-os-staging.mauryaman2005.workers.dev";
 
 const config: ExpoConfig = {
   name: isIsolated ? "SKP Staff (Isolated)" : isStaging ? "SKP Staff (Staging)" : "SKP Staff",
   slug: "skp-staff-mobile",
-  version: "0.1.1",
+  version: "0.1.2",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
@@ -21,15 +24,18 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    buildNumber: "2",
+    buildNumber: "3",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: "Used only when scanning library barcodes; manual barcode entry is always available.",
+      ...(isIsolated
+        ? { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } }
+        : {}),
     },
   },
   android: {
     package: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#102338",
@@ -56,14 +62,16 @@ const config: ExpoConfig = {
         fonts: ["./assets/fonts/NotoSansDevanagari-Regular.ttf"],
       },
     ],
+    ["../../tools/mobile/withSkpAndroidConfig.js", { appEnv }],
   ],
   extra: {
     appKind: "staff",
     appEnv,
-    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || "https://skp-school-os-staging.mauryaman2005.workers.dev",
+    apiBaseUrl,
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || "",
     supabasePublishableKey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "",
-    deepLinkDomain: "skp-school-os-staging.mauryaman2005.workers.dev",
+    runMarker: process.env.EXPO_PUBLIC_RUN_MARKER || "",
+    deepLinkDomain: isIsolated ? "10.0.2.2" : "skp-school-os-staging.mauryaman2005.workers.dev",
   },
 };
 

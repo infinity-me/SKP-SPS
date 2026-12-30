@@ -687,3 +687,320 @@ export class AttendanceDraftQueue {
     return failed;
   }
 }
+
+/**
+ * Validates every identity and version field of a persisted offline attendance draft
+ * before resuming it into the Staff register UI. Refuses drafts belonging to another
+ * actor/school or missing required concurrency markers!
+ */
+export function validateResumeDraft(
+  draft: OfflineAttendanceDraft | null | undefined,
+  ctx: { actorProfileId?: string | null; schoolId?: string | null }
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (!draft) return { ok: false, code: "DRAFT_MISSING", message: "Draft not found." };
+  if (!draft.operationId || !draft.sectionId || !draft.sessionId || !/^\d{4}-\d{2}-\d{2}$/.test(draft.sessionDate || "")) {
+    return { ok: false, code: "DRAFT_CORRUPT", message: "Draft identity is incomplete and cannot be resumed safely." };
+  }
+  if (!Number.isInteger(draft.baseVersion) || draft.baseVersion < 1) {
+    return { ok: false, code: "DRAFT_INVALID_VERSION", message: "Draft version marker is invalid." };
+  }
+  if (!/^[a-f0-9]{64}$/i.test(draft.rosterRevision || "")) {
+    return { ok: false, code: "DRAFT_INVALID_ROSTER", message: "Draft roster fingerprint is missing or invalid." };
+  }
+  if (!draft.entries || typeof draft.entries !== "object" || Array.isArray(draft.entries)) {
+    return { ok: false, code: "DRAFT_INVALID_ENTRIES", message: "Draft entries are unreadable." };
+  }
+  if (ctx.actorProfileId && draft.actorProfileId !== ctx.actorProfileId) {
+    return { ok: false, code: "DRAFT_WRONG_ACTOR", message: "Draft belongs to a different staff account." };
+  }
+  if (ctx.schoolId && draft.schoolId !== ctx.schoolId) {
+    return { ok: false, code: "DRAFT_WRONG_SCHOOL", message: "Draft belongs to a different school." };
+  }
+  return { ok: true };
+}
+
+export type HomeworkSyncState = "draft" | "unsent" | "in_flight" | "conflict" | "rejected" | "confirmed";
+
+export interface HomeworkQueueEntry {
+  scopeKey: string; // tuple of schoolId::studentId::assignmentId (NO answer text!)
+  schoolId: string;
+  studentId: string;
+  assignmentId: string;
+  operationId: string | null;
+  draftText: string;
+  inFlightText: string | null;
+  state: HomeworkSyncState;
+  lastConfirmedSubmissionId: string | null;
+  lastConfirmedRevisionNo: number | null;
+  lastConfirmedAtIso: string | null;
+  replayed: boolean;
+  attemptCount: number;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  updatedAtIso: string;
+}
+
+const HW_QUEUE_PREFIX = "skp.hw_queue.v1.";
+
+export function buildHomeworkScopeKey(schoolId: string, studentId: string, assignmentId: string): string {
+  const c = (v: string) => String(v || "_").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${c(schoolId)}::${c(studentId)}::${c(assignmentId)}`;
+}
+
+export class HomeworkSubmissionQueue {
+  private readonly store: KeyValueStore;
+  private readonly storageKey: string;
+
+  constructor(store: KeyValueStore, actorProfileId: string) {
+    this.store = store;
+    this.storageKey = `${HW_QUEUE_PREFIX}${actorProfileId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  }
+
+  async list(): Promise<HomeworkQueueEntry[]> {
+    try {
+      const raw = await this.store.getItem(this.storageKey);
+      return raw ? (JSON.parse(raw) as HomeworkQueueEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async get(schoolId: string, studentId: string, assignmentId: string): Promise<HomeworkQueueEntry | null> {
+    const key = buildHomeworkScopeKey(schoolId, studentId, assignmentId);
+    return (await this.list()).find((e) => e.scopeKey === key) ?? null;
+  }
+
+  private async writeAll(rows: HomeworkQueueEntry[]): Promise<void> {
+    await this.store.setItem(this.storageKey, JSON.stringify(rows));
+  }
+
+  async upsert(entry: HomeworkQueueEntry): Promise<void> {
+    const all = await this.list();
+    const idx = all.findIndex((e) => e.scopeKey === entry.scopeKey);
+    if (idx >= 0) all[idx] = entry;
+    else all.push(entry);
+    await this.writeAll(all);
+  }
+
+  async clearAll(): Promise<void> {
+    await this.store.deleteItem(this.storageKey);
+  }
+
+  async saveDraft(params: { schoolId: string; studentId: string; assignmentId: string; text: string }): Promise<HomeworkQueueEntry> {
+    const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
+    const prev = await this.get(params.schoolId, params.studentId, params.assignmentId);
+    const now = new Date().toISOString();
+    const keepPendingOp = Boolean(prev?.operationId && prev.state === "unsent" && prev.inFlightText === params.text);
+    const next: HomeworkQueueEntry = {
+      scopeKey,
+      schoolId: params.schoolId,
+      studentId: params.studentId,
+      assignmentId: params.assignmentId,
+      operationId: keepPendingOp ? prev!.operationId : prev?.state === "in_flight" ? prev.operationId : null,
+      draftText: params.text,
+      inFlightText: prev?.state === "in_flight" || keepPendingOp ? (prev?.inFlightText ?? null) : null,
+      state: prev?.state === "in_flight" ? "in_flight" : keepPendingOp ? "unsent" : "draft",
+      lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
+      lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
+      lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
+      replayed: false,
+      attemptCount: keepPendingOp ? (prev?.attemptCount ?? 0) : 0,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      updatedAtIso: now,
+    };
+    await this.upsert(next);
+    return next;
+  }
+
+  async submit(
+    api: SkpApiClient,
+    params: { schoolId: string; studentId: string; assignmentId: string; text?: string }
+  ): Promise<HomeworkQueueEntry> {
+    const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
+    const prev = await this.get(params.schoolId, params.studentId, params.assignmentId);
+    const snapshotText = String(params.text !== undefined ? params.text : prev?.draftText ?? "").trim();
+    if (!snapshotText) {
+      throw new Error("EMPTY_SUBMISSION");
+    }
+
+    const canReuseOp =
+      Boolean(prev?.operationId) &&
+      (prev!.state === "unsent" || prev!.state === "in_flight") &&
+      prev!.inFlightText === snapshotText;
+    const operationId = canReuseOp ? prev!.operationId! : `hwop-${makeRequestId()}`;
+    const attemptCount = (canReuseOp ? prev!.attemptCount : 0) + 1;
+
+    const sending: HomeworkQueueEntry = {
+      scopeKey,
+      schoolId: params.schoolId,
+      studentId: params.studentId,
+      assignmentId: params.assignmentId,
+      operationId,
+      draftText: prev?.draftText ?? snapshotText,
+      inFlightText: snapshotText,
+      state: "in_flight",
+      lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
+      lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
+      lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
+      replayed: false,
+      attemptCount,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      updatedAtIso: new Date().toISOString(),
+    };
+    await this.upsert(sending);
+
+    const res = await api.request<{
+      replayed?: boolean;
+      submission?: { id?: string; revision_no?: number; submitted_at?: string };
+    }>("/api/v1/learning", {
+      method: "POST",
+      body: {
+        action: "submit_assignment",
+        assignmentId: params.assignmentId,
+        studentId: params.studentId,
+        textBody: snapshotText,
+        idempotencyKey: operationId,
+      },
+    });
+
+    const latest = (await this.get(params.schoolId, params.studentId, params.assignmentId)) ?? sending;
+    const userEditedInFlight = latest.draftText.trim() !== "" && latest.draftText.trim() !== snapshotText;
+    const now = new Date().toISOString();
+
+    if (res.ok) {
+      const done: HomeworkQueueEntry = {
+        ...latest,
+        operationId: null,
+        inFlightText: null,
+        draftText: userEditedInFlight ? latest.draftText : "",
+        state: userEditedInFlight ? "draft" : "confirmed",
+        lastConfirmedSubmissionId: res.data.submission?.id ?? latest.lastConfirmedSubmissionId,
+        lastConfirmedRevisionNo: res.data.submission?.revision_no ?? latest.lastConfirmedRevisionNo,
+        lastConfirmedAtIso: res.data.submission?.submitted_at ?? now,
+        replayed: Boolean(res.data.replayed),
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        updatedAtIso: now,
+      };
+      await this.upsert(done);
+      return done;
+    }
+
+    if (res.status === 0) {
+      const unsent: HomeworkQueueEntry = {
+        ...latest,
+        operationId,
+        inFlightText: snapshotText,
+        state: "unsent",
+        lastErrorCode: res.code,
+        lastErrorMessage: "Connection interrupted — your answer is kept safely on this device. Retry to confirm receipt.",
+        updatedAtIso: now,
+      };
+      await this.upsert(unsent);
+      return unsent;
+    }
+
+    if (res.status === 409) {
+      const conflict: HomeworkQueueEntry = {
+        ...latest,
+        operationId: null,
+        inFlightText: null,
+        state: "conflict",
+        lastErrorCode: res.code,
+        lastErrorMessage: res.message,
+        updatedAtIso: now,
+      };
+      await this.upsert(conflict);
+      return conflict;
+    }
+
+    const rejected: HomeworkQueueEntry = {
+      ...latest,
+      operationId: null,
+      inFlightText: null,
+      state: "rejected",
+      lastErrorCode: res.code,
+      lastErrorMessage: res.message,
+      updatedAtIso: now,
+    };
+    await this.upsert(rejected);
+    return rejected;
+  }
+}
+
+export interface PendingFinaliseOp {
+  sessionId: string;
+  schoolId: string;
+  expectedVersion: number;
+  rosterRevision: string;
+  fingerprint: string;
+  operationId: string;
+  createdAtIso: string;
+}
+
+const FIN_OP_PREFIX = "skp.att_finop.v1.";
+
+export class FinaliseOperationStore {
+  private readonly store: KeyValueStore;
+  private readonly storageKey: string;
+
+  constructor(store: KeyValueStore, actorProfileId: string) {
+    this.store = store;
+    this.storageKey = `${FIN_OP_PREFIX}${actorProfileId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  }
+
+  private async readMap(): Promise<Record<string, PendingFinaliseOp>> {
+    try {
+      const raw = await this.store.getItem(this.storageKey);
+      return raw ? (JSON.parse(raw) as Record<string, PendingFinaliseOp>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async getOrCreate(params: {
+    schoolId: string;
+    sessionId: string;
+    expectedVersion: number;
+    rosterRevision: string;
+    entries: Array<{ enrolmentId: string; status: string }>;
+  }): Promise<string> {
+    const sorted = [...params.entries]
+      .sort((a, b) => a.enrolmentId.localeCompare(b.enrolmentId))
+      .map((e) => `${e.enrolmentId}=${e.status}`)
+      .join(",");
+    const fp = `${params.expectedVersion}|${params.rosterRevision}|${sorted}`;
+    const map = await this.readMap();
+    const existing = map[params.sessionId];
+    if (existing && existing.schoolId === params.schoolId && existing.fingerprint === fp) {
+      return existing.operationId;
+    }
+    const opId = `mobfin-${params.sessionId.slice(0, 8)}-${makeRequestId()}`;
+    map[params.sessionId] = {
+      sessionId: params.sessionId,
+      schoolId: params.schoolId,
+      expectedVersion: params.expectedVersion,
+      rosterRevision: params.rosterRevision,
+      fingerprint: fp,
+      operationId: opId,
+      createdAtIso: new Date().toISOString(),
+    };
+    await this.store.setItem(this.storageKey, JSON.stringify(map));
+    return opId;
+  }
+
+  async clear(sessionId: string): Promise<void> {
+    const map = await this.readMap();
+    if (map[sessionId]) {
+      delete map[sessionId];
+      await this.store.setItem(this.storageKey, JSON.stringify(map));
+    }
+  }
+
+  async clearAll(): Promise<void> {
+    await this.store.deleteItem(this.storageKey);
+  }
+}
+

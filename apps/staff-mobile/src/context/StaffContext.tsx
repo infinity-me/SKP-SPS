@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
-import { AttendanceDraftQueue, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
+import { AttendanceDraftQueue, FinaliseOperationStore, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
 import { APP_CONFIG } from "../config";
 import { secureStoreAdapter } from "../storage";
 
@@ -31,6 +31,7 @@ interface StaffContextValue {
   authError: string | null;
   api: SkpApiClient;
   draftQueue: AttendanceDraftQueue | null;
+  finaliseOpStore: FinaliseOperationStore | null;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
   refreshIdentity: (roleOverride?: string | null) => Promise<void>;
@@ -67,6 +68,10 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
 
   const draftQueue = useMemo(
     () => (caps?.profileId ? new AttendanceDraftQueue(secureStoreAdapter, caps.profileId) : null),
+    [caps?.profileId]
+  );
+  const finaliseOpStore = useMemo(
+    () => (caps?.profileId ? new FinaliseOperationStore(secureStoreAdapter, caps.profileId) : null),
     [caps?.profileId]
   );
 
@@ -147,12 +152,13 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async (scope: "local" | "global" = "local") => {
     reqGenRef.current += 1;
     await draftQueue?.clearAll();
+    await finaliseOpStore?.clearAll();
     const out = await session.signOut(scope);
     setSignedIn(false);
     setCaps(null);
     setActiveRoleState(null);
     return { serverRevoked: out.serverRevoked };
-  }, [draftQueue, session]);
+  }, [draftQueue, finaliseOpStore, session]);
 
   const hasPerm = useCallback(
     (perm: string) => Boolean(caps?.permissions.includes(perm)),
@@ -190,6 +196,7 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         authError,
         api,
         draftQueue,
+        finaliseOpStore,
         signIn,
         signOut,
         refreshIdentity,

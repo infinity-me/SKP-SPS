@@ -332,8 +332,8 @@ await run("A07_A08_LEARNING_AND_QUIZ", "Private homework upload/download authz, 
   const sub = await stuUser1.jar.req("/api/v1/learning", { method: "POST", json: { action: "submit_assignment", assignmentId: asg.json.assignment.id, textBody: "Done", fileBase64: fakePdf, fileName: "hw.pdf", idempotencyKey: "hw-retry-1" } });
   assert.equal(sub.status, 201, sub.text);
 
-  // Retry with same idempotencyKey -> replayed, no duplicate revision!
-  const subDup = await stuUser1.jar.req("/api/v1/learning", { method: "POST", json: { action: "submit_assignment", assignmentId: asg.json.assignment.id, textBody: "Done", idempotencyKey: "hw-retry-1" } });
+  // Genuine identical retry with same idempotencyKey + identical file -> replayed, no duplicate revision!
+  const subDup = await stuUser1.jar.req("/api/v1/learning", { method: "POST", json: { action: "submit_assignment", assignmentId: asg.json.assignment.id, textBody: "Done", fileBase64: fakePdf, fileName: "hw.pdf", idempotencyKey: "hw-retry-1" } });
   assert.equal(subDup.json.replayed, true);
 
   // Unrelated Parent B DENIED private attachment download; Student 1 & Parent A allowed!

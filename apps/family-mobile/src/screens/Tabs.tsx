@@ -1,33 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { formatInrFromPaise, formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
+import { formatInrFromPaise, formatIstDate, tr } from "@skp/design";
 import { useFamily } from "../context/FamilyContext";
 import { Badge, Banner, Card, EmptyState, LoadingState, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
-import { APP_CONFIG } from "../config";
+import { SubjectHeader } from "./SubjectHeader";
 
-interface OverviewAssignment {
-  id: string;
-  title: string;
-  due_at: string | null;
-  state: string;
-  subjects?: { name?: string } | null;
-}
-
-interface OverviewReport {
-  id: string;
-  revision: number;
-  state: string;
-  is_current?: boolean;
-  snapshot?: { examinationName?: string; percentage?: number; grade?: string } | null;
-}
+export { AcademicsTab } from "./AcademicsTab";
 
 interface FamilyOverviewPayload {
   student?: { fullName?: string; admissionNo?: string; className?: string | null; sectionName?: string | null; rollNo?: number | null };
   attendance?: { ratePercent?: number | null; numerator?: number; denominator?: number } | null;
-  upcomingAssignments?: OverviewAssignment[];
-  reports?: OverviewReport[];
-  classNotices?: Array<{ id: string; title: string; body: string; published_at: string }>;
   pendingFeePaise?: number | null;
   pendingFeeStatus?: string;
 }
@@ -54,44 +37,6 @@ interface RegisteredDevice {
   revoked_at: string | null;
 }
 
-function SubjectHeader() {
-  const { locale, caps, activeMode, childrenList, selectedStudentId, selectStudent, lastRefreshIso } = useFamily();
-  const fsKey = useFontScaleKey();
-  const selectedChild = childrenList.find((c) => c.studentId === selectedStudentId);
-  return (
-    <Card style={{ backgroundColor: SKP_COLORS.navy, borderColor: SKP_COLORS.navy }}>
-      <View style={uiStyles.row}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text key={`m-${fsKey}`} allowFontScaling style={{ color: "#FDF6E1", fontSize: 11, fontWeight: "700" }}>
-            {activeMode === "student" ? tr(locale, "STUDENT MODE", "छात्र मोड") : tr(locale, "GUARDIAN MODE", "अभिभावक मोड")}
-            {APP_CONFIG.isStaging ? " · STAGING" : APP_CONFIG.appEnv === "isolated" ? " · ISOLATED" : ""}
-          </Text>
-          <Text key={`n-${fsKey}`} allowFontScaling style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "800" }}>
-            {selectedChild ? selectedChild.fullName : caps?.displayName || "Family"}
-          </Text>
-          <Text key={`s-${fsKey}`} allowFontScaling style={{ color: "#D5DEE8", fontSize: 12 }}>
-            {caps?.schoolName}
-            {selectedChild?.admissionNo ? ` · ${selectedChild.admissionNo}` : ""}
-            {lastRefreshIso ? ` · ${formatIstDate(lastRefreshIso)}` : ""}
-          </Text>
-        </View>
-      </View>
-      {activeMode === "guardian" && childrenList.length > 1 && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-          {childrenList.map((ch) => (
-            <PrimaryButton
-              key={ch.studentId}
-              tone={selectedStudentId === ch.studentId ? "gold" : "ghost"}
-              title={ch.fullName}
-              onPress={() => selectStudent(ch.studentId)}
-            />
-          ))}
-        </View>
-      )}
-    </Card>
-  );
-}
-
 export function HomeTab() {
   const insets = useSafeAreaInsets();
   const fsKey = useFontScaleKey();
@@ -104,7 +49,6 @@ export function HomeTab() {
 
   useEffect(() => {
     const reqGen = ++genRef.current;
-    // Synchronously purge previous child state before async work (zero sibling bleed!)
     setDepts(null);
     setOverview(null);
     setErr(null);
@@ -168,7 +112,7 @@ export function HomeTab() {
           </View>
           <View style={uiStyles.row}>
             <Text style={uiStyles.muted}>{tr(locale, "Fees due", "बकाया शुल्क")}</Text>
-            <Text style={uiStyles.body}>
+            <Text testID="family-home-fees-due" style={uiStyles.body}>
               {overview.pendingFeeStatus === "ok" || overview.pendingFeeStatus === "no_account"
                 ? formatInrFromPaise(overview.pendingFeePaise)
                 : tr(locale, "Unavailable / Restricted", "उपलब्ध नहीं / सीमित")}
@@ -194,150 +138,8 @@ export function HomeTab() {
         <SectionTitle>{tr(locale, "School Information", "विद्यालय जानकारी")}</SectionTitle>
         <Text style={uiStyles.body}>{caps?.schoolName}</Text>
         <Text style={uiStyles.muted}>{caps?.schoolAddress}</Text>
-        <PrimaryButton tone="ghost" title={tr(locale, "Refresh", "ताज़ा करें")} onPress={() => void refreshIdentity()} />
+        <PrimaryButton testID="family-refresh" tone="ghost" title={tr(locale, "Refresh", "ताज़ा करें")} onPress={() => void refreshIdentity()} />
       </Card>
-    </ScrollView>
-  );
-}
-
-export function AcademicsTab() {
-  const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
-  const { locale, activeMode, selectedStudentId, api, subjectGen } = useFamily();
-  const [data, setData] = useState<FamilyOverviewPayload | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [hwTextById, setHwTextById] = useState<Record<string, string>>({});
-  const [hwMsg, setHwMsg] = useState<string | null>(null);
-  const [hwBusyId, setHwBusyId] = useState<string | null>(null);
-  const genRef = useRef(0);
-
-  const load = useCallback(async () => {
-    const reqGen = ++genRef.current;
-    setData(null);
-    setErr(null);
-    if (activeMode === "guardian" && !selectedStudentId) {
-      setLoading(false);
-      return;
-    }
-    const ctrl = new AbortController();
-    setLoading(true);
-    const path = activeMode === "student" ? "/api/v1/me/student/overview" : `/api/v1/me/children/${encodeURIComponent(selectedStudentId!)}/overview`;
-    const res = await api.request<FamilyOverviewPayload>(path, { signal: ctrl.signal });
-    if (ctrl.signal.aborted || reqGen !== genRef.current) return;
-    if (!res.ok) setErr(res.message);
-    else setData(res.data);
-    setLoading(false);
-  }, [activeMode, api, selectedStudentId, subjectGen]);
-
-  useEffect(() => {
-    setHwMsg(null);
-    setHwTextById({});
-    void load();
-    return () => { genRef.current += 1; };
-  }, [load]);
-
-  const submitHomework = async (assignmentId: string) => {
-    if (activeMode !== "student") return;
-    const text = (hwTextById[assignmentId] || "").trim();
-    if (!text) {
-      setErr(tr(locale, "Write your answer before submitting.", "जमा करने से पहले अपना उत्तर लिखें।"));
-      return;
-    }
-    setHwBusyId(assignmentId);
-    setErr(null);
-    setHwMsg(null);
-    try {
-      const r = await api.request<{ submission?: { revision_no?: number }; replayed?: boolean }>("/api/v1/learning", {
-        method: "POST",
-        body: {
-          action: "submit_assignment",
-          assignmentId,
-          textBody: text,
-          idempotencyKey: `mobhw-${assignmentId.slice(0, 8)}-${text.length}`,
-        },
-      });
-      if (!r.ok) setErr(r.message);
-      else {
-        setHwMsg(tr(locale, `Homework submitted (Revision ${r.data.submission?.revision_no ?? 1}).`, `गृहकार्य जमा हो गया (संस्करण ${r.data.submission?.revision_no ?? 1})।`));
-        setHwTextById((p) => ({ ...p, [assignmentId]: "" }));
-        await load();
-      }
-    } finally {
-      setHwBusyId(null);
-    }
-  };
-
-  const assignments = data?.upcomingAssignments ?? [];
-
-  return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
-      <SubjectHeader />
-      {activeMode === "guardian" && !selectedStudentId && <Banner tone="warning" text={tr(locale, "Choose a child first to view attendance, timetable, homework and published reports.", "उपस्थिति और रिपोर्ट देखने के लिए पहले बच्चा चुनें।")} />}
-      {loading && <LoadingState label={tr(locale, "Loading academics...", "पढ़ाई का विवरण लोड हो रहा है...")} />}
-      {err && <Banner tone="error" text={err} />}
-      {hwMsg && <Banner tone="success" text={hwMsg} />}
-      {data && (
-        <>
-          <Card>
-            <SectionTitle>{tr(locale, "Attendance Summary", "उपस्थिति सारांश")}</SectionTitle>
-            <Text style={uiStyles.body}>
-              {data.attendance?.ratePercent != null
-                ? `${Number(data.attendance.ratePercent).toFixed(2)}% (${data.attendance.numerator}/${data.attendance.denominator})`
-                : tr(locale, "Unavailable — no finalised sessions recorded yet.", "उपलब्ध नहीं — अभी कोई अंतिम उपस्थिति दर्ज नहीं हुई है।")}
-            </Text>
-          </Card>
-          <Card>
-            <SectionTitle>{tr(locale, "Assignments", "गृहकार्य")}</SectionTitle>
-            {activeMode === "guardian" && <Text style={uiStyles.muted}>{tr(locale, "Read-only guardian view. Only students submit work.", "अभिभावक के लिए केवल देखने हेतु।")}</Text>}
-            {assignments.length === 0 ? (
-              <Text style={uiStyles.muted}>{tr(locale, "No published assignments yet.", "कोई प्रकाशित गृहकार्य नहीं है।")}</Text>
-            ) : assignments.map((a) => (
-              <View key={a.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
-                <View style={uiStyles.row}>
-                  <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>{a.title}</Text>
-                  <Badge label={a.state || "published"} state={a.state || "active"} />
-                </View>
-                <Text style={uiStyles.muted}>
-                  {a.subjects?.name ? `${a.subjects.name} · ` : ""}
-                  {tr(locale, "Due:", "अंतिम तिथि:")} {formatIstDate(a.due_at)}
-                </Text>
-                {activeMode === "student" && (
-                  <View style={{ gap: 6 }}>
-                    <TextInput
-                      accessibilityLabel={`Homework answer for ${a.title}`}
-                      value={hwTextById[a.id] ?? ""}
-                      onChangeText={(t) => setHwTextById((p) => ({ ...p, [a.id]: t }))}
-                      placeholder={tr(locale, "Type your answer...", "अपना उत्तर लिखें...")}
-                      multiline
-                      style={{ minHeight: 48, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
-                    />
-                    <PrimaryButton
-                      title={hwBusyId === a.id ? tr(locale, "Submitting...", "जमा हो रहा है...") : tr(locale, "Submit Homework", "गृहकार्य जमा करें")}
-                      disabled={hwBusyId === a.id}
-                      onPress={() => void submitHomework(a.id)}
-                    />
-                  </View>
-                )}
-              </View>
-            ))}
-          </Card>
-          <Card>
-            <SectionTitle>{tr(locale, "Published Report Cards", "प्रकाशित रिपोर्ट कार्ड")}</SectionTitle>
-            {(data.reports ?? []).length === 0 ? (
-              <Text style={uiStyles.muted}>{tr(locale, "No released reports yet.", "कोई रिपोर्ट प्रकाशित नहीं हुई है।")}</Text>
-            ) : (data.reports ?? []).map((rep) => (
-              <View key={rep.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
-                <View style={uiStyles.row}>
-                  <Text style={[uiStyles.body, { flex: 1 }]}>{rep.snapshot?.examinationName || "Report"} (Rev {rep.revision})</Text>
-                  <Badge label={rep.state} state={rep.state} />
-                </View>
-                <Text style={uiStyles.muted}>{rep.snapshot?.percentage != null ? `${Number(rep.snapshot.percentage).toFixed(2)}%` : "Unavailable"}{rep.snapshot?.grade ? ` · Grade ${rep.snapshot.grade}` : ""}</Text>
-              </View>
-            ))}
-          </Card>
-        </>
-      )}
     </ScrollView>
   );
 }
@@ -358,7 +160,6 @@ export function TasksTab() {
 
   useEffect(() => {
     const reqGen = ++genRef.current;
-    // Synchronously purge previous child's fee & department state (zero stale flash!)
     setInvData(null);
     setDeptData(null);
     setErr(null);
@@ -403,7 +204,7 @@ export function TasksTab() {
             <Text style={uiStyles.muted}>{tr(locale, "Fee summary unavailable for this selection.", "इस चयन के लिए शुल्क सारांश उपलब्ध नहीं है।")}</Text>
           ) : (
             <>
-              <View style={uiStyles.row}><Text style={uiStyles.muted}>{tr(locale, "Due now", "अभी देय")}</Text><Text style={uiStyles.h2}>{formatInrFromPaise(invData.summary.dueNowPaise)}</Text></View>
+              <View style={uiStyles.row}><Text style={uiStyles.muted}>{tr(locale, "Due now", "अभी देय")}</Text><Text testID="family-tasks-due-now" style={uiStyles.h2}>{formatInrFromPaise(invData.summary.dueNowPaise)}</Text></View>
               <View style={uiStyles.row}><Text style={uiStyles.muted}>{tr(locale, "Awaiting verification", "सत्यापन प्रतीक्षित")}</Text><Text style={uiStyles.body}>{formatInrFromPaise(invData.summary.awaitingVerificationPaise)}</Text></View>
               <View style={uiStyles.row}><Text style={uiStyles.muted}>{tr(locale, "Confirmed paid", "पुष्ट भुगतान")}</Text><Text style={uiStyles.body}>{formatInrFromPaise(invData.summary.confirmedPaidPaise)}</Text></View>
               <View style={uiStyles.row}><Text style={uiStyles.muted}>{tr(locale, "Credit available", "उपलब्ध क्रेडिट")}</Text><Text style={uiStyles.body}>{formatInrFromPaise(invData.summary.creditAvailablePaise)}</Text></View>
@@ -536,7 +337,7 @@ export function MoreTab() {
       <Card>
         <SectionTitle>{tr(locale, "Account & Language", "खाता और भाषा")}</SectionTitle>
         <Text style={uiStyles.body}>{caps?.displayName}</Text>
-        <PrimaryButton tone="ghost" title={locale === "en" ? "Switch to हिन्दी" : "Switch to English"} onPress={toggleLocale} />
+        <PrimaryButton testID="family-more-locale" tone="ghost" title={locale === "en" ? "Switch to हिन्दी" : "Switch to English"} onPress={toggleLocale} />
         {(caps?.familyModes ?? []).length > 1 && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <PrimaryButton tone={activeMode === "student" ? "gold" : "ghost"} title={tr(locale, "Student mode", "छात्र मोड")} onPress={() => setActiveMode("student")} />
@@ -562,7 +363,7 @@ export function MoreTab() {
           </View>
         ))}
         <PrimaryButton tone="ghost" title={tr(locale, "Clear local cache", "स्थानीय कैश साफ करें")} onPress={() => { clearLocalCache(); setMsg(tr(locale, "Local cache cleared.", "कैश साफ कर दिया गया।")); }} />
-        <PrimaryButton tone="danger" title={tr(locale, "Sign out securely", "सुरक्षित साइन आउट")} onPress={() => void signOut()} />
+        <PrimaryButton testID="family-sign-out" tone="danger" title={tr(locale, "Sign out securely", "सुरक्षित साइन आउट")} onPress={() => void signOut("local")} />
       </Card>
     </ScrollView>
   );

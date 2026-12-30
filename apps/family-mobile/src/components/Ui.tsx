@@ -26,11 +26,15 @@ export function PrimaryButton({
   onPress,
   disabled,
   tone = "navy",
+  testID,
+  accessibilityLabel,
 }: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
   tone?: "navy" | "gold" | "danger" | "ghost";
+  testID?: string;
+  accessibilityLabel?: string;
 }) {
   const fsKey = useFontScaleKey();
   const bg =
@@ -44,6 +48,8 @@ export function PrimaryButton({
   const fg = tone === "gold" ? SKP_COLORS.navyDark : tone === "ghost" ? SKP_COLORS.navy : "#FFFFFF";
   return (
     <Pressable
+      testID={testID}
+      accessibilityLabel={accessibilityLabel || title}
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}

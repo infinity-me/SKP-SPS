@@ -218,39 +218,100 @@ export async function POST(request: NextRequest) {
   if (action === "approve_po") {
     if (!guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchase approval permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
     const poId = String(body?.poId || "");
-    const { data: po } = await admin.from("purchase_orders").select("*").eq("id", poId).eq("school_id", guard.schoolId).maybeSingle();
-    if (!po) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Purchase order not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-    if (po.created_by === guard.profileId) return privateJson(errorEnvelope({ code: "SELF_APPROVAL_PROHIBITED", message: "A different approver must approve this purchase order.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
     const decision = body?.decision === "cancelled" ? "cancelled" : "open";
-    const { data, error } = await admin.from("purchase_orders").update({ status: decision, approved_by: decision === "open" ? guard.profileId : null, version: po.version + 1, updated_at: new Date().toISOString() }).eq("id", po.id).select("*").single();
-    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, purchaseOrder: data }, 200, guard.requestId, guard.routeCtx);
+    const { data: rpcRes, error: rpcErr } = await admin.rpc("p8_approve_po_atomic", {
+      p_school_id: guard.schoolId,
+      p_po_id: poId,
+      p_actor_id: guard.profileId,
+      p_decision: decision,
+    });
+    if (rpcErr) {
+      const m = mapOpsError(rpcErr);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    if (!rpcRes?.ok) {
+      const code = String(rpcRes?.code || "APPROVAL_FAILED");
+      const status =
+        code === "NOT_FOUND" || code === "BUDGET_NOT_FOUND"
+          ? 404
+          : code === "SELF_APPROVAL_PROHIBITED"
+            ? 403
+            : code === "BUDGET_EXCEEDED" || code === "INVALID_STATE"
+              ? 409
+              : 422;
+      const msg =
+        code === "SELF_APPROVAL_PROHIBITED"
+          ? "A different approver must approve this purchase order."
+          : code === "BUDGET_EXCEEDED"
+            ? "Approving this purchase order would exceed the available budget."
+            : code === "NOT_FOUND"
+              ? "Purchase order not found."
+              : `Purchase order approval rejected (${code}).`;
+      return privateJson(errorEnvelope({ code, message: msg, requestId: guard.requestId }), status, guard.requestId, guard.routeCtx);
+    }
+    await writeAuditEvent(admin, {
+      schoolId: guard.schoolId,
+      actorProfileId: guard.profileId,
+      action: decision === "open" ? "inventory.po_approved" : "inventory.po_cancelled",
+      entityType: "purchase_order",
+      entityId: poId,
+    });
+    return privateJson({ success: true, requestId: guard.requestId, purchaseOrder: rpcRes.purchaseOrder }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (action === "release_po_commitment") {
+    if (!guard.hasPerm("purchasing.approve")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Purchase approval permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const poId = String(body?.poId || "");
+    const amtRaw = body?.amountPaise;
+    const amountPaise = amtRaw === undefined || amtRaw === null || amtRaw === "" ? null : Math.round(Number(amtRaw));
+    const { data: rpcRes, error: rpcErr } = await admin.rpc("p8_release_po_commitment", {
+      p_school_id: guard.schoolId,
+      p_po_id: poId,
+      p_amount_paise: amountPaise,
+      p_actor_id: guard.profileId,
+    });
+    if (rpcErr) {
+      const m = mapOpsError(rpcErr);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
+    }
+    if (!rpcRes?.ok) {
+      const code = String(rpcRes?.code || "RELEASE_FAILED");
+      const status = code === "NOT_FOUND" ? 404 : code === "NO_OPEN_COMMITMENT" || code === "INVALID_STATE" ? 409 : 422;
+      return privateJson(errorEnvelope({ code, message: `Could not release remaining commitment (${code}).`, requestId: guard.requestId }), status, guard.requestId, guard.routeCtx);
+    }
+    await writeAuditEvent(admin, {
+      schoolId: guard.schoolId,
+      actorProfileId: guard.profileId,
+      action: "inventory.po_commitment_released",
+      entityType: "purchase_order",
+      entityId: poId,
+      details: { releasedPaise: rpcRes.releasedPaise, openCommitmentPaise: rpcRes.openCommitmentPaise },
+    });
+    return privateJson({ success: true, requestId: guard.requestId, releasedPaise: rpcRes.releasedPaise, openCommitmentPaise: rpcRes.openCommitmentPaise, purchaseOrder: rpcRes.purchaseOrder }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (action === "match_invoice_voucher") {
     if (!guard.hasPerm("purchasing.approve") && !guard.hasPerm("purchasing.receive")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Invoice matching permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
     const invId = String(body?.invoiceId || "");
     const voucherId = body?.voucherId ? String(body.voucherId) : null;
-    const { data: inv } = await admin.from("vendor_invoices").select("*").eq("id", invId).eq("school_id", guard.schoolId).maybeSingle();
-    if (!inv) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Vendor invoice not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-    let nextStatus = "matched";
-    if (inv.po_id) {
-      const { data: po } = await admin.from("purchase_orders").select("*").eq("id", inv.po_id).eq("school_id", guard.schoolId).maybeSingle();
-      if (po) {
-        if (inv.amount_paise > po.committed_paise) {
-          nextStatus = "variance_hold";
-        } else {
-          const newRec = Math.min(po.committed_paise, (po.recognised_paise || 0) + inv.amount_paise);
-          const relCommit = Math.max(0, po.committed_paise - newRec);
-          await admin.from("purchase_orders").update({ recognised_paise: newRec, released_commitment_paise: relCommit, updated_at: new Date().toISOString() }).eq("id", po.id);
-        }
-      }
+    const { data: rpcRes, error: rpcErr } = await admin.rpc("p8_match_po_invoice_atomic", {
+      p_school_id: guard.schoolId,
+      p_invoice_id: invId,
+      p_voucher_id: voucherId,
+      p_actor_id: guard.profileId,
+    });
+    if (rpcErr) {
+      const m = mapOpsError(rpcErr);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx);
     }
-    if (voucherId && nextStatus === "matched") nextStatus = "voucher_linked";
-    const { data: upd, error } = await admin.from("vendor_invoices").update({ voucher_id: voucherId, status: nextStatus }).eq("id", inv.id).select("*").single();
-    if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "inventory.invoice_matched", entityType: "vendor_invoice", entityId: inv.id, details: { status: nextStatus, voucherLinked: Boolean(voucherId) } });
-    return privateJson({ success: true, requestId: guard.requestId, invoice: upd }, 200, guard.requestId, guard.routeCtx);
+    if (!rpcRes?.ok) {
+      const code = String(rpcRes?.code || "MATCH_FAILED");
+      const status = code === "NOT_FOUND" || code === "PO_NOT_FOUND" ? 404 : code === "INVALID_STATE" ? 409 : 422;
+      return privateJson(errorEnvelope({ code, message: `Invoice match rejected (${code}).`, requestId: guard.requestId }), status, guard.requestId, guard.routeCtx);
+    }
+    const upd = rpcRes.invoice as { id: string; status: string };
+    await writeAuditEvent(admin, { schoolId: guard.schoolId, actorProfileId: guard.profileId, action: "inventory.invoice_matched", entityType: "vendor_invoice", entityId: invId, details: { status: upd.status, voucherLinked: Boolean(voucherId) } });
+    return privateJson({ success: true, requestId: guard.requestId, invoice: upd, purchaseOrder: rpcRes.purchaseOrder ?? null }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (action === "record_movement") {

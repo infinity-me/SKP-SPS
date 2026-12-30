@@ -5,11 +5,12 @@ import DepartmentWorkspace from "@/components/office/DepartmentWorkspace";
 import { useOfficeLocale } from "@/components/office/LocaleContext";
 
 interface NamedRef { id: string; code?: string; name: string }
+interface BudgetRef { id: string; budget_head: string; label: string; allocated_paise: number }
 interface ItemRow { id: string; sku: string; name: string; item_kind: string; reorder_level: number }
 interface StockBal { itemId: string; sku: string; name: string; available: number; reserved: number; reorderLevel: number; lowStock: boolean }
 interface AssetRow { id: string; asset_tag: string; item_name?: string; location_name?: string; custodian_name?: string; status: string }
 interface ReqRow { id: string; req_no: string; purpose: string; estimated_paise: number; status: string }
-interface PoRow { id: string; po_no: string; supplier_name?: string; committed_paise: number; recognised_paise: number; released_commitment_paise: number; status: string }
+interface PoRow { id: string; po_no: string; supplier_name?: string; budget_id?: string | null; committed_paise: number; recognised_paise: number; released_commitment_paise: number; status: string }
 interface PoLineRow { id: string; po_id: string; item_name?: string; ordered_qty: number; accepted_qty: number; unit_price_paise: number }
 interface InvRow { id: string; invoice_no: string; supplier_name?: string; amount_paise: number; status: string }
 interface VoucherRef { id: string; voucher_no: string; payee_name: string; amount_paise: number; status: string }
@@ -32,6 +33,7 @@ export default function InventoryPage() {
   const [poLines, setPoLines] = useState<PoLineRow[]>([]);
   const [invs, setInvs] = useState<InvRow[]>([]);
   const [vouchers, setVouchers] = useState<VoucherRef[]>([]);
+  const [budgets, setBudgets] = useState<BudgetRef[]>([]);
 
   const [locName, setLocName] = useState("");
   const [supName, setSupName] = useState("");
@@ -43,6 +45,7 @@ export default function InventoryPage() {
   const [reqPurpose, setReqPurpose] = useState("");
   const [reqEst, setReqEst] = useState("1000");
   const [poSup, setPoSup] = useState("");
+  const [poBudget, setPoBudget] = useState("");
   const [poItem, setPoItem] = useState("");
   const [poQty, setPoQty] = useState("5");
   const [poPrice, setPoPrice] = useState("200");
@@ -77,6 +80,7 @@ export default function InventoryPage() {
       setPoLines(j.poLines ?? []);
       setInvs(j.vendorInvoices ?? []);
       setVouchers(j.vouchers ?? []);
+      setBudgets(j.budgets ?? []);
     } finally {
       setLoading(false);
     }
@@ -208,11 +212,15 @@ export default function InventoryPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_po", supplierId: poSup, lines: [{ itemId: poItem, orderedQty: Number(poQty), unitPricePaise: Math.round(Number(poPrice) * 100) }] }, t("Purchase order drafted.", "ख़रीद आदेश तैयार।")); }} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void post({ action: "create_po", supplierId: poSup, budgetId: poBudget || undefined, lines: [{ itemId: poItem, orderedQty: Number(poQty), unitPricePaise: Math.round(Number(poPrice) * 100) }] }, t("Purchase order drafted.", "ख़रीद आदेश तैयार।")); }} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <h2 className="text-sm font-bold text-[#183451]">{t("Create purchase order", "ख़रीद आदेश बनाएँ")}</h2>
           <select required value={poSup} onChange={(e) => setPoSup(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-2 text-sm">
             <option value="">{t("Supplier", "विक्रेता")}</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <select value={poBudget} onChange={(e) => setPoBudget(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-2 text-sm">
+            <option value="">{t("Optional budget head", "वैकल्पिक बजट")}</option>
+            {budgets.map((b) => <option key={b.id} value={b.id}>{b.label} ({inr(b.allocated_paise)})</option>)}
           </select>
           <select required value={poItem} onChange={(e) => setPoItem(e.target.value)} className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-2 text-sm">
             <option value="">{t("Item", "वस्तु")}</option>
@@ -251,12 +259,20 @@ export default function InventoryPage() {
       {pos.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <h2 className="text-sm font-bold text-[#183451]">{t("Purchase orders", "ख़रीद आदेश सूची")}</h2>
-          {pos.map((po) => (
-            <div key={po.id} className="border-t border-slate-100 pt-2 flex flex-wrap justify-between items-center gap-2 text-sm">
-              <span><strong>{po.po_no}</strong> · {po.supplier_name} · {inr(po.committed_paise)} · Rec: {inr(po.recognised_paise)} ({po.status})</span>
-              {po.status === "draft" && <button type="button" onClick={() => void post({ action: "approve_po", poId: po.id, decision: "open" }, t("PO approved.", "PO स्वीकृत।"))} className="min-h-[36px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-bold">{t("Approve PO", "स्वीकृत")}</button>}
-            </div>
-          ))}
+          {pos.map((po) => {
+            const openCommit = Math.max(0, Number(po.committed_paise) - Number(po.recognised_paise) - Number(po.released_commitment_paise));
+            return (
+              <div key={po.id} className="border-t border-slate-100 pt-2 flex flex-wrap justify-between items-center gap-2 text-sm">
+                <span><strong>{po.po_no}</strong> · {po.supplier_name} · {inr(po.committed_paise)} · Rec: {inr(po.recognised_paise)} · Open: {inr(openCommit)} ({po.status})</span>
+                <div className="flex flex-wrap gap-2">
+                  {po.status === "draft" && <button type="button" onClick={() => void post({ action: "approve_po", poId: po.id, decision: "open" }, t("PO approved.", "PO स्वीकृत।"))} className="min-h-[36px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-bold">{t("Approve PO", "स्वीकृत")}</button>}
+                  {["open", "partial_received", "received"].includes(po.status) && openCommit > 0 && (
+                    <button type="button" onClick={() => void post({ action: "release_po_commitment", poId: po.id, amountPaise: openCommit }, t("Remaining commitment released.", "शेष प्रतिबद्धता मुक्त की गई।"))} className="min-h-[36px] px-3 rounded-lg border border-amber-400 text-amber-900 text-xs font-bold">{t("Release open commitment", "शेष राशि मुक्त करें")}</button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

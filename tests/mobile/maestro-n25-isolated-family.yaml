@@ -1,0 +1,74 @@
+appId: in.skpsps.family.isolated
+---
+# SKP School OS 2.0 — Isolated N25 Family Flow (Guardian + Pupil in SAME binary; NEVER targets .staging!)
+- launchApp:
+    appId: in.skpsps.family.isolated
+    clearState: false
+- assertVisible: "SKP Sainik Public School"
+- assertVisible: "ISOLATED BUILD"
+- tapOn:
+    id: "family-login-email"
+- inputText: ${GUARDIAN_EMAIL}
+- tapOn:
+    id: "family-login-password"
+- inputText: ${GUARDIAN_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "family-child-chip-0"
+    timeout: 25000
+- tapOn:
+    id: "family-child-chip-0"
+- extendedWaitUntil:
+    visible: "650.00"
+    timeout: 20000
+- tapOn:
+    id: "family-child-chip-1"
+- extendedWaitUntil:
+    visible: "Unavailable / Restricted"
+    timeout: 20000
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000
+- tapOn:
+    id: "family-login-email"
+- inputText: ${PUPIL_EMAIL}
+- tapOn:
+    id: "family-login-password"
+- inputText: ${PUPIL_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible: "STUDENT MODE"
+    timeout: 25000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: "Assignments & Feedback"
+    timeout: 20000
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000

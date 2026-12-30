@@ -195,10 +195,10 @@ export async function GET(request: NextRequest) {
 
   const selected = sel.student!;
 
-  // Look up debtor account scoped strictly to selected student & school
+  // Look up debtor account scoped strictly to selected student & school (fail-closed post-check!)
   const { data: debtor, error: debtorErr } = await db
     .from("debtor_accounts")
-    .select("id")
+    .select("id, school_id, student_id")
     .eq("school_id", selected.schoolId)
     .eq("student_id", selected.studentId)
     .maybeSingle();
@@ -207,6 +207,15 @@ export async function GET(request: NextRequest) {
     return privateJson(
       errorEnvelope({ code: "QUERY_FAILED", message: "Unable to load fee balances right now. Please try again.", requestId }),
       503,
+      requestId,
+      routeCtx
+    );
+  }
+
+  if (debtor && (debtor.school_id !== selected.schoolId || debtor.student_id !== selected.studentId)) {
+    return privateJson(
+      errorEnvelope({ code: "FORBIDDEN", message: "Fee account scope mismatch.", requestId }),
+      403,
       requestId,
       routeCtx
     );
@@ -255,6 +264,8 @@ export async function GET(request: NextRequest) {
   const [invRes, payRes, creditUsageRes, instrRes] = await Promise.all([
     fetchPagedRows<{
       id: string;
+      school_id: string;
+      debtor_id: string;
       billing_key: string;
       academic_year_id: string;
       due_date: string;
@@ -267,7 +278,7 @@ export async function GET(request: NextRequest) {
     }>((from, to) =>
       ledgerDb
         .from("invoices")
-        .select("id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description")
+        .select("id, school_id, debtor_id, billing_key, academic_year_id, due_date, total_paise, concession_paise, state, source_type, period_label, description")
         .eq("school_id", selected.schoolId)
         .eq("debtor_id", debtor.id)
         .order("due_date", { ascending: true })
@@ -276,6 +287,8 @@ export async function GET(request: NextRequest) {
     ),
     fetchPagedRows<{
       id: string;
+      school_id: string;
+      debtor_id: string;
       mode: string;
       amount_paise: number;
       unapplied_credit_paise: number;
@@ -285,7 +298,7 @@ export async function GET(request: NextRequest) {
     }>((from, to) =>
       ledgerDb
         .from("payments")
-        .select("id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked")
+        .select("id, school_id, debtor_id, mode, amount_paise, unapplied_credit_paise, settled_at, posted_at, reference_masked")
         .eq("school_id", selected.schoolId)
         .eq("debtor_id", debtor.id)
         .order("posted_at", { ascending: false })
@@ -329,6 +342,18 @@ export async function GET(request: NextRequest) {
   }
 
   const invoicesRaw = invRes.rows;
+  // Post-read invariant: verify every invoice & payment row strictly belongs to the verified school & debtor
+  if (
+    invoicesRaw.some((i) => i.school_id !== selected.schoolId || i.debtor_id !== debtor.id) ||
+    payRes.rows.some((p) => p.school_id !== selected.schoolId || p.debtor_id !== debtor.id)
+  ) {
+    return privateJson(
+      errorEnvelope({ code: "FORBIDDEN", message: "Ledger boundary validation failed.", requestId }),
+      403,
+      requestId,
+      routeCtx
+    );
+  }
   const invoiceIds = invoicesRaw.map((i) => i.id);
   const paymentsRaw = payRes.rows;
   const paymentIds = paymentsRaw.map((p) => p.id);

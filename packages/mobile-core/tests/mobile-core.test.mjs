@@ -5,12 +5,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AttendanceDraftQueue,
+  FinaliseOperationStore,
+  HomeworkSubmissionQueue,
   MemoryKeyValueStore,
   ScopedSubjectCache,
   SkpApiClient,
   SkpMobileSession,
   buildCacheKey,
   diffAttendanceDraftConflict,
+  validateResumeDraft,
 } from "../src/index.ts";
 
 test("P8-D: ScopedSubjectCache isolates siblings and cancels stale generation tokens", () => {
@@ -182,4 +185,115 @@ test("P8.1: AttendanceDraftQueue distinguishes validation_failed (422) from offl
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("v0.1.2: HomeworkSubmissionQueue reuses durable ID on retry, rotates on North->South, preserves in-flight edits & omits answer text from keys", async () => {
+  const store = new MemoryKeyValueStore();
+  const session = new SkpMobileSession({
+    appKind: "family",
+    store,
+    supabaseUrl: "http://127.0.0.1:54321",
+    supabaseAnonKey: "anon-key",
+  });
+  await session.save({
+    accessToken: "mock.access.token.hw",
+    refreshToken: "mock.refresh.token.hw",
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    userId: "stu-u1",
+    email: "student@test.local",
+  });
+  const api = new SkpApiClient({ baseUrl: "http://127.0.0.1:3000", appVersion: "0.1.2", session });
+  const hq = new HomeworkSubmissionQueue(store, "stu-prof-1");
+  const seen = [];
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. North drops ack -> state unsent, key preserved in storage (NO answer text in key!)
+    globalThis.fetch = async (_u, init) => {
+      const b = JSON.parse(init.body);
+      seen.push({ key: b.idempotencyKey, text: b.textBody });
+      throw new TypeError("Simulated ack drop");
+    };
+    const r1 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "North" });
+    assert.equal(r1.state, "unsent");
+    assert.ok(r1.operationId?.startsWith("hwop-"));
+    for (const k of store.dumpKeys()) assert.equal(k.includes("North"), false);
+
+    // 2. Retry North -> MUST reuse exact same operationId!
+    globalThis.fetch = async (_u, init) => {
+      const b = JSON.parse(init.body);
+      seen.push({ key: b.idempotencyKey, text: b.textBody });
+      return new Response(JSON.stringify({ success: true, replayed: true, submission: { id: "sub-1", revision_no: 1 } }), { status: 200 });
+    };
+    const r2 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "North" });
+    assert.equal(r2.state, "confirmed");
+    assert.equal(r2.replayed, true);
+    assert.equal(seen[0].key, seen[1].key, "Retry of North must reuse exact operationId");
+
+    // 3. Resubmit South (same 5-char length!) -> MUST generate fresh operationId!
+    globalThis.fetch = async (_u, init) => {
+      const b = JSON.parse(init.body);
+      seen.push({ key: b.idempotencyKey, text: b.textBody });
+      return new Response(JSON.stringify({ success: true, replayed: false, submission: { id: "sub-2", revision_no: 2 } }), { status: 201 });
+    };
+    const r3 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "South" });
+    assert.equal(r3.state, "confirmed");
+    assert.equal(r3.lastConfirmedRevisionNo, 2);
+    assert.notEqual(seen[2].key, seen[0].key, "South must never collide with North key!");
+
+    // 4. In-flight edit preservation: typing "South+extra" while "South2" is uploading preserves draftText!
+    globalThis.fetch = async () => {
+      await hq.saveDraft({ schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "South+extra" });
+      return new Response(JSON.stringify({ success: true, replayed: false, submission: { id: "sub-3", revision_no: 3 } }), { status: 201 });
+    };
+    const r4 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "South2" });
+    assert.equal(r4.state, "draft");
+    assert.equal(r4.draftText, "South+extra");
+    assert.equal(r4.lastConfirmedRevisionNo, 3);
+
+    // 5. 409 conflict & 403 rejected mapped distinctly
+    globalThis.fetch = async () => new Response(JSON.stringify({ success: false, code: "IDEMPOTENCY_KEY_CONFLICT", message: "Key mismatch." }), { status: 409 });
+    const r5 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "Other" });
+    assert.equal(r5.state, "conflict");
+    globalThis.fetch = async () => new Response(JSON.stringify({ success: false, code: "FORBIDDEN", message: "Denied." }), { status: 403 });
+    const r6 = await hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-1", text: "Other" });
+    assert.equal(r6.state, "rejected");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("v0.1.2: validateResumeDraft rejects wrong actor/school/corrupt drafts; FinaliseOperationStore keeps stable ID", async () => {
+  const validDraft = {
+    operationId: "op-abc-1234",
+    actorProfileId: "t-1",
+    schoolId: "sch-1",
+    branchId: null,
+    sectionId: "sec-b",
+    sessionId: "sess-b",
+    sessionDate: "2026-12-30",
+    period: null,
+    baseVersion: 2,
+    rosterRevision: "c".repeat(64),
+    entries: { e1: "absent" },
+    state: "unsent",
+    savedAtIso: new Date().toISOString(),
+    expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  assert.equal(validateResumeDraft(validDraft, { actorProfileId: "t-1", schoolId: "sch-1" }).ok, true);
+  assert.equal(validateResumeDraft(validDraft, { actorProfileId: "t-2", schoolId: "sch-1" }).ok, false);
+  assert.equal(validateResumeDraft(validDraft, { actorProfileId: "t-1", schoolId: "sch-2" }).ok, false);
+  assert.equal(validateResumeDraft({ ...validDraft, rosterRevision: "bad" }, {}).ok, false);
+  assert.equal(validateResumeDraft({ ...validDraft, baseVersion: 0 }, {}).ok, false);
+
+  const store = new MemoryKeyValueStore();
+  const fos = new FinaliseOperationStore(store, "t-1");
+  const k1 = await fos.getOrCreate({ schoolId: "sch-1", sessionId: "sess-1", expectedVersion: 1, rosterRevision: "a".repeat(64), entries: [{ enrolmentId: "e2", status: "present" }, { enrolmentId: "e1", status: "absent" }] });
+  const k2 = await fos.getOrCreate({ schoolId: "sch-1", sessionId: "sess-1", expectedVersion: 1, rosterRevision: "a".repeat(64), entries: [{ enrolmentId: "e1", status: "absent" }, { enrolmentId: "e2", status: "present" }] });
+  assert.equal(k1, k2, "Order-independent identical finalise payload must reuse exact operationId");
+  const k3 = await fos.getOrCreate({ schoolId: "sch-1", sessionId: "sess-1", expectedVersion: 1, rosterRevision: "a".repeat(64), entries: [{ enrolmentId: "e1", status: "present" }, { enrolmentId: "e2", status: "present" }] });
+  assert.notEqual(k3, k1, "Changed attendance status must mint fresh operationId");
+  await fos.clear("sess-1");
+  const k4 = await fos.getOrCreate({ schoolId: "sch-1", sessionId: "sess-1", expectedVersion: 1, rosterRevision: "a".repeat(64), entries: [{ enrolmentId: "e1", status: "present" }, { enrolmentId: "e2", status: "present" }] });
+  assert.notEqual(k4, k3);
 });

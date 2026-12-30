@@ -1,4 +1,4 @@
-name: Mobile Native (Expo SDK 54 — Android APKs & iOS Simulator)
+name: Mobile Native (Expo SDK 54 — v0.1.2 Isolated Android APKs, Maestro N25 & iOS Simulator)
 
 on:
   push:
@@ -12,6 +12,7 @@ on:
       - 'package-lock.json'
       - 'tests/mobile/**'
       - 'tools/mobile/**'
+      - 'supabase/migrations/20261231000029_*'
       - '.github/workflows/mobile-native.yml'
   pull_request:
   workflow_dispatch:
@@ -31,16 +32,18 @@ jobs:
           cache: npm
       - name: Clean install Expo workspace
         run: npm ci
-      - name: Unit tests (@skp/mobile-core, @skp/design, P8-00 contracts)
-        run: npm run test:mobile-core && node --test frontend/tests/p8-00-contracts.test.mjs
+      - name: Unit tests (@skp/mobile-core, @skp/design, P8-00 contracts, v0.1.2 target/plugin guards)
+        run: npm run test:mobile-core && node --test frontend/tests/p8-00-contracts.test.mjs frontend/tests/p8-2-target-validation.test.mjs
       - name: Strict TypeScript checks (packages + Family + Staff)
         run: npm run typecheck:mobile
-      - name: Export JS bundles & scan for accidentally bundled secrets
+      - name: Export isolated JS bundles & scan for secrets or hosted URL fallbacks
         env:
-          EXPO_PUBLIC_APP_ENV: staging
-          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
-          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          EXPO_PUBLIC_APP_ENV: isolated
+          EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:3000
+          EXPO_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.ci_bundle_check
+          EXPO_PUBLIC_RUN_MARKER: ci_iso_${{ github.run_id }}
+          REQUIRE_RUN_MARKER: "true"
         run: |
           node tools/mobile/validate-target.mjs
           npm run export:android --workspace=skp-family-mobile
@@ -49,12 +52,16 @@ jobs:
             echo "ERROR: Secret token pattern detected in mobile bundle!"
             exit 1
           fi
-          echo "MOBILE_BUNDLE_SECRET_HITS=0"
+          if grep -rnE "pbabwsihoffmlujgykdp\.supabase\.co|skp-school-os-staging\.mauryaman2005\.workers\.dev" apps/family-mobile/dist-android apps/staff-mobile/dist-android; then
+            echo "ERROR: Hosted staging reference leaked into isolated mobile bundle!"
+            exit 1
+          fi
+          echo "MOBILE_ISOLATED_BUNDLE_SECRET_HITS=0"
 
-  android-staging-apks:
+  android-isolated-apks-and-n25:
     needs: mobile-verify
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -66,28 +73,77 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install Expo workspace
-        run: npm ci
-      - name: Prebuild & assemble standalone release-signed (internal test key) Family & Staff APKs
-        env:
-          EXPO_PUBLIC_APP_ENV: staging
-          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
-          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+      - name: Set up official Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.7.0
+      - name: Install Expo + frontend dependencies from lockfiles
         run: |
+          npm ci
+          (cd frontend && npm ci)
+      - name: Start disposable isolated Supabase stack & build local web/API
+        run: |
+          supabase start -x studio,imgproxy,vector,logflare
+          supabase status -o env > /tmp/local-supabase.env
+          source /tmp/local-supabase.env
+          echo "::add-mask::$ANON_KEY"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          RUN_MARKER="ci_n25_${{ github.run_id }}_${{ github.run_attempt }}"
+          echo "RUN_MARKER=$RUN_MARKER" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          echo "SUPABASE_SECRET_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_DB_URL=$DB_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000" >> "$GITHUB_ENV"
+          echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
+          echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
+          echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          supabase db reset --no-seed
+          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-bootstrap.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql > /dev/null
+          (cd frontend && npm run build)
+          (cd frontend && npx next start -H 127.0.0.1 -p 3000 > /tmp/next-n25.log 2>&1 &)
+          echo "NEXT_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000/api/v1/health > /dev/null; then
+              echo "Local Next.js N25 server ready on 127.0.0.1:3000"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/next-n25.log
+          exit 1
+      - name: Prebuild & assemble isolated v0.1.2 (versionCode 3) APKs + manifest/permission audit
+        run: |
+          export EXPO_PUBLIC_APP_ENV=isolated
+          export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:3000
+          export EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+          export EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$LOCAL_SUPABASE_ANON_KEY"
+          export EXPO_PUBLIC_RUN_MARKER="$RUN_MARKER"
+          export REQUIRE_RUN_MARKER=true
           node tools/mobile/validate-target.mjs
-          mkdir -p artifacts/android
+          mkdir -p artifacts/android-isolated
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building $APP (v0.1.1 / versionCode 2) ==="
+            echo "=== Building ISOLATED $APP (v0.1.2 / versionCode 3) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
+            MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
+            if grep -q 'fontScale' "$MANIFEST"; then
+              echo "ERROR: fontScale still present in MainActivity configChanges in $MANIFEST!"
+              exit 1
+            fi
+            if ! grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
+              echo "ERROR: Isolated build expected android:usesCleartextTraffic=true in $MANIFEST!"
+              exit 1
+            fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android/skp-$APP-staging-v0.1.1.apk"
+            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.2.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
-            echo "--- Cert fingerprint for $APP ---"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
-            echo "--- Permissions check for $APP ---"
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
             echo "$PERMS"
             for FORBIDDEN in SYSTEM_ALERT_WINDOW READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION READ_CONTACTS READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do
@@ -97,14 +153,97 @@ jobs:
               fi
             done
           done
-          sha256sum artifacts/android/*.apk | tee artifacts/android/SHA256SUMS.txt
-          ls -lh artifacts/android/*.apk
-      - name: Upload internal test APKs
+          sha256sum artifacts/android-isolated/*.apk | tee artifacts/android-isolated/SHA256SUMS.txt
+          ls -lh artifacts/android-isolated/*.apk
+      - name: Seed isolated N25 fixture & install Maestro CLI
+        run: |
+          node tools/mobile/seed-isolated-n25.mjs --out=/tmp/skp-n25-fixture.json
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Boot Android API 34 emulator, run Maestro N25 & live font-scale 1.0->1.3->1.5->1.0 checks
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            set +x
+            export PATH="$HOME/.maestro/bin:$PATH"
+            mkdir -p artifacts/android-isolated/screenshots
+            restore_device() {
+              adb shell settings put system font_scale 1.0 || true
+              adb reverse --remove-all || true
+            }
+            trap restore_device EXIT
+
+            adb reverse tcp:3000 tcp:3000
+            adb reverse tcp:54321 tcp:54321
+            adb install -r artifacts/android-isolated/skp-family-mobile-isolated-v0.1.2.apk
+            adb install -r artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.2.apk
+
+            STAFF_EMAIL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.teacher.email)")
+            STAFF_PASSWORD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.teacher.password)")
+            GUARDIAN_EMAIL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.guardian.email)")
+            GUARDIAN_PASSWORD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.guardian.password)")
+            PUPIL_EMAIL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.pupilA.email)")
+            PUPIL_PASSWORD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-n25-fixture.json','utf8')).accounts.pupilA.password)")
+
+            echo "::add-mask::$STAFF_PASSWORD"
+            echo "::add-mask::$GUARDIAN_PASSWORD"
+            echo "::add-mask::$PUPIL_PASSWORD"
+
+            echo "=== Running Maestro N25 Isolated Staff Flow ==="
+            maestro test \
+              -e STAFF_EMAIL="$STAFF_EMAIL" \
+              -e STAFF_PASSWORD="$STAFF_PASSWORD" \
+              tests/mobile/maestro-n25-isolated-staff.yaml
+
+            echo "=== Running Maestro N25 Isolated Family Flow ==="
+            maestro test \
+              -e GUARDIAN_EMAIL="$GUARDIAN_EMAIL" \
+              -e GUARDIAN_PASSWORD="$GUARDIAN_PASSWORD" \
+              -e PUPIL_EMAIL="$PUPIL_EMAIL" \
+              -e PUPIL_PASSWORD="$PUPIL_PASSWORD" \
+              tests/mobile/maestro-n25-isolated-family.yaml
+
+            echo "=== Live mid-Activity font_scale 1.0 -> 1.3 -> 1.5 -> 1.0 check (Family) ==="
+            adb shell monkey -p in.skpsps.family.isolated -c android.intent.category.LAUNCHER 1 > /dev/null
+            sleep 5
+            for SCALE in 1.0 1.3 1.5 1.0; do
+              adb shell settings put system font_scale "$SCALE"
+              sleep 4
+              TAG="${SCALE/./}"
+              adb exec-out screencap -p > "artifacts/android-isolated/screenshots/family-live-fs-${TAG}.png"
+            done
+            echo "=== Live mid-Activity font_scale 1.0 -> 1.3 -> 1.5 -> 1.0 check (Staff) ==="
+            adb shell monkey -p in.skpsps.staff.isolated -c android.intent.category.LAUNCHER 1 > /dev/null
+            sleep 5
+            for SCALE in 1.0 1.3 1.5 1.0; do
+              adb shell settings put system font_scale "$SCALE"
+              sleep 4
+              TAG="${SCALE/./}"
+              adb exec-out screencap -p > "artifacts/android-isolated/screenshots/staff-live-fs-${TAG}.png"
+            done
+            RESTORED=$(adb shell settings get system font_scale | tr -d '\r')
+            echo "FONT_SCALE_RESTORED=$RESTORED"
+      - name: Upload isolated v0.1.2 Android APKs & sanitized screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-staging-apks
-          path: artifacts/android/
+          name: skp-android-isolated-v0.1.2
+          path: |
+            artifacts/android-isolated/*.apk
+            artifacts/android-isolated/SHA256SUMS.txt
+            artifacts/android-isolated/screenshots/*.png
           retention-days: 14
+      - name: Tear down isolated stack & transient fixture
+        if: always()
+        run: |
+          rm -f /tmp/skp-n25-fixture.json /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/next-n25.log
+          if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
+          supabase stop --no-backup || true
 
   ios-simulator-builds:
     needs: mobile-verify
@@ -118,17 +257,19 @@ jobs:
           cache: npm
       - name: Install Expo workspace
         run: npm ci
-      - name: Prebuild & build iOS Simulator apps (unsigned simulator target; NO TestFlight/App Store)
+      - name: Prebuild & build isolated v0.1.2 (build 3) iOS Simulator apps (NO staging secrets/hosted URLs)
         env:
-          EXPO_PUBLIC_APP_ENV: staging
-          EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
-          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          EXPO_PUBLIC_APP_ENV: isolated
+          EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:3000
+          EXPO_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.ci_ios_isolated
+          EXPO_PUBLIC_RUN_MARKER: ci_ios_${{ github.run_id }}
+          REQUIRE_RUN_MARKER: "true"
         run: |
           node tools/mobile/validate-target.mjs
-          mkdir -p artifacts/ios
+          mkdir -p artifacts/ios-isolated
           for APP in family-mobile staff-mobile; do
-            echo "=== Building iOS Simulator $APP ==="
+            echo "=== Building iOS Simulator ISOLATED $APP (v0.1.2 / build 3) ==="
             (cd "apps/$APP" && npx expo prebuild --platform ios --clean --no-install)
             (cd "apps/$APP/ios" && pod install)
             WS=$(ls -d apps/$APP/ios/*.xcworkspace | head -n 1)
@@ -136,41 +277,40 @@ jobs:
             DD_DIR="$RUNNER_TEMP/dd-$APP"
             xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -derivedDataPath "$DD_DIR" CODE_SIGNING_ALLOWED=NO build | tail -n 30
             APP_BUNDLE=$(find "$DD_DIR/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
-            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios/skp-$APP-staging-sim-v0.1.1.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios-isolated/skp-$APP-isolated-sim-v0.1.2.zip"
           done
-          shasum -a 256 artifacts/ios/*.zip | tee artifacts/ios/SHA256SUMS.txt
-          ls -lh artifacts/ios/*.zip
-      - name: Boot iOS Simulator and verify standalone cold-start launch (no Metro)
+          shasum -a 256 artifacts/ios-isolated/*.zip | tee artifacts/ios-isolated/SHA256SUMS.txt
+          ls -lh artifacts/ios-isolated/*.zip
+      - name: Boot iOS Simulator and verify standalone isolated cold-start launch (no Metro)
         run: |
           SIM_UDID=$(xcrun simctl list devices available iPhone --json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); const all = Object.values(d.devices).flat(); const pref = all.find(x => /iPhone (16|15|17)/.test(x.name)) || all[0]; if (pref) console.log(pref.udid);")
           if [ -z "$SIM_UDID" ]; then
             echo "ERROR: No available iPhone simulator found on macOS runner."
             exit 1
           fi
-          echo "Using iOS Simulator UDID=$SIM_UDID"
           xcrun simctl boot "$SIM_UDID"
           xcrun simctl bootstatus "$SIM_UDID" -b
-          mkdir -p artifacts/ios/screenshots
-          for ITEM in "family-mobile:in.skpsps.family.staging" "staff-mobile:in.skpsps.staff.staging"; do
+          mkdir -p artifacts/ios-isolated/screenshots
+          for ITEM in "family-mobile:in.skpsps.family.isolated" "staff-mobile:in.skpsps.staff.isolated"; do
             APP="${ITEM%%:*}"
             BUNDLE="${ITEM##*:}"
             rm -rf "$RUNNER_TEMP/sim-$APP" && mkdir -p "$RUNNER_TEMP/sim-$APP"
-            ditto -x -k "artifacts/ios/skp-$APP-staging-sim-v0.1.1.zip" "$RUNNER_TEMP/sim-$APP"
+            ditto -x -k "artifacts/ios-isolated/skp-$APP-isolated-sim-v0.1.2.zip" "$RUNNER_TEMP/sim-$APP"
             APP_DIR=$(find "$RUNNER_TEMP/sim-$APP" -maxdepth 2 -name "*.app" | head -n 1)
             xcrun simctl install "$SIM_UDID" "$APP_DIR"
             xcrun simctl launch "$SIM_UDID" "$BUNDLE"
             sleep 6
-            xcrun simctl io "$SIM_UDID" screenshot "artifacts/ios/screenshots/$APP-ios-cold-start.png"
-            echo "PASS: iOS Simulator standalone launch OK for $BUNDLE"
+            xcrun simctl io "$SIM_UDID" screenshot "artifacts/ios-isolated/screenshots/$APP-ios-isolated-cold-start.png"
+            echo "PASS: iOS Simulator standalone isolated launch OK for $BUNDLE"
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE" || true
           done
           xcrun simctl shutdown "$SIM_UDID" || true
-      - name: Upload iOS Simulator zip artifacts
+      - name: Upload iOS Simulator isolated zip artifacts & cold-start screenshots
         uses: actions/upload-artifact@v4
         with:
-          name: skp-ios-simulator-builds
+          name: skp-ios-isolated-v0.1.2
           path: |
-            artifacts/ios/*.zip
-            artifacts/ios/SHA256SUMS.txt
-            artifacts/ios/screenshots/*.png
+            artifacts/ios-isolated/*.zip
+            artifacts/ios-isolated/SHA256SUMS.txt
+            artifacts/ios-isolated/screenshots/*.png
           retention-days: 14

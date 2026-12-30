@@ -36,8 +36,9 @@ export function LoginScreen() {
           <Text style={styles.title}>{SCHOOL_IDENTITY_DEFAULT.name}</Text>
           <Text style={styles.subtitle}>{tr(locale, "SKP Staff — Teachers, Management & Field", "SKP स्टाफ़ — शिक्षक, प्रबंधन एवं विभाग")}</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 8, marginTop: 8 }}>
+            {APP_CONFIG.isIsolated && <Badge label="ISOLATED BUILD" state="warning" />}
             {APP_CONFIG.isStaging && <Badge label="STAGING BUILD" state="pending" />}
-            <PrimaryButton tone="ghost" title={locale === "en" ? "हिन्दी" : "EN"} onPress={toggleLocale} />
+            <PrimaryButton testID="staff-locale-toggle" tone="ghost" title={locale === "en" ? "हिन्दी" : "EN"} onPress={toggleLocale} />
           </View>
         </View>
 
@@ -54,6 +55,8 @@ export function LoginScreen() {
 
           <Text style={styles.label}>{tr(locale, "Email", "ईमेल")}</Text>
           <TextInput
+            testID="staff-login-email"
+            accessibilityLabel={tr(locale, "Email address", "ईमेल पता")}
             autoCapitalize="none"
             keyboardType="email-address"
             value={email}
@@ -62,8 +65,9 @@ export function LoginScreen() {
             style={styles.input}
           />
           <Text style={styles.label}>{tr(locale, "Password", "पासवर्ड")}</Text>
-          <TextInput secureTextEntry value={password} onChangeText={setPassword} placeholder="••••••••" style={styles.input} />
+          <TextInput testID="staff-login-password" accessibilityLabel={tr(locale, "Password", "पासवर्ड")} secureTextEntry value={password} onChangeText={setPassword} placeholder="••••••••" style={styles.input} />
           <PrimaryButton
+            testID="staff-login-submit"
             title={busy ? tr(locale, "Signing in...", "साइन इन हो रहा है...") : tr(locale, "Sign in", "साइन इन")}
             onPress={() => void handleLogin()}
             disabled={busy}

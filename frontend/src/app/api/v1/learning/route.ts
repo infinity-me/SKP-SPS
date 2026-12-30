@@ -4,6 +4,7 @@ import contracts from "../../../../../../packages/contracts/src/index.js";
 import academicsDomain from "../../../../../../packages/domain/src/academics.js";
 import { createPhase3AdminClient, detectAllowedFileMime } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
+import { getSchoolTodayIso } from "@/lib/school";
 import {
   asAcademicsClient,
   isTeacherAuthorizedForSectionDate,
@@ -17,6 +18,33 @@ export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
 const { evaluateQuizAttempt } = academicsDomain;
+
+async function sha256Hex(bytesOrText: Uint8Array | string): Promise<string> {
+  const raw = typeof bytesOrText === "string" ? new TextEncoder().encode(bytesOrText) : bytesOrText;
+  const copy = new Uint8Array(raw.byteLength);
+  copy.set(raw);
+  const digest = await crypto.subtle.digest("SHA-256", copy.buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function toSafeSubmissionDto(row: Record<string, unknown>) {
+  return {
+    id: row.id,
+    assignment_id: row.assignment_id,
+    student_id: row.student_id,
+    revision_no: row.revision_no,
+    text_body: row.text_body ?? null,
+    file_name: row.file_name ?? null,
+    file_mime: row.file_mime ?? null,
+    file_size: row.file_size ?? null,
+    status: row.status,
+    is_late: row.is_late,
+    score: row.score ?? null,
+    feedback: row.feedback ?? null,
+    feedback_released_at: row.feedback_released_at ?? null,
+    submitted_at: row.submitted_at,
+  };
+}
 
 const LearningActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -69,7 +97,7 @@ const LearningActionSchema = z.discriminatedUnion("action", [
     assignmentId: z.string().uuid(),
     studentId: z.string().uuid().optional(),
     textBody: z.string().max(4000).optional(),
-    idempotencyKey: z.string().trim().min(4).max(80).optional(),
+    idempotencyKey: z.string().trim().min(4).max(120).optional(),
     fileBase64: z.string().max(6_000_000).optional(),
     fileName: z.string().trim().max(120).optional(),
   }),
@@ -114,6 +142,90 @@ const LearningActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+const WIDE_ACADEMIC_ROLES = ["admin", "principal", "director", "academic_coordinator"];
+
+function canSeeAllAcademicSections(memberships: Array<{ schoolId: string; roleCode: string }>, schoolId: string): boolean {
+  return memberships.some((m) => m.schoolId === schoolId && WIDE_ACADEMIC_ROLES.includes(m.roleCode));
+}
+
+async function getTeacherAllowedPairs(
+  admin: NonNullable<ReturnType<typeof createPhase3AdminClient>>,
+  schoolId: string,
+  profileId: string,
+  onDate: string
+): Promise<{
+  sectionIds: Set<string>;
+  pairKeys: Set<string>;
+  assignmentsList: Array<{ sectionId: string; sectionLabel: string; subjectId: string; subjectName: string; isSubstitute: boolean }>;
+}> {
+  const [taR, subR] = await Promise.all([
+    admin
+      .from("teaching_assignments")
+      .select("section_id, subject_id, sections(id, name, classes(name)), subjects(id, name)")
+      .eq("school_id", schoolId)
+      .eq("profile_id", profileId)
+      .eq("status", "active")
+      .lte("valid_from", onDate)
+      .or(`valid_to.is.null,valid_to.gte.${onDate}`),
+    admin
+      .from("substitutions")
+      .select("timetable_entries(section_id, subject_id, sections(id, name, classes(name)), subjects(id, name))")
+      .eq("school_id", schoolId)
+      .eq("substitute_profile_id", profileId)
+      .eq("substitute_date", onDate)
+      .eq("status", "published"),
+  ]);
+
+  const sectionIds = new Set<string>();
+  const pairKeys = new Set<string>();
+  const outMap = new Map<string, { sectionId: string; sectionLabel: string; subjectId: string; subjectName: string; isSubstitute: boolean }>();
+
+  for (const row of (taR.data ?? []) as Array<{
+    section_id?: string | null;
+    subject_id?: string | null;
+    sections?: { name?: string; classes?: { name?: string } } | null;
+    subjects?: { name?: string } | null;
+  }>) {
+    if (!row.section_id) continue;
+    sectionIds.add(row.section_id);
+    const subjId = row.subject_id || "*";
+    pairKeys.add(`${row.section_id}:${subjId}`);
+    if (row.subject_id) {
+      outMap.set(`${row.section_id}:${row.subject_id}`, {
+        sectionId: row.section_id,
+        sectionLabel: `${row.sections?.classes?.name || "Class"} - ${row.sections?.name || ""}`,
+        subjectId: row.subject_id,
+        subjectName: row.subjects?.name || "Subject",
+        isSubstitute: false,
+      });
+    }
+  }
+  for (const s of (subR.data ?? []) as Array<{
+    timetable_entries?: {
+      section_id?: string | null;
+      subject_id?: string | null;
+      sections?: { name?: string; classes?: { name?: string } } | null;
+      subjects?: { name?: string } | null;
+    } | null;
+  }>) {
+    const te = s.timetable_entries;
+    if (!te?.section_id) continue;
+    sectionIds.add(te.section_id);
+    const subjId = te.subject_id || "*";
+    pairKeys.add(`${te.section_id}:${subjId}`);
+    if (te.subject_id && !outMap.has(`${te.section_id}:${te.subject_id}`)) {
+      outMap.set(`${te.section_id}:${te.subject_id}`, {
+        sectionId: te.section_id,
+        sectionLabel: `${te.sections?.classes?.name || "Class"} - ${te.sections?.name || ""} (Cover)`,
+        subjectId: te.subject_id,
+        subjectName: te.subjects?.name || "Subject",
+        isSubstitute: true,
+      });
+    }
+  }
+  return { sectionIds, pairKeys, assignmentsList: Array.from(outMap.values()) };
+}
+
 export async function GET(request: NextRequest) {
   const mode = request.nextUrl.searchParams.get("scope") || "family";
   const downloadSubmissionId = request.nextUrl.searchParams.get("downloadSubmissionId");
@@ -128,17 +240,32 @@ export async function GET(request: NextRequest) {
     if (!ctx.ok) return ctx.response;
     const { data: sub } = await admin
       .from("assignment_submissions")
-      .select("id, school_id, student_id, file_object_key, file_name, file_mime")
+      .select("id, school_id, assignment_id, student_id, file_object_key, file_name, file_mime")
       .eq("id", downloadSubmissionId)
       .maybeSingle();
     if (!sub || !sub.file_object_key) {
       return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Attachment not found.", requestId: ctx.requestId }), 404, ctx.requestId, ctx.routeCtx);
     }
-    const isStaff = ctx.identity.memberships.some((m) =>
-      m.schoolId === sub.school_id && ["teacher", "academic_coordinator", "principal", "admin"].includes(m.roleCode)
-    );
+    const isWide = canSeeAllAcademicSections(ctx.identity.memberships, sub.school_id);
+    let isAssignedTeacher = false;
+    if (!isWide && ctx.identity.memberships.some((m) => m.schoolId === sub.school_id && m.roleCode === "teacher")) {
+      const { data: asgRow } = await admin
+        .from("assignments")
+        .select("section_id, subject_id")
+        .eq("school_id", sub.school_id)
+        .eq("id", sub.assignment_id)
+        .maybeSingle();
+      if (asgRow) {
+        isAssignedTeacher = await isTeacherAuthorizedForSectionDate(admin, {
+          schoolId: sub.school_id,
+          teacherProfileId: ctx.profileId,
+          sectionId: asgRow.section_id,
+          subjectId: asgRow.subject_id,
+        });
+      }
+    }
     const scoped = resolveScopedStudent(ctx, sub.student_id, "academic");
-    if (!isStaff && !scoped) {
+    if (!isWide && !isAssignedTeacher && !scoped) {
       return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not authorised to open this attachment.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
     }
     const { data: blob, error: dlErr } = await admin.storage.from("academic-files").download(sub.file_object_key);
@@ -161,25 +288,87 @@ export async function GET(request: NextRequest) {
     const guard = await requireAcademicsStaffApi(request, ["learning.manage", "reports.management"]);
     if (!guard.ok) return guard.response;
     const db = asAcademicsClient(guard.routeCtx.supabase);
-    const [topicsR, plansR, asgR, subsR, qBankR, quizR, attR] = await Promise.all([
+    const actor = guard.identity.profile!.id;
+    const today = getSchoolTodayIso();
+    const canAll = canSeeAllAcademicSections(guard.identity.memberships, guard.schoolId);
+
+    const allowed = canAll
+      ? null
+      : await getTeacherAllowedPairs(admin, guard.schoolId, actor, today);
+
+    const isPairAllowed = (sectionId: string, subjectId?: string | null) => {
+      if (canAll || !allowed) return true;
+      if (allowed.pairKeys.has(`${sectionId}:*`)) return true;
+      if (subjectId && allowed.pairKeys.has(`${sectionId}:${subjectId}`)) return true;
+      return false;
+    };
+
+    const [topicsR, plansR, asgR, qBankR, quizR, allSecR, allSubjR] = await Promise.all([
       db.from("lesson_topics").select("*").eq("school_id", guard.schoolId).order("sort_order"),
       db.from("lesson_plans").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(50),
-      db.from("assignments").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(50),
-      admin.from("assignment_submissions").select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, score, feedback, feedback_released_at, is_late, submitted_at, students(full_name, admission_no)").eq("school_id", guard.schoolId).order("submitted_at", { ascending: false }).limit(100),
+      admin.from("assignments").select("*, sections(name, classes(name)), subjects(name)").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
       db.from("quiz_questions").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
       db.from("quizzes").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(50),
-      admin.from("quiz_attempts").select("id, quiz_id, student_id, attempt_no, score, max_score, needs_teacher_review, status, submitted_at").eq("school_id", guard.schoolId).order("submitted_at", { ascending: false }).limit(100),
+      canAll ? admin.from("sections").select("id, name, classes(name)").eq("school_id", guard.schoolId) : Promise.resolve({ data: [] }),
+      canAll ? admin.from("subjects").select("id, name").eq("school_id", guard.schoolId).order("name") : Promise.resolve({ data: [] }),
     ]);
+
+    const visibleAssignments = ((asgR.data ?? []) as Array<{ id: string; section_id: string; subject_id: string }>)
+      .filter((a) => isPairAllowed(a.section_id, a.subject_id));
+    const visibleAssignmentIds = visibleAssignments.map((a) => a.id);
+
+    const visibleQuizzes = ((quizR.data ?? []) as Array<{ id: string; section_id: string; subject_id: string }>)
+      .filter((q) => isPairAllowed(q.section_id, q.subject_id));
+    const visibleQuizIds = visibleQuizzes.map((q) => q.id);
+
+    const visiblePlans = ((plansR.data ?? []) as Array<{ section_id: string; subject_id: string }>)
+      .filter((p) => isPairAllowed(p.section_id, p.subject_id));
+
+    const [subsR, attR] = await Promise.all([
+      visibleAssignmentIds.length > 0
+        ? admin
+            .from("assignment_submissions")
+            .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, score, feedback, feedback_released_at, is_late, submitted_at, students(full_name, admission_no)")
+            .eq("school_id", guard.schoolId)
+            .in("assignment_id", visibleAssignmentIds)
+            .order("submitted_at", { ascending: false })
+            .limit(200)
+        : Promise.resolve({ data: [] }),
+      visibleQuizIds.length > 0
+        ? admin
+            .from("quiz_attempts")
+            .select("id, quiz_id, student_id, attempt_no, score, max_score, needs_teacher_review, status, submitted_at")
+            .eq("school_id", guard.schoolId)
+            .in("quiz_id", visibleQuizIds)
+            .order("submitted_at", { ascending: false })
+            .limit(200)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const teachingOptions = canAll
+      ? ((allSecR.data ?? []) as Array<{ id: string; name: string; classes?: { name?: string } | null }>).flatMap((sec) =>
+          ((allSubjR.data ?? []) as Array<{ id: string; name: string }>).map((subj) => ({
+            sectionId: sec.id,
+            sectionLabel: `${sec.classes?.name || "Class"} - ${sec.name}`,
+            subjectId: subj.id,
+            subjectName: subj.name,
+            isSubstitute: false,
+          }))
+        )
+      : (allowed?.assignmentsList ?? []);
+
     return privateJson(
       {
         success: true,
         requestId: guard.requestId,
+        canSeeAll: canAll,
+        teachingOptions,
         topics: topicsR.data ?? [],
-        lessonPlans: plansR.data ?? [],
-        assignments: asgR.data ?? [],
+        lessonPlans: visiblePlans,
+        assignments: visibleAssignments,
         submissions: subsR.data ?? [],
         questions: qBankR.data ?? [],
-        quizzes: quizR.data ?? [],
+        quizzes: visibleQuizzes,
         quizAttempts: attR.data ?? [],
       },
       200,
@@ -296,29 +485,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const textBody = d.textBody ?? "";
+    const fileName = d.fileName ?? "";
+    if (!textBody.trim() && !d.fileBase64) {
+      return privateJson(errorEnvelope({ code: "EMPTY_SUBMISSION", message: "Write an answer or attach a file before submitting.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
+    }
+
     const { data: asg } = await admin.from("assignments").select("*").eq("school_id", scoped.schoolId).eq("id", d.assignmentId).maybeSingle();
     if (!asg || asg.state !== "published") {
       return privateJson(errorEnvelope({ code: "INVALID_STATE", message: "This homework is not currently open for submission.", requestId: ctx.requestId }), 409, ctx.requestId, ctx.routeCtx);
     }
 
-    // Idempotent retry check
-    if (d.idempotencyKey) {
-      const { data: dup } = await admin.from("assignment_submissions").select("*").eq("school_id", scoped.schoolId).eq("assignment_id", asg.id).eq("student_id", scoped.studentId).eq("idempotency_key", d.idempotencyKey).maybeSingle();
-      if (dup) {
-        return privateJson({ success: true, requestId: ctx.requestId, replayed: true, submission: dup }, 200, ctx.requestId, ctx.routeCtx);
-      }
+    // Verify active enrolment in the assignment's section!
+    const todayIso = getSchoolTodayIso();
+    const { data: activeEnrol } = await admin
+      .from("enrolments")
+      .select("id")
+      .eq("school_id", scoped.schoolId)
+      .eq("student_id", scoped.studentId)
+      .eq("section_id", asg.section_id)
+      .in("status", ["active", "promoted", "retained"])
+      .lte("effective_from", todayIso)
+      .or(`effective_to.is.null,effective_to.gte.${todayIso}`)
+      .limit(1)
+      .maybeSingle();
+    if (!activeEnrol) {
+      return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "You are not actively enrolled in the class for this homework.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
     }
 
-    const isLate = Boolean(asg.due_at && new Date() > new Date(asg.due_at));
-    if (isLate && !asg.allow_late) {
-      return privateJson(errorEnvelope({ code: "DEADLINE_PASSED", message: "This homework deadline has closed.", requestId: ctx.requestId }), 409, ctx.requestId, ctx.routeCtx);
-    }
-
-    let fileKey: string | null = null;
+    // Decode & hash attachment bytes BEFORE any storage upload!
+    let uploadBytes: Uint8Array | null = null;
     let fileMime: string | null = null;
     let fileSize: number | null = null;
+    let fileSha256: string | null = null;
     if (d.fileBase64) {
-      const rawBin = atob(d.fileBase64);
+      let rawBin = "";
+      try {
+        rawBin = atob(d.fileBase64);
+      } catch {
+        return privateJson(errorEnvelope({ code: "INVALID_FILE", message: "Attachment data could not be decoded.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
+      }
       const bytes = new Uint8Array(rawBin.length);
       for (let i = 0; i < rawBin.length; i++) bytes[i] = rawBin.charCodeAt(i);
       const detected = detectAllowedFileMime(bytes);
@@ -328,25 +534,158 @@ export async function POST(request: NextRequest) {
       if (bytes.byteLength > 4 * 1024 * 1024) {
         return privateJson(errorEnvelope({ code: "FILE_TOO_LARGE", message: "Maximum upload size is 4 MB.", requestId: ctx.requestId }), 422, ctx.requestId, ctx.routeCtx);
       }
+      uploadBytes = bytes;
+      fileMime = detected;
+      fileSize = bytes.byteLength;
+      fileSha256 = await sha256Hex(bytes);
+    }
+
+    const payloadHash = await sha256Hex(JSON.stringify([textBody, fileName, fileSha256 ?? ""]));
+
+    const matchesExistingPayload = (dup: Record<string, unknown>): boolean => {
+      if (typeof dup.payload_hash === "string" && dup.payload_hash.length === 64) {
+        return dup.payload_hash === payloadHash;
+      }
+      // Backward compatibility for rows inserted prior to 000029 (strict field equality — never silent replay on collision!)
+      return (
+        String(dup.text_body ?? "") === textBody &&
+        String(dup.file_name ?? "") === fileName &&
+        String(dup.file_sha256 ?? "") === String(fileSha256 ?? "")
+      );
+    };
+
+    // Strict idempotency check BEFORE storage upload so retries never create orphan objects!
+    if (d.idempotencyKey) {
+      const { data: dup } = await admin
+        .from("assignment_submissions")
+        .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
+        .eq("school_id", scoped.schoolId)
+        .eq("assignment_id", asg.id)
+        .eq("student_id", scoped.studentId)
+        .eq("idempotency_key", d.idempotencyKey)
+        .maybeSingle();
+      if (dup) {
+        if (!matchesExistingPayload(dup as Record<string, unknown>)) {
+          return privateJson(
+            errorEnvelope({
+              code: "IDEMPOTENCY_KEY_CONFLICT",
+              message: "This submission key was already used for a different answer or attachment. Please submit as a new revision.",
+              requestId: ctx.requestId,
+            }),
+            409,
+            ctx.requestId,
+            ctx.routeCtx
+          );
+        }
+        return privateJson(
+          { success: true, requestId: ctx.requestId, replayed: true, submission: toSafeSubmissionDto(dup as Record<string, unknown>) },
+          200,
+          ctx.requestId,
+          ctx.routeCtx
+        );
+      }
+    }
+
+    const isLate = Boolean(asg.due_at && new Date() > new Date(asg.due_at));
+    if (isLate && !asg.allow_late) {
+      return privateJson(errorEnvelope({ code: "DEADLINE_PASSED", message: "This homework deadline has closed.", requestId: ctx.requestId }), 409, ctx.requestId, ctx.routeCtx);
+    }
+
+    let fileKey: string | null = null;
+    if (uploadBytes && fileMime) {
       fileKey = `${scoped.schoolId}/homework/${asg.id}/${scoped.studentId}/${crypto.randomUUID()}`;
-      const { error: upErr } = await admin.storage.from("academic-files").upload(fileKey, bytes, { contentType: detected, upsert: false });
+      const { error: upErr } = await admin.storage.from("academic-files").upload(fileKey, uploadBytes, { contentType: fileMime, upsert: false });
       if (upErr) {
         return privateJson(errorEnvelope({ code: "UPLOAD_FAILED", message: "Could not save your file securely. Try again.", requestId: ctx.requestId }), 500, ctx.requestId, ctx.routeCtx);
       }
-      fileMime = detected;
-      fileSize = bytes.byteLength;
     }
 
-    const { data: prev } = await admin.from("assignment_submissions").select("revision_no").eq("school_id", scoped.schoolId).eq("assignment_id", asg.id).eq("student_id", scoped.studentId).order("revision_no", { ascending: false }).limit(1);
-    const nextRev = (prev?.[0]?.revision_no ?? 0) + 1;
+    // Attempt insert atomically; on concurrent 23505 double-tap clean up any orphan object & reconcile!
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data: prev } = await admin
+        .from("assignment_submissions")
+        .select("revision_no")
+        .eq("school_id", scoped.schoolId)
+        .eq("assignment_id", asg.id)
+        .eq("student_id", scoped.studentId)
+        .order("revision_no", { ascending: false })
+        .limit(1);
+      const nextRev = (prev?.[0]?.revision_no ?? 0) + 1;
 
-    const { data: created, error } = await admin.from("assignment_submissions").insert({
-      school_id: scoped.schoolId, assignment_id: asg.id, student_id: scoped.studentId, revision_no: nextRev,
-      text_body: d.textBody ?? null, file_object_key: fileKey, file_name: d.fileName ?? null, file_mime: fileMime,
-      file_size: fileSize, status: nextRev > 1 ? "resubmitted" : "submitted", is_late: isLate, idempotency_key: d.idempotencyKey ?? null,
-    }).select("id, assignment_id, revision_no, status, is_late, file_name, file_size, submitted_at").single();
-    if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: ctx.requestId }), m.status, ctx.requestId, ctx.routeCtx); }
-    return privateJson({ success: true, requestId: ctx.requestId, replayed: false, submission: created }, 201, ctx.requestId, ctx.routeCtx);
+      const { data: created, error } = await admin
+        .from("assignment_submissions")
+        .insert({
+          school_id: scoped.schoolId,
+          assignment_id: asg.id,
+          student_id: scoped.studentId,
+          revision_no: nextRev,
+          text_body: d.textBody !== undefined ? d.textBody : null,
+          file_object_key: fileKey,
+          file_name: d.fileName ?? null,
+          file_mime: fileMime,
+          file_size: fileSize,
+          file_sha256: fileSha256,
+          payload_hash: payloadHash,
+          status: nextRev > 1 ? "resubmitted" : "submitted",
+          is_late: isLate,
+          idempotency_key: d.idempotencyKey ?? null,
+        })
+        .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at")
+        .single();
+
+      if (!error && created) {
+        return privateJson(
+          { success: true, requestId: ctx.requestId, replayed: false, submission: toSafeSubmissionDto(created as Record<string, unknown>) },
+          201,
+          ctx.requestId,
+          ctx.routeCtx
+        );
+      }
+
+      if (error?.code === "23505") {
+        // Check if our idempotencyKey won concurrently
+        if (d.idempotencyKey) {
+          const { data: winner } = await admin
+            .from("assignment_submissions")
+            .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
+            .eq("school_id", scoped.schoolId)
+            .eq("assignment_id", asg.id)
+            .eq("student_id", scoped.studentId)
+            .eq("idempotency_key", d.idempotencyKey)
+            .maybeSingle();
+          if (winner) {
+            if (fileKey) await admin.storage.from("academic-files").remove([fileKey]).catch(() => undefined);
+            if (!matchesExistingPayload(winner as Record<string, unknown>)) {
+              return privateJson(
+                errorEnvelope({
+                  code: "IDEMPOTENCY_KEY_CONFLICT",
+                  message: "This submission key was already used for a different answer or attachment.",
+                  requestId: ctx.requestId,
+                }),
+                409,
+                ctx.requestId,
+                ctx.routeCtx
+              );
+            }
+            return privateJson(
+              { success: true, requestId: ctx.requestId, replayed: true, submission: toSafeSubmissionDto(winner as Record<string, unknown>) },
+              200,
+              ctx.requestId,
+              ctx.routeCtx
+            );
+          }
+        }
+        // Otherwise concurrent revision_no collision — loop once to recompute nextRev!
+        if (attempt === 0) continue;
+      }
+
+      if (fileKey) await admin.storage.from("academic-files").remove([fileKey]).catch(() => undefined);
+      const m = mapAcademicsError(error);
+      return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: ctx.requestId }), m.status, ctx.requestId, ctx.routeCtx);
+    }
+
+    if (fileKey) await admin.storage.from("academic-files").remove([fileKey]).catch(() => undefined);
+    return privateJson(errorEnvelope({ code: "CONFLICT", message: "Please retry submitting your homework.", requestId: ctx.requestId }), 409, ctx.requestId, ctx.routeCtx);
   }
 
   if (d.action === "submit_quiz_attempt") {
@@ -398,6 +737,7 @@ export async function POST(request: NextRequest) {
   const guard = await requireAcademicsStaffApi(request, ["learning.manage"]);
   if (!guard.ok) return guard.response;
   const actor = guard.identity.profile!.id;
+  const canAll = canSeeAllAcademicSections(guard.identity.memberships, guard.schoolId);
 
   if (d.action === "create_topic") {
     const { data, error } = await admin.from("lesson_topics").insert({
@@ -417,6 +757,10 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "create_lesson_plan") {
+    if (!canAll) {
+      const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: d.sectionId, subjectId: d.subjectId });
+      if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
     const { data, error } = await admin.from("lesson_plans").insert({
       school_id: guard.schoolId, section_id: d.sectionId, subject_id: d.subjectId, topic_id: d.topicId ?? null,
       teacher_profile_id: actor, planned_date: d.plannedDate ?? null, title: d.title, content: d.content,
@@ -427,7 +771,6 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "create_assignment") {
-    const canAll = guard.identity.memberships.some((m) => m.schoolId === guard.schoolId && ["admin", "principal", "academic_coordinator"].includes(m.roleCode));
     if (!canAll) {
       const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: d.sectionId, subjectId: d.subjectId });
       if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
@@ -442,6 +785,12 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "set_assignment_state") {
+    const { data: asg } = await admin.from("assignments").select("id, section_id, subject_id").eq("school_id", guard.schoolId).eq("id", d.assignmentId).maybeSingle();
+    if (!asg) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Assignment not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    if (!canAll) {
+      const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: asg.section_id, subjectId: asg.subject_id });
+      if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
     const { data, error } = await admin.from("assignments").update({
       state: d.state, reopen_reason: d.reopenReason ?? null, updated_at: new Date().toISOString(),
     }).eq("school_id", guard.schoolId).eq("id", d.assignmentId).select("*").single();
@@ -450,12 +799,40 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "review_submission") {
-    const { data, error } = await admin.from("assignment_submissions").update({
-      score: d.score ?? null, feedback: d.feedback, status: d.status, reviewed_by: actor,
-      feedback_released_at: d.releaseNow ? new Date().toISOString() : null, updated_at: new Date().toISOString(),
-    }).eq("school_id", guard.schoolId).eq("id", d.submissionId).select("*").single();
+    const { data: sub } = await admin
+      .from("assignment_submissions")
+      .select("id, assignment_id")
+      .eq("school_id", guard.schoolId)
+      .eq("id", d.submissionId)
+      .maybeSingle();
+    if (!sub) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Submission not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    const { data: asg } = await admin
+      .from("assignments")
+      .select("section_id, subject_id")
+      .eq("school_id", guard.schoolId)
+      .eq("id", sub.assignment_id)
+      .maybeSingle();
+    if (!asg) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Assignment not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    if (!canAll) {
+      const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: asg.section_id, subjectId: asg.subject_id });
+      if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to review this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
+    const { data, error } = await admin
+      .from("assignment_submissions")
+      .update({
+        score: d.score ?? null,
+        feedback: d.feedback,
+        status: d.status,
+        reviewed_by: actor,
+        feedback_released_at: d.releaseNow ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("school_id", guard.schoolId)
+      .eq("id", d.submissionId)
+      .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at")
+      .single();
     if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, submission: data }, 200, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, submission: toSafeSubmissionDto(data as Record<string, unknown>) }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "create_question") {
@@ -469,6 +846,10 @@ export async function POST(request: NextRequest) {
     return privateJson({ success: true, requestId: guard.requestId, question: data }, 201, guard.requestId, guard.routeCtx);
   }
 
+  if (!canAll) {
+    const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: d.sectionId, subjectId: d.subjectId });
+    if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+  }
   const { data, error } = await admin.from("quizzes").insert({
     school_id: guard.schoolId, section_id: d.sectionId, subject_id: d.subjectId, title: d.title,
     instructions: d.instructions, question_ids: d.questionIds, attempt_limit: d.attemptLimit,

@@ -65,11 +65,11 @@ function RootNavigator() {
           },
         })}
       >
-        <Tab.Screen name="Today" component={TodayTab} options={{ title: tr(locale, "Today", "आज") }} />
-        <Tab.Screen name="Schedule" component={ScheduleTab} options={{ title: tr(locale, "Schedule", "समयसारिणी") }} />
-        <Tab.Screen name="Work" component={WorkTab} options={{ title: tr(locale, "Work", "कार्य") }} />
-        <Tab.Screen name="Inbox" component={InboxTab} options={{ title: tr(locale, "Inbox", "इनबॉक्स") }} />
-        <Tab.Screen name="More" component={MoreTab} options={{ title: tr(locale, "More", "अधिक") }} />
+        <Tab.Screen name="Today" component={TodayTab} options={{ title: tr(locale, "Today", "आज"), tabBarButtonTestID: "staff-tab-today" }} />
+        <Tab.Screen name="Schedule" component={ScheduleTab} options={{ title: tr(locale, "Schedule", "समयसारिणी"), tabBarButtonTestID: "staff-tab-schedule" }} />
+        <Tab.Screen name="Work" component={WorkTab} options={{ title: tr(locale, "Work", "कार्य"), tabBarButtonTestID: "staff-tab-work" }} />
+        <Tab.Screen name="Inbox" component={InboxTab} options={{ title: tr(locale, "Inbox", "इनबॉक्स"), tabBarButtonTestID: "staff-tab-inbox" }} />
+        <Tab.Screen name="More" component={MoreTab} options={{ title: tr(locale, "More", "अधिक"), tabBarButtonTestID: "staff-tab-more" }} />
       </Tab.Navigator>
     </NavigationContainer>
   );

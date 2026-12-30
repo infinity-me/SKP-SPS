@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { formatInrFromPaise, formatIstDate, getIstTodayIso, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
-import { diffAttendanceDraftConflict, type AttendanceStatus, type OfflineAttendanceDraft } from "@skp/mobile-core";
-import { APP_CONFIG } from "../config";
+import { formatInrFromPaise, formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
 import { useStaff } from "../context/StaffContext";
 import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
+import { StaffHeader } from "./StaffHeader";
+
+export { WorkTab } from "./WorkTab";
 
 interface MgmtAcademicsResponse {
   activePupils?: { status?: string; count?: number | null; truncated?: boolean };
@@ -31,42 +32,7 @@ interface PayslipRow {
   payroll_runs?: { period_month?: string; run_kind?: string; status?: string } | null;
 }
 
-interface LibraryLookupCopy {
-  id: string;
-  accession_no: string;
-  barcode: string;
-  availability: string;
-  shelf_location?: string | null;
-  library_titles?: { title?: string; authors?: string } | null;
-}
-
-interface LibraryActiveLoan {
-  id: string;
-  issued_on: string;
-  due_on: string;
-  status: string;
-}
-
-function StaffHeader() {
-  const { caps, activeRole } = useStaff();
-  const fsKey = useFontScaleKey();
-  return (
-    <Card style={{ backgroundColor: SKP_COLORS.navyDark, borderColor: SKP_COLORS.navyDark }}>
-      <Text key={`r-${fsKey}`} allowFontScaling style={{ color: "#93C5FD", fontSize: 11, fontWeight: "700" }}>
-        {(activeRole || "STAFF").toUpperCase()}
-        {APP_CONFIG.isStaging ? " · STAGING" : APP_CONFIG.appEnv === "isolated" ? " · ISOLATED" : ""}
-      </Text>
-      <Text key={`n-${fsKey}`} allowFontScaling style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "800" }}>
-        {caps?.displayName}
-      </Text>
-      <Text key={`m-${fsKey}`} allowFontScaling style={{ color: "#CBD5E1", fontSize: 12 }}>
-        {caps?.schoolName} · MFA: {caps?.mfaLevel || "aal1"}
-      </Text>
-    </Card>
-  );
-}
-
-/** Native TOTP MFA Challenge / Verify inside SKP Staff (Phase 8.1 §4 — upgrades token to AAL2 in-app!). */
+/** Native TOTP MFA Challenge / Verify inside SKP Staff (upgrades token to AAL2 in-app!). */
 function NativeMfaCard() {
   const { locale, caps, listMfaFactors, enrollTotp, verifyTotp } = useStaff();
   const [factors, setFactors] = useState<Array<{ id: string; friendlyName: string; status: string }>>([]);
@@ -130,6 +96,7 @@ function NativeMfaCard() {
       {err && <Banner tone="error" text={err} />}
       {!open ? (
         <PrimaryButton
+          testID="staff-mfa-open"
           tone={caps?.mfaLevel === "aal2" ? "ghost" : "gold"}
           title={caps?.mfaLevel === "aal2" ? tr(locale, "Verified (AAL2) — Manage", "सत्यापित (AAL2)") : tr(locale, "Verify MFA in app", "ऐप में MFA सत्यापित करें")}
           onPress={() => void openPanel()}
@@ -137,7 +104,7 @@ function NativeMfaCard() {
       ) : (
         <View style={{ gap: 8 }}>
           {factors.filter((f) => f.status === "verified").length === 0 && !enrollSecret && (
-            <PrimaryButton tone="gold" disabled={busy} title={tr(locale, "Set up Authenticator App", "ऑथेंटिकेटर सेट करें")} onPress={() => void startEnroll()} />
+            <PrimaryButton testID="staff-mfa-enroll" tone="gold" disabled={busy} title={tr(locale, "Set up Authenticator App", "ऑथेंटिकेटर सेट करें")} onPress={() => void startEnroll()} />
           )}
           {enrollSecret && (
             <Banner tone="info" text={`Setup key (keep private): ${enrollSecret}`} />
@@ -145,6 +112,7 @@ function NativeMfaCard() {
           {activeFactorId ? (
             <>
               <TextInput
+                testID="staff-mfa-code"
                 accessibilityLabel="6-digit authenticator code"
                 value={code}
                 onChangeText={(t) => setCode(t.replace(/\D/g, "").slice(0, 6))}
@@ -153,7 +121,7 @@ function NativeMfaCard() {
                 style={{ minHeight: 44, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
               />
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <PrimaryButton disabled={busy || code.length !== 6} title={tr(locale, "Verify 6-digit code", "कोड सत्यापित करें")} onPress={() => void submitVerify()} />
+                <PrimaryButton testID="staff-mfa-submit" disabled={busy || code.length !== 6} title={tr(locale, "Verify 6-digit code", "कोड सत्यापित करें")} onPress={() => void submitVerify()} />
                 <PrimaryButton tone="ghost" title={tr(locale, "Cancel", "रद्द करें")} onPress={() => { setOpen(false); setCode(""); setEnrollSecret(null); }} />
               </View>
             </>
@@ -260,310 +228,6 @@ export function ScheduleTab() {
   );
 }
 
-export function WorkTab() {
-  const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
-  const { locale, caps, hasPerm, api, draftQueue } = useStaff();
-  const [sections, setSections] = useState<Array<{ sectionId: string; label: string }>>([]);
-  const [sectionId, setSectionId] = useState("");
-  const [sessionInfo, setSessionInfo] = useState<{ id: string; state: string; version: number } | null>(null);
-  const [rosterRev, setRosterRev] = useState<string | null>(null);
-  const [roster, setRoster] = useState<Array<{ id: string; roll_no: number | null; students?: { full_name?: string; admission_no?: string } }>>([]);
-  const [marks, setMarks] = useState<Record<string, AttendanceStatus>>({});
-  const [savedDrafts, setSavedDrafts] = useState<OfflineAttendanceDraft[]>([]);
-  const [manualBarcode, setManualBarcode] = useState("");
-  const [lookupCopy, setLookupCopy] = useState<LibraryLookupCopy | null>(null);
-  const [lookupLoan, setLookupLoan] = useState<LibraryActiveLoan | null>(null);
-  const [libMsg, setLibMsg] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const sectionGenRef = useRef(0);
-  const today = getIstTodayIso();
-
-  const loadDrafts = useCallback(async () => {
-    if (draftQueue) setSavedDrafts(await draftQueue.list());
-  }, [draftQueue]);
-
-  const loadSection = useCallback(async (secId: string) => {
-    const myGen = ++sectionGenRef.current;
-    setErr(null);
-    if (secId) {
-      setSessionInfo(null);
-      setRosterRev(null);
-      setRoster([]);
-      setMarks({});
-    }
-    const qs = secId ? `?sectionId=${encodeURIComponent(secId)}&date=${today}` : "";
-    const r = await api.request<{
-      sections?: Array<{ sectionId: string; label: string }>;
-      session?: { id: string; state: string; version: number } | null;
-      rosterRevision?: string | null;
-      roster?: Array<{ id: string; roll_no: number | null; students?: { full_name?: string; admission_no?: string } }>;
-      entries?: Array<{ enrolment_id: string; status: AttendanceStatus }>;
-    }>(`/api/v1/attendance/sessions${qs}`);
-    if (myGen !== sectionGenRef.current) return;
-    if (!r.ok) { setErr(r.message); return; }
-    setSections(r.data.sections ?? []);
-    if (!secId && r.data.sections?.[0]?.sectionId) {
-      setSectionId(r.data.sections[0].sectionId);
-      return;
-    }
-    setSessionInfo(r.data.session ?? null);
-    setRosterRev(r.data.rosterRevision ?? null);
-    setRoster(r.data.roster ?? []);
-    const m: Record<string, AttendanceStatus> = {};
-    for (const e of r.data.entries ?? []) m[e.enrolment_id] = e.status;
-    setMarks(m);
-  }, [api, today]);
-
-  useEffect(() => {
-    void loadDrafts();
-    if (hasPerm("attendance.read") || hasPerm("attendance.mark")) void loadSection(sectionId);
-  }, [hasPerm, loadDrafts, loadSection, sectionId]);
-
-  const saveDraftOrQueue = async () => {
-    if (!sectionId || !caps?.schoolId || !caps.profileId || !draftQueue) return;
-    setErr(null);
-    setMsg(null);
-    let sess = sessionInfo;
-    let rev = rosterRev;
-    if (!sess || !rev) {
-      const op = await api.request<{ session: { id: string; state: string; version: number }; rosterRevision: string }>("/api/v1/attendance/sessions", {
-        method: "POST",
-        body: { action: "open_session", sectionId, sessionDate: today, attendanceMode: "daily" },
-      });
-      if (!op.ok) { setErr(op.message); return; }
-      sess = op.data.session;
-      rev = op.data.rosterRevision;
-      setSessionInfo(sess);
-      setRosterRev(rev);
-    }
-
-    const secLabel = sections.find((s) => s.sectionId === sectionId)?.label || "Class";
-    const opId = `mob-${sectionId.slice(0, 8)}-${today}-${Date.now()}`;
-    const draftObj: OfflineAttendanceDraft = {
-      operationId: opId,
-      actorProfileId: caps.profileId,
-      schoolId: caps.schoolId,
-      branchId: null,
-      sectionId,
-      sectionLabel: secLabel,
-      sessionId: sess.id,
-      sessionDate: today,
-      period: null,
-      baseVersion: sess.version,
-      rosterRevision: rev,
-      entries: { ...marks },
-      state: "unsent",
-      savedAtIso: new Date().toISOString(),
-      expiresAtIso: new Date(Date.now() + 12 * 3600_000).toISOString(),
-    };
-    await draftQueue.upsert(draftObj);
-    const synced = await draftQueue.syncDraft(api, opId);
-    await loadDrafts();
-    if (synced?.state === "committed") {
-      setMsg(tr(locale, "Draft attendance saved safely to server.", "ड्राफ्ट उपस्थिति सर्वर पर सुरक्षित सहेजी गई।"));
-      await loadSection(sectionId);
-    } else if (synced?.state === "conflict") {
-      setErr(tr(locale, "Conflict detected — another edit or roster change occurred. Review differences below before saving.", "टकराव मिला — नीचे अंतर देखें।"));
-    } else if (synced?.state === "cancelled") {
-      setErr(synced.lastErrorMessage || tr(locale, "Assignment revoked or denied — draft cannot sync.", "असाइनमेंट समाप्त या अस्वीकृत।"));
-    } else if (synced?.state === "validation_failed") {
-      setErr(synced.lastErrorMessage || tr(locale, "Draft rejected by validation — review marks.", "ड्राफ्ट अमान्य है।"));
-    } else if (synced?.state === "expired") {
-      setErr(tr(locale, "Draft expired before syncing. Refresh the register online.", "ड्राफ्ट की समय-सीमा समाप्त।"));
-    } else {
-      setMsg(tr(locale, "No connection — draft kept safely on device (UNSENT). Retry when online.", "कनेक्शन नहीं है — ड्राफ्ट डिवाइस पर सुरक्षित है।"));
-    }
-  };
-
-  const retryDraft = async (d: OfflineAttendanceDraft) => {
-    if (!draftQueue) return;
-    setErr(null);
-    setMsg(null);
-    // Retries exact SAME operationId and payload!
-    const synced = await draftQueue.syncDraft(api, d.operationId);
-    await loadDrafts();
-    if (synced?.state === "committed") {
-      setMsg(tr(locale, "Queued draft synced once safely.", "कतारबद्ध ड्राफ्ट सुरक्षित सिंक हुआ।"));
-      if (d.sectionId === sectionId) await loadSection(sectionId);
-    } else if (synced?.lastErrorMessage) {
-      setErr(synced.lastErrorMessage);
-    }
-  };
-
-  const resumeDraft = (d: OfflineAttendanceDraft) => {
-    setSectionId(d.sectionId);
-    setMarks({ ...d.entries });
-    setMsg(tr(locale, `Loaded draft for ${d.sectionLabel || d.sessionDate} (${Object.keys(d.entries).length} marks). Review before saving.`, "ड्राफ्ट लोड हुआ। सहेजने से पहले जाँचें।"));
-  };
-
-  const discardDraft = async (operationId: string) => {
-    if (!draftQueue) return;
-    await draftQueue.remove(operationId);
-    await loadDrafts();
-  };
-
-  const finaliseOnline = async () => {
-    if (!sessionInfo || !rosterRev) return;
-    const entries = roster.filter((r) => marks[r.id]).map((r) => ({ enrolmentId: r.id, status: marks[r.id] }));
-    if (entries.length < roster.length) {
-      setErr(tr(locale, "Mark every pupil before finalising. Untouched rows are never auto-marked absent.", "अंतिम करने से पहले हर छात्र को चिह्नित करें।"));
-      return;
-    }
-    const r = await api.request("/api/v1/attendance/sessions", {
-      method: "POST",
-      body: {
-        action: "finalise",
-        sessionId: sessionInfo.id,
-        expectedVersion: sessionInfo.version,
-        expectedRosterRevision: rosterRev,
-        operationId: `mobfin-${sectionId.slice(0, 8)}-${today}-${Date.now()}`,
-        entries,
-      },
-    });
-    if (!r.ok) setErr(r.message);
-    else {
-      setMsg(tr(locale, "Attendance finalised online. Server confirmed alert dispatch state.", "उपस्थिति ऑनलाइन अंतिम की गई।"));
-      await loadSection(sectionId);
-    }
-  };
-
-  const lookupBarcode = async () => {
-    const clean = manualBarcode.trim();
-    if (!clean) return;
-    setLibMsg(null);
-    setLookupCopy(null);
-    setLookupLoan(null);
-    const r = await api.request<{ lookupCopy?: LibraryLookupCopy; activeLoan?: LibraryActiveLoan | null }>(`/api/v1/staff/library?lookupBarcode=${encodeURIComponent(clean)}`);
-    if (!r.ok) setLibMsg(r.message);
-    else {
-      setLookupCopy(r.data.lookupCopy ?? null);
-      setLookupLoan(r.data.activeLoan ?? null);
-    }
-  };
-
-  const returnCopy = async () => {
-    if (!lookupLoan) return;
-    const r = await api.request("/api/v1/staff/library", { method: "POST", body: { action: "return", loanId: lookupLoan.id } });
-    if (!r.ok) setLibMsg(r.message);
-    else {
-      setLibMsg(tr(locale, "Copy returned cleanly.", "पुस्तक वापसी दर्ज हो गई।"));
-      await lookupBarcode();
-    }
-  };
-
-  return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
-      <StaffHeader />
-      {err && <Banner tone="error" text={err} />}
-      {msg && <Banner tone="success" text={msg} />}
-
-      {(hasPerm("attendance.read") || hasPerm("attendance.mark")) && (
-        <Card>
-          <SectionTitle>{tr(locale, "Attendance Register (Versioned)", "उपस्थिति रजिस्टर")}</SectionTitle>
-          <Text style={uiStyles.muted}>{today} · {sessionInfo ? `${sessionInfo.state.toUpperCase()} (v${sessionInfo.version})` : "Open online first"}</Text>
-          {sections.length > 1 && (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {sections.map((s) => (
-                <PrimaryButton key={s.sectionId} tone={sectionId === s.sectionId ? "gold" : "ghost"} title={s.label} onPress={() => setSectionId(s.sectionId)} />
-              ))}
-            </View>
-          )}
-          {roster.map((stu) => (
-            <View key={stu.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
-              <Text style={uiStyles.body}>{stu.roll_no ?? "—"}. {stu.students?.full_name}</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {(["present", "absent", "late", "leave"] as AttendanceStatus[]).map((st) => (
-                  <PrimaryButton
-                    key={st}
-                    tone={marks[stu.id] === st ? (st === "absent" ? "danger" : "navy") : "ghost"}
-                    title={st.toUpperCase()}
-                    onPress={() => setMarks((p) => ({ ...p, [stu.id]: st }))}
-                  />
-                ))}
-              </View>
-            </View>
-          ))}
-          {roster.length > 0 && (
-            <View style={{ gap: 8, marginTop: 8 }}>
-              <PrimaryButton title={tr(locale, "Save draft (offline-safe)", "ड्राफ्ट सहेजें")} onPress={() => void saveDraftOrQueue()} />
-              <PrimaryButton tone="success" title={tr(locale, "Finalise online only", "ऑनलाइन अंतिम करें")} onPress={() => void finaliseOnline()} />
-            </View>
-          )}
-        </Card>
-      )}
-
-      {savedDrafts.length > 0 && (
-        <Card>
-          <SectionTitle>{tr(locale, "Local Draft Queue", "स्थानीय ड्राफ्ट कतार")}</SectionTitle>
-          {savedDrafts.map((d) => {
-            const diffs = d.state === "conflict" && d.conflictDetail?.serverEntries
-              ? diffAttendanceDraftConflict(d.entries, d.conflictDetail.serverEntries)
-              : [];
-            return (
-              <View key={d.operationId} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
-                <View style={uiStyles.row}>
-                  <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>
-                    {d.sectionLabel || "Class"} · {d.sessionDate} (v{d.baseVersion})
-                  </Text>
-                  <Badge label={d.state} state={d.state} />
-                </View>
-                <Text style={uiStyles.muted}>
-                  {Object.keys(d.entries).length} mark(s) · Attempts: {d.attemptCount ?? 0}
-                  {d.lastErrorMessage ? ` · ${d.lastErrorMessage}` : ""}
-                </Text>
-                {diffs.length > 0 && (
-                  <Banner tone="warning" text={`${diffs.length} student(s) differ from server (server v${d.conflictDetail?.serverVersion ?? "?"}). Resume to review before saving.`} />
-                )}
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {d.state !== "committed" && (
-                    <PrimaryButton tone="ghost" title={tr(locale, "Resume", "खोलें")} onPress={() => resumeDraft(d)} />
-                  )}
-                  {(d.state === "unsent" || d.state === "draft") && (
-                    <PrimaryButton title={tr(locale, "Retry Sync", "पुनः सिंक करें")} onPress={() => void retryDraft(d)} />
-                  )}
-                  <PrimaryButton tone="danger" title={tr(locale, "Discard", "हटाएँ")} onPress={() => void discardDraft(d.operationId)} />
-                </View>
-              </View>
-            );
-          })}
-        </Card>
-      )}
-
-      {(hasPerm("library.circulate") || hasPerm("library.read")) && caps?.featureFlags.library_enabled && (
-        <Card>
-          <SectionTitle>{tr(locale, "Library Barcode Lookup", "पुस्तकालय बारकोड खोज")}</SectionTitle>
-          <TextInput
-            value={manualBarcode}
-            onChangeText={setManualBarcode}
-            placeholder="000901 (preserves leading zeros)"
-            style={{ minHeight: 44, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
-          />
-          <PrimaryButton title={tr(locale, "Lookup copy", "पुस्तक खोजें")} onPress={() => void lookupBarcode()} />
-          {libMsg && <Banner tone="info" text={libMsg} />}
-          {lookupCopy && (
-            <View style={{ gap: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: "#E8EEF5" }}>
-              <View style={uiStyles.row}>
-                <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>{lookupCopy.library_titles?.title || "Book"}</Text>
-                <Badge label={lookupCopy.availability} state={lookupCopy.availability === "available" ? "active" : "pending"} />
-              </View>
-              <Text style={uiStyles.muted}>Barcode: {lookupCopy.barcode} · Acc: {lookupCopy.accession_no} {lookupCopy.shelf_location ? `· Shelf ${lookupCopy.shelf_location}` : ""}</Text>
-              {lookupLoan && (
-                <>
-                  <Text style={uiStyles.muted}>Active loan due: {lookupLoan.due_on} ({lookupLoan.status})</Text>
-                  <PrimaryButton tone="success" title={tr(locale, "Return copy", "वापसी दर्ज करें")} onPress={() => void returnCopy()} />
-                </>
-              )}
-            </View>
-          )}
-          <Text style={uiStyles.muted}>{tr(locale, "Camera scanning is optional; manual entry always preserves leading zeros.", "कैमरा वैकल्पिक है; मैनुअल प्रविष्टि में शून्य सुरक्षित रहते हैं।")}</Text>
-        </Card>
-      )}
-    </ScrollView>
-  );
-}
-
 export function InboxTab() {
   const insets = useSafeAreaInsets();
   const fsKey = useFontScaleKey();
@@ -573,7 +237,6 @@ export function InboxTab() {
 
   const load = useCallback(async () => {
     setErr(null);
-    // Strict staff scope: never mixes child-scoped Family records into a staff inbox!
     const r = await api.request<{ items?: InboxMsgItem[] }>("/api/v1/me/inbox?scope=staff");
     if (r.ok) setItems(r.data.items ?? []);
     else setErr(r.message);
@@ -642,7 +305,7 @@ export function MoreTab() {
       <NativeMfaCard />
       <Card>
         <SectionTitle>{tr(locale, "My Account & Role Mode", "खाता और भूमिका")}</SectionTitle>
-        <PrimaryButton tone="ghost" title={locale === "en" ? "Switch to हिन्दी" : "Switch to English"} onPress={toggleLocale} />
+        <PrimaryButton testID="staff-more-locale" tone="ghost" title={locale === "en" ? "Switch to हिन्दी" : "Switch to English"} onPress={toggleLocale} />
         {(caps?.staffRoles ?? []).length > 1 && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {(caps?.staffRoles ?? []).map((r) => (
@@ -668,8 +331,8 @@ export function MoreTab() {
           </View>
         ))}
       </Card>
-      <PrimaryButton tone="danger" title={tr(locale, "Sign out & wipe local drafts", "सुरक्षित साइन आउट")} onPress={() => void signOut("local")} />
-      <PrimaryButton tone="ghost" title={tr(locale, "Sign out all devices", "सभी डिवाइस से साइन आउट")} onPress={() => void signOut("global")} />
+      <PrimaryButton testID="staff-sign-out" tone="danger" title={tr(locale, "Sign out & wipe local drafts", "सुरक्षित साइन आउट")} onPress={() => void signOut("local")} />
+      <PrimaryButton testID="staff-sign-out-all" tone="ghost" title={tr(locale, "Sign out all devices", "सभी डिवाइस से साइन आउट")} onPress={() => void signOut("global")} />
     </ScrollView>
   );
 }
