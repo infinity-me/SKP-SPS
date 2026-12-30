@@ -48,6 +48,10 @@ const fs = require("fs");
       childCount = Array.isArray(chJ.items) ? chJ.items.length : -1;
     }
     console.log(`PREFLIGHT_OK ${key}: auth=${r.status} caps=${cr.status} role=${cj.selectedRoleCode || "-"} staff=${JSON.stringify(cj.staffRoles || [])} family=${JSON.stringify(cj.familyModes || [])} mfa=${cj.mfa?.currentLevel || "-"} children=${childCount}`);
+    if (cr.status !== 200) {
+      console.error(`PREFLIGHT_FAIL caps ${key} status=${cr.status} code=${cj.error?.code || cj.code || "unknown"}`);
+      process.exit(1);
+    }
   }
 })().catch((e) => { console.error("PREFLIGHT_ERR", e.message); process.exit(1); });
 '

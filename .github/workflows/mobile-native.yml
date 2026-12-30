@@ -81,7 +81,7 @@ jobs:
         run: |
           npm ci
           (cd frontend && npm ci)
-      - name: Start disposable isolated Supabase stack & build local web/API
+      - name: Start disposable isolated Supabase stack & reset DB
         run: |
           supabase start -x studio,imgproxy,vector,logflare
           supabase status -o env > /tmp/local-supabase.env
@@ -104,17 +104,22 @@ jobs:
           supabase db reset --no-seed
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-bootstrap.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql > /dev/null
+      - name: Build & start local Next.js N25 server (with live isolated Supabase env)
+        run: |
           (cd frontend && npm run build)
           (cd frontend && npx next start -H 127.0.0.1 -p 3000 > /tmp/next-n25.log 2>&1 &)
           echo "NEXT_PID=$!" >> "$GITHUB_ENV"
           for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:3000/api/v1/health > /dev/null; then
-              echo "Local Next.js N25 server ready on 127.0.0.1:3000"
+            BODY="$(curl -sf http://127.0.0.1:3000/api/v1/health || true)"
+            if [ -n "$BODY" ] && echo "$BODY" | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); process.exit(j.supabaseConfigured===true && j.supabaseReachable===true ? 0 : 1);"; then
+              echo "Local Next.js N25 server ready on 127.0.0.1:3000 (supabaseConfigured=true supabaseReachable=true)"
               exit 0
             fi
             sleep 1
           done
-          cat /tmp/next-n25.log
+          echo "ERROR: Local Next.js server failed health/Supabase readiness check:"
+          curl -i http://127.0.0.1:3000/api/v1/health || true
+          cat /tmp/next-n25.log || true
           exit 1
       - name: Prebuild & assemble isolated v0.1.2 (versionCode 3) APKs + manifest/permission audit
         run: |
