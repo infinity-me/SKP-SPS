@@ -525,6 +525,15 @@ export async function POST(request: NextRequest) {
       requestId
     );
   }
+  const authIdentity = await resolveServerIdentity(routeCtx.supabase);
+  if (!authIdentity.ok) {
+    return privateJson(
+      errorEnvelope({ code: authIdentity.code, message: authIdentity.message, requestId }),
+      authIdentity.status,
+      requestId,
+      routeCtx
+    );
+  }
   if (
     routeCtx.authMode === "cookie" &&
     !isSameOriginRequest({
@@ -541,14 +550,6 @@ export async function POST(request: NextRequest) {
         requestId,
       }),
       403,
-      requestId
-    );
-  }
-  const authIdentity = await resolveServerIdentity(routeCtx.supabase);
-  if (!authIdentity.ok) {
-    return privateJson(
-      errorEnvelope({ code: authIdentity.code, message: authIdentity.message, requestId }),
-      authIdentity.status,
       requestId,
       routeCtx
     );

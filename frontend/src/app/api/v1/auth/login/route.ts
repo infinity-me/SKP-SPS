@@ -5,6 +5,8 @@ import { createSupabaseRouteClient } from "@/lib/supabase/server";
 import { getSupabasePublicConfig } from "@/lib/supabase/env";
 import { isSameOriginRequest } from "@/lib/security/csrf";
 import { resolveServerIdentity } from "@/lib/auth/identity";
+import { isMembershipDateActive } from "@/lib/auth/roles";
+import { getSchoolTodayIso } from "@/lib/school";
 import {
   checkLoginThrottle,
   clientIpFromHeaders,
@@ -154,12 +156,14 @@ export async function POST(request: NextRequest) {
         { status: 401, headers }
       );
     }
+    const schoolToday = getSchoolTodayIso();
     const { data: mRows } = await cli
       .from("memberships")
-      .select("school_id, roles(code)")
+      .select("school_id, valid_from, valid_to, roles(code)")
       .eq("profile_id", prof.id)
       .eq("status", "active");
     const guardianSchool = (mRows ?? []).find((m) => {
+      if (!isMembershipDateActive(m.valid_from, m.valid_to, schoolToday)) return false;
       const r = Array.isArray(m.roles) ? m.roles[0] : m.roles;
       return r?.code === "guardian";
     });
