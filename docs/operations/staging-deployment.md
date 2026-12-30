@@ -1,6 +1,17 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-## Latest Deployed Version (2026-12-29 — Phase 7 Closeout `R1`–`R6`, Migration `000027`, Full Dept UIs)
+## Latest Deployed Version (2026-12-30 — Phase 8.1 Mobile Contracts `000028`, API Fixes & `v0.1.1`)
+
+- **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
+- **Deployment ID:** **`0bd4df9b-0407-40da-a7b8-46170c3aeb8b`** (`2026-12-30T06:01:04Z`)
+- **Active Version ID:** **`a6799908-f39c-4ddb-9fdc-79c079224287`** (`phase8/family-staff-mobile`, CI-verified `acd7e19`; **`56 ms` startup**, `255` assets — `8` uploaded / `231` reused, **`6245.04 KiB` / `1729.69 KiB` gzip**, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)
+- **Encrypted Secret Binding:** **`SUPABASE_SECRET_KEY` (`type: "secret_text"`)** verified preserved before and after deploy via Cloudflare MCP (never pass `--force`).
+- **Rollback Version IDs:** **`ddf8f63c-c2a9-4476-b3c8-68de68e73cdb` (Phase 7 closeout)**, `bb266767-5fed-4c8a-814d-a0f0fbde79e2` (Phase 7 initial), `f8aaf026-8e73-4ee0-ac1f-5e6caeea9681` (Phase 6)
+- **Hosted Supabase:** `pbabwsihoffmlujgykdp` at **`40` migration entries** (`phase8_mobile_tables_and_rev` + `phase8_mobile_attendance_v2_rpcs`, matching reviewed `20261231000028_phase8_mobile_contracts.sql` SHA-256 `3E7B7F03B54DAB629C490CD8FC60BCE0769448477D47318D198A208DBC54ED82` split into two additive calls after a single-call MCP timeout) — **`207/207` public RLS ON**, `p8_anon_any=0`, `p8_sr_delete=0`, `att_ops_auth_write=0`, `rpc_bad_grants=0`, `rpc_auth_exec=2`, `flags_on_count=5` unchanged (`hr_enabled=true`, `transport_enabled=true`, 11 dept flags OFF), `students=0`, `auth_users=1`; `packages/database-types/src/index.ts` synced (`488,857` bytes, `TYPES_TSC_EXIT=0`).
+- **Remote Verification:** **`200/200 PASS`** (`193/193` `--phase7 --expect-live-finance-off` — cold `/api/v1/health` **`1,853 ms`**, warm **`271 ms` / `325 ms`** — plus **`7/7`** Phase 8 remote guards: `capabilities`, `devices`, `inbox?scope=staff`, `exams`, `student/overview` `401 private, no-store`, malformed Bearer `401`, mixed Cookie+Bearer `400`).
+- **CI Evidence:** [`52689291340`](https://github.com/infinity-me/SKP-SPS/actions/runs/52689291340) (`4/4` GREEN on `acd7e19`), [`52689291468`](https://github.com/infinity-me/SKP-SPS/actions/runs/52689291468) (`32/32` steps GREEN on `acd7e19`), [`52681681119`](https://github.com/infinity-me/SKP-SPS/actions/runs/52681681119) (`3/3` GREEN on `b2d53e8`, identical mobile source).
+
+## Previous Deployed Version (2026-12-29 — Phase 7 Closeout `R1`–`R6`, Migration `000027`, Full Dept UIs)
 
 - **Worker:** `skp-school-os-staging` · **URL:** `https://skp-school-os-staging.mauryaman2005.workers.dev`
 - **Active Version ID:** **`ddf8f63c-c2a9-4476-b3c8-68de68e73cdb`** (`phase7/acceptance-closeout`, CI-verified `ef437ec` + synced `484,313`-byte DB types + `staff/inventory/page.tsx` button layout fix + `p7-closeout-e2e.mjs` `principal` role fix; **`44 ms` startup**, `255` assets — `21` uploaded / `218` reused, **`6210.94 KiB` / `1720.93 KiB` gzip**, **`CLIENT_ASSET_SECRET_HITS=0`**, `domains: []`, **`ENABLE_LIVE_FINANCE` OFF**, `ENABLE_EXTERNAL_DELIVERY=false`)

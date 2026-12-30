@@ -1,10 +1,8 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (code SHA `ba64e9b1fca4da9c67ac1bdec37ef0771a17f9e4`, mobile CI `52583153568` on `773035c`, Android 16 emulator tested on `52577976686` / `9d6dc20`)
+**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`acd7e19`, mobile native `b2d53e8` / `52681681119`; hosted `000028` live, Worker `a6799908-f39c-4ddb-9fdc-79c079224287`)
 
-> **Windows build note:** Local `gradlew assembleRelease` on Windows can fail inside `createBundleReleaseJsAndAssets` (`Unable to resolve module ./index.js` when workspace root contains spaces). Use the Linux CI workflow [`.github/workflows/mobile-native.yml`](../../.github/workflows/mobile-native.yml) (`52583153568` succeeded `3/3`, uploading ~63 MB APKs + ~34 MB iOS Simulator zips after moving `-derivedDataPath` to `$RUNNER_TEMP/dd-$APP`).
-> **Public build-time variables:** Set optional GitHub repository **Variables** (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — public values only, never secrets) before rebuilding APKs intended for live staging sign-in. Current CI APKs omit them intentionally and show `"App authentication settings are missing for this build."` until configured.
-> **Android 16 cold-start verified:** Both APKs installed side-by-side on `skp_test_api36` (`sdk_gphone64_x86_64`, API 36, `1080x2400 @ 420dpi`, zero Metro), cold-started (`4,365ms` Family / `6,275ms` Staff, `0` crash bytes), rendered crisp Devanagari after tapping `हिन्दी`, restarted cleanly (`4,050ms`), and uninstalled cleanly. Full matrix & SHA-256 checksums: [`phase8-device-acceptance-matrix.md`](phase8-device-acceptance-matrix.md).
+> **Phase 8.1 Update (`v0.1.1` / `versionCode 2`):** GitHub repository public **Variables** (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — zero secrets) are configured and validated by `tools/mobile/validate-target.mjs` before every export/build. Both `v0.1.1` APKs passed `aapt2` blocked-permission checks (`SYSTEM_ALERT_WINDOW`, `READ/WRITE_EXTERNAL_STORAGE`, location, contacts, media all absent), matched existing signing cert SHA-256 `fac61745...`, and upgraded **in-place** on the physical `iQOO I2011` (`860ms` / `653ms` cold, `0` crash bytes, live bot reply, no missing-auth banner). Both `v0.1.1` iOS Simulator zips cold-started cleanly on `macos-latest` (no Metro). Hosted `pbabwsihoffmlujgykdp` now runs `000028` (`40` entries, `207/207` RLS ON) and `skp-school-os-staging` runs `a6799908` (`200/200` checks). **Known `v0.1.2` item:** live mid-Activity `font_scale` resize still clips on RN `0.81.5` Fabric until restart (remove `fontScale` from `configChanges` or remount root on `fontScale`).
 
 ## 1. Products & Provisional Staging Identifiers
 
@@ -66,14 +64,13 @@ adb uninstall in.skpsps.staff.staging
 
 Local Windows hosts cannot run Xcode or compile iOS binaries. The reproducible `ios-simulator-builds` job in [`.github/workflows/mobile-native.yml`](../../.github/workflows/mobile-native.yml) runs `expo prebuild --platform ios`, `pod install`, and `xcodebuild -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO`, uploading zipped `.app` bundles (`skp-family-mobile-staging-sim-v0.1.0.zip`, `skp-staff-mobile-staging-sim-v0.1.0.zip`). Simulator builds do **not** install on physical iPhones; physical-device signing and TestFlight remain pending owner Apple Developer enrolment.
 
-## 5. Minimal Hosted Staging Rollout Checklist (NOT Applied Yet — Pending Owner Approval)
+## 5. Minimal Hosted Staging Rollout Checklist (**APPLIED 2026-12-30 — Staging Only**)
 
-Before installed mobile apps can sign in with Bearer tokens and use versioned `v2` attendance on hosted `skp-school-os-staging`:
-1. Confirm both GitHub workflows (`SKP School OS 2.0 CI`, `Isolated Supabase Integration Tests`) and `Mobile Native` are **green** on the release SHA.
-2. Verify read-only hosted baseline (`pbabwsihoffmlujgykdp`: `38` migrations, `205/205` RLS ON, `hr_enabled=true`, `transport_enabled=true`, other 11 dept flags OFF).
-3. Apply forward migration [`20261231000028_phase8_mobile_contracts.sql`](../../supabase/migrations/20261231000028_phase8_mobile_contracts.sql) (strictly additive: `attendance_operations`, `academics_roster_revision`, `academics_save_attendance_draft_v2`, `academics_finalise_attendance_v2`, `mobile_push_devices`) and regenerate `packages/database-types/src/index.ts`.
-4. Deploy updated `frontend/` Worker to `skp-school-os-staging` (no `--force`; preserve `SUPABASE_SECRET_KEY`).
-5. Keep `ENABLE_LIVE_FINANCE`, `ENABLE_EXTERNAL_DELIVERY`, SMTP, WhatsApp, push, bulk imports, `hostel_enabled`, `transport_location_enabled`, and `skpsps.in` DNS strictly unchanged.
+1. CI green: `52689291340` (`4/4`), `52689291468` (`32/32`), `52681681119` (`3/3`).
+2. Hosted `pbabwsihoffmlujgykdp` migrated to `000028` (`40` entries, `207/207` RLS ON, `hr_enabled=true`, `transport_enabled=true`, 11 dept flags OFF, `students=0`, `auth_users=1`).
+3. `packages/database-types/src/index.ts` regenerated (`488,857` bytes, `TYPES_TSC_EXIT=0`).
+4. Worker `skp-school-os-staging` deployed to **`a6799908-f39c-4ddb-9fdc-79c079224287`** (`SUPABASE_SECRET_KEY` `secret_text` intact, `domains: []`, `200/200` checks PASS; rollback `ddf8f63c-c2a9-4476-b3c8-68de68e73cdb`).
+5. `ENABLE_LIVE_FINANCE`, `ENABLE_EXTERNAL_DELIVERY`, SMTP, WhatsApp, push, bulk imports, `hostel_enabled`, `transport_location_enabled`, and `skpsps.in` DNS remain strictly unchanged.
 
 ## 6. Deep-Link Templates (Unactivated)
 

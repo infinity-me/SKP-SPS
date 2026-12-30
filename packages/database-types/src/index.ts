@@ -1336,6 +1336,68 @@ export type Database = {
           },
         ]
       }
+      attendance_operations: {
+        Row: {
+          accepted_version: number
+          action: string
+          actor_profile_id: string
+          created_at: string
+          id: string
+          operation_id: string
+          request_hash: string
+          response_json: NonNullable<Json>
+          school_id: string
+          session_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          accepted_version: number
+          action: string
+          actor_profile_id: string
+          created_at?: string
+          id?: string
+          operation_id: string
+          request_hash: string
+          response_json: NonNullable<Json>
+          school_id: string
+          session_id: string
+        }
+        Update: {
+          accepted_version?: number
+          action?: string
+          actor_profile_id?: string
+          created_at?: string
+          id?: string
+          operation_id?: string
+          request_hash?: string
+          response_json?: NonNullable<Json>
+          school_id?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attendance_operations_actor_profile_id_fkey"
+            columns: ["actor_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_operations_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_operations_school_id_session_id_fkey"
+            columns: ["school_id", "session_id"]
+            isOneToOne: false
+            referencedRelation: "attendance_sessions"
+            referencedColumns: ["school_id", "id"]
+          },
+        ]
+      }
       attendance_sessions: {
         Row: {
           attendance_mode: string
@@ -8506,6 +8568,70 @@ export type Database = {
           },
         ]
       }
+      mobile_push_devices: {
+        Row: {
+          app_kind: string
+          app_version: string
+          created_at: string
+          device_key_hash: string
+          device_label: string
+          id: string
+          last_seen_at: string
+          platform: string
+          profile_id: string
+          push_opt_in: boolean
+          push_token_hash: string | null
+          revoked_at: string | null
+          school_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          app_kind: string
+          app_version?: string
+          created_at?: string
+          device_key_hash: string
+          device_label: string
+          id?: string
+          last_seen_at?: string
+          platform: string
+          profile_id: string
+          push_opt_in?: boolean
+          push_token_hash?: string | null
+          revoked_at?: string | null
+          school_id: string
+        }
+        Update: {
+          app_kind?: string
+          app_version?: string
+          created_at?: string
+          device_key_hash?: string
+          device_label?: string
+          id?: string
+          last_seen_at?: string
+          platform?: string
+          profile_id?: string
+          push_opt_in?: boolean
+          push_token_hash?: string | null
+          revoked_at?: string | null
+          school_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mobile_push_devices_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mobile_push_devices_school_id_fkey"
+            columns: ["school_id"]
+            isOneToOne: false
+            referencedRelation: "schools"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notices: {
         Row: {
           action_link: string | null
@@ -15090,6 +15216,17 @@ export type Database = {
         }
         Returns: Json
       }
+      academics_finalise_attendance_v2: {
+        Args: {
+          p_entries: Json
+          p_expected_roster_revision: string
+          p_expected_version: number
+          p_operation_id: string
+          p_school_id: string
+          p_session_id: string
+        }
+        Returns: Json
+      }
       academics_publish_exam_reports: {
         Args: { p_examination_id: string; p_school_id: string }
         Returns: Json
@@ -15101,6 +15238,25 @@ export type Database = {
           p_reason: string
           p_reeval_id: string
           p_school_id: string
+        }
+        Returns: Json
+      }
+      academics_roster_revision: {
+        Args: {
+          p_school_id: string
+          p_section_id: string
+          p_session_date: string
+        }
+        Returns: string
+      }
+      academics_save_attendance_draft_v2: {
+        Args: {
+          p_entries: Json
+          p_expected_roster_revision: string
+          p_expected_version: number
+          p_operation_id: string
+          p_school_id: string
+          p_session_id: string
         }
         Returns: Json
       }
