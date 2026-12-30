@@ -235,7 +235,7 @@ async function main() {
 
   await runScenario(5, 'Suspended school-ID account denied generically (401) and zero cookie issued', async () => {
     const jar = new Map();
-    const suspTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: suspended.profileId, category: 'staff', identifier: `TCH-SUSP${stamp.slice(0, 4).toUpperCase()}` });
+    const suspTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: suspended.profileId, category: 'staff', identifier: `TCH-SUSP${String(stamp).slice(-4)}` });
     const r = await appReq('/api/v1/auth/school-id-login', { method: 'POST', jar, body: { category: 'staff', identifier: suspTid, password: pw } });
     assert(r.res.status === 401, `got ${r.res.status}`);
     const me = await appReq('/api/v1/me', { jar });
@@ -244,7 +244,7 @@ async function main() {
 
   await runScenario(6, 'Expired membership yields zero active roles / denied login', async () => {
     const jar = new Map();
-    const expTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: expired.profileId, category: 'staff', identifier: `TCH-EXP${stamp.slice(0, 4).toUpperCase()}` });
+    const expTid = await ensureSchoolLoginId(adminClient, { schoolId: schoolA.id, profileId: expired.profileId, category: 'staff', identifier: `TCH-EXP${String(stamp).slice(-4)}` });
     const r = await appReq('/api/v1/auth/school-id-login', { method: 'POST', jar, body: { category: 'staff', identifier: expTid, password: pw } });
     assert(r.res.status === 401 || r.res.status === 403, `Expired login unexpectedly succeeded: ${r.res.status}`);
     const me = await appReq('/api/v1/me', { jar });

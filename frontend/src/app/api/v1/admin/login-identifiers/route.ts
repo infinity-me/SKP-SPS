@@ -5,6 +5,7 @@ import contracts from "../../../../../../../packages/contracts/src/index.js";
 import { createPhase3AdminClient } from "@/lib/phase3/server-db";
 import { privateJson, requireAdminApi } from "@/lib/auth/admin-guard";
 import { generateOneTimeRecoveryToken, normalizeSchoolId, sha256HexText } from "@/lib/auth/school-id";
+import { writeAuditEvent } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -181,13 +182,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await adminDb.schema("app_private").from("audit_events").insert({
-      school_id: guard.schoolId,
-      actor_profile_id: actorId,
+    await writeAuditEvent(adminDb, {
+      schoolId: guard.schoolId,
+      actorProfileId: actorId,
       action: "auth.login_id_assigned",
-      entity_type: "login_identifiers",
-      entity_id: inserted.id,
-      summary_json: { category: d.category, sourceKind: d.sourceKind, hasPersonalEmail: d.hasPersonalEmail },
+      entityType: "login_identifiers",
+      entityId: inserted.id,
+      details: { category: d.category, sourceKind: d.sourceKind, hasPersonalEmail: d.hasPersonalEmail },
     });
 
     return privateJson({ success: true, requestId: guard.requestId, item: inserted }, 201, guard.requestId, guard.routeCtx);
@@ -206,13 +207,14 @@ export async function POST(request: NextRequest) {
     if (error || !upd) {
       return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Active school ID not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
     }
-    await adminDb.schema("app_private").from("audit_events").insert({
-      school_id: guard.schoolId,
-      actor_profile_id: actorId,
+    await writeAuditEvent(adminDb, {
+      schoolId: guard.schoolId,
+      actorProfileId: actorId,
       action: "auth.login_id_revoked",
-      entity_type: "login_identifiers",
-      entity_id: upd.id,
-      summary_json: { category: upd.category, reason: d.reason },
+      entityType: "login_identifiers",
+      entityId: upd.id,
+      reason: d.reason,
+      details: { category: upd.category },
     });
     return privateJson({ success: true, requestId: guard.requestId, item: upd }, 200, guard.requestId, guard.routeCtx);
   }
@@ -231,24 +233,24 @@ export async function POST(request: NextRequest) {
   const plainToken = generateOneTimeRecoveryToken();
   const tokenHash = await sha256HexText(plainToken);
   const expiresAt = new Date(Date.now() + d.expiresInHours * 3600_000).toISOString();
-  const { error: tokErr } = await adminDb.schema("app_private").from("id_recovery_tokens").insert({
-    school_id: guard.schoolId,
-    login_identifier_id: ident.id,
-    profile_id: ident.profile_id,
-    token_hash: tokenHash,
-    issued_by: actorId,
-    expires_at: expiresAt,
+  const { error: tokErr } = await adminDb.rpc("p8_issue_id_recovery_token", {
+    p_school_id: guard.schoolId,
+    p_login_identifier_id: ident.id,
+    p_profile_id: ident.profile_id,
+    p_token_hash: tokenHash,
+    p_issued_by: actorId,
+    p_expires_at: expiresAt,
   });
   if (tokErr) {
     return privateJson(errorEnvelope({ code: "TOKEN_FAILED", message: "Could not issue recovery code.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
   }
-  await adminDb.schema("app_private").from("audit_events").insert({
-    school_id: guard.schoolId,
-    actor_profile_id: actorId,
+  await writeAuditEvent(adminDb, {
+    schoolId: guard.schoolId,
+    actorProfileId: actorId,
     action: "auth.recovery_token_issued",
-    entity_type: "login_identifiers",
-    entity_id: ident.id,
-    summary_json: { category: ident.category, expiresAt },
+    entityType: "login_identifiers",
+    entityId: ident.id,
+    details: { category: ident.category, expiresAt },
   });
   return privateJson(
     {

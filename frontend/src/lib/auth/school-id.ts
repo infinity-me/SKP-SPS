@@ -87,21 +87,13 @@ export async function recordSessionEntryMode(params: {
   const admin = createPhase3AdminClient();
   if (!admin) return false;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (admin as SupabaseClient<any>)
-    .schema("app_private")
-    .from("session_auth_entries")
-    .upsert(
-      {
-        session_id: params.sessionId,
-        auth_user_id: params.authUserId,
-        school_id: params.schoolId,
-        entry_mode: params.entryMode,
-        issued_at: new Date().toISOString(),
-        revoked_at: null,
-      },
-      { onConflict: "session_id" }
-    );
-  return !error;
+  const { data, error } = await (admin as SupabaseClient<any>).rpc("p8_record_session_entry", {
+    p_session_id: params.sessionId,
+    p_auth_user_id: params.authUserId,
+    p_school_id: params.schoolId,
+    p_entry_mode: params.entryMode,
+  });
+  return !error && Boolean(data);
 }
 
 export async function readSessionEntryMode(
@@ -112,23 +104,19 @@ export async function readSessionEntryMode(
   if (!sessionId) return { mode: null, tablePresent: true };
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (admin as SupabaseClient<any>)
-      .schema("app_private")
-      .from("session_auth_entries")
-      .select("entry_mode, revoked_at")
-      .eq("session_id", sessionId)
-      .maybeSingle();
+    const { data, error } = await (admin as SupabaseClient<any>).rpc("p8_read_session_entry", {
+      p_session_id: sessionId,
+    });
     if (error) {
       const code = String(error.code || "");
       const msg = String(error.message || "").toLowerCase();
       // Pre-000030 schema compatibility ONLY (e.g., rollback rehearsal against 000029 DB).
-      if (code === "42P01" || code === "PGRST205" || msg.includes("does not exist") || msg.includes("schema cache")) {
+      if (code === "PGRST202" || code === "42883" || code === "42P01" || msg.includes("does not exist") || msg.includes("could not find the function")) {
         return { mode: null, tablePresent: false };
       }
       return { mode: null, tablePresent: true };
     }
-    if (!data || data.revoked_at) return { mode: null, tablePresent: true };
-    const mode = String(data.entry_mode || "");
+    const mode = typeof data === "string" ? data : "";
     if (["student_id", "teacher_id", "guardian_email", "admin_email"].includes(mode)) {
       return { mode: mode as AuthEntryMode, tablePresent: true };
     }
@@ -148,19 +136,16 @@ export async function checkLoginThrottle(params: {
   const bucketHash = await sha256HexText(`${params.category}:${params.identifierKey}|${params.ip}`);
   const admin = createPhase3AdminClient();
   if (!admin) return { allowed: true, bucketHash };
-  const maxFailures = params.maxFailures ?? 8;
-  const sinceIso = new Date(Date.now() - (params.windowMinutes ?? 15) * 60_000).toISOString();
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { count, error } = await (admin as SupabaseClient<any>)
-      .schema("app_private")
-      .from("login_attempts")
-      .select("id", { count: "exact", head: true })
-      .eq("bucket_hash", bucketHash)
-      .eq("succeeded", false)
-      .gte("attempted_at", sinceIso);
+    const { data, error } = await (admin as SupabaseClient<any>).rpc("p8_check_login_throttle", {
+      p_bucket_hash: bucketHash,
+      p_category: params.category,
+      p_max_failures: params.maxFailures ?? 8,
+      p_window_minutes: params.windowMinutes ?? 15,
+    });
     if (error) return { allowed: true, bucketHash };
-    return { allowed: (count ?? 0) < maxFailures, bucketHash };
+    return { allowed: Boolean(data), bucketHash };
   } catch {
     return { allowed: true, bucketHash };
   }
@@ -175,14 +160,11 @@ export async function logLoginAttempt(params: {
   if (!admin) return;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (admin as SupabaseClient<any>)
-      .schema("app_private")
-      .from("login_attempts")
-      .insert({
-        bucket_hash: params.bucketHash,
-        category: params.category,
-        succeeded: params.succeeded,
-      });
+    await (admin as SupabaseClient<any>).rpc("p8_log_login_attempt", {
+      p_bucket_hash: params.bucketHash,
+      p_category: params.category,
+      p_succeeded: params.succeeded,
+    });
   } catch {
     // Best-effort throttle telemetry
   }

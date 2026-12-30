@@ -151,3 +151,183 @@ GRANT EXECUTE ON FUNCTION app_private.entry_mode_allows(text[]) TO authenticated
 -- add index on attendance_operations(actor_profile_id) here ONLY if desired — wait: proposal asked NOT to alter hosted SQL;
 -- creating a tiny additive index in branch migration 000030 fixes the 0001_unindexed_foreign_keys lint cleanly in CI!
 CREATE INDEX IF NOT EXISTS idx_att_ops_actor_profile ON public.attendance_operations (actor_profile_id);
+
+-- ─── 7. service_role-only SECURITY DEFINER RPCs (app_private stays unexposed from PostgREST!) ──
+CREATE OR REPLACE FUNCTION public.p8_record_session_entry(
+  p_session_id uuid,
+  p_auth_user_id uuid,
+  p_school_id uuid,
+  p_entry_mode text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF p_session_id IS NULL OR p_auth_user_id IS NULL THEN
+    RETURN false;
+  END IF;
+  IF p_entry_mode NOT IN ('student_id', 'teacher_id', 'guardian_email', 'admin_email') THEN
+    RAISE EXCEPTION 'INVALID_ENTRY_MODE';
+  END IF;
+  INSERT INTO app_private.session_auth_entries (session_id, auth_user_id, school_id, entry_mode, issued_at, revoked_at)
+  VALUES (p_session_id, p_auth_user_id, p_school_id, p_entry_mode, now(), NULL)
+  ON CONFLICT (session_id) DO UPDATE
+    SET auth_user_id = EXCLUDED.auth_user_id,
+        school_id = EXCLUDED.school_id,
+        entry_mode = EXCLUDED.entry_mode,
+        issued_at = now(),
+        revoked_at = NULL;
+  RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_read_session_entry(p_session_id uuid)
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT e.entry_mode
+  FROM app_private.session_auth_entries e
+  WHERE e.session_id = p_session_id
+    AND e.revoked_at IS NULL
+  LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_revoke_user_session_entries(p_auth_user_id uuid)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  UPDATE app_private.session_auth_entries
+     SET revoked_at = now()
+   WHERE auth_user_id = p_auth_user_id
+     AND revoked_at IS NULL;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_check_login_throttle(
+  p_bucket_hash text,
+  p_category text,
+  p_max_failures integer DEFAULT 8,
+  p_window_minutes integer DEFAULT 15
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT (
+    SELECT count(*)
+    FROM app_private.login_attempts a
+    WHERE a.bucket_hash = p_bucket_hash
+      AND a.category = p_category
+      AND a.succeeded = false
+      AND a.attempted_at >= now() - make_interval(mins => GREATEST(1, p_window_minutes))
+  ) < GREATEST(1, p_max_failures);
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_log_login_attempt(
+  p_bucket_hash text,
+  p_category text,
+  p_succeeded boolean
+)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  INSERT INTO app_private.login_attempts (bucket_hash, category, succeeded)
+  VALUES (p_bucket_hash, p_category, p_succeeded);
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_issue_id_recovery_token(
+  p_school_id uuid,
+  p_login_identifier_id uuid,
+  p_profile_id uuid,
+  p_token_hash text,
+  p_issued_by uuid,
+  p_expires_at timestamptz
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  INSERT INTO app_private.id_recovery_tokens (school_id, login_identifier_id, profile_id, token_hash, issued_by, expires_at)
+  VALUES (p_school_id, p_login_identifier_id, p_profile_id, p_token_hash, p_issued_by, p_expires_at)
+  RETURNING id INTO v_id;
+  RETURN v_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_lookup_id_recovery_token(p_token_hash text)
+RETURNS TABLE (
+  id uuid,
+  school_id uuid,
+  login_identifier_id uuid,
+  profile_id uuid,
+  expires_at timestamptz,
+  used_at timestamptz,
+  revoked_at timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT t.id, t.school_id, t.login_identifier_id, t.profile_id, t.expires_at, t.used_at, t.revoked_at
+  FROM app_private.id_recovery_tokens t
+  WHERE t.token_hash = p_token_hash
+  LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION public.p8_mark_id_recovery_token_used(p_token_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_updated integer;
+BEGIN
+  UPDATE app_private.id_recovery_tokens
+     SET used_at = now()
+   WHERE id = p_token_id
+     AND used_at IS NULL
+     AND revoked_at IS NULL;
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated = 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.p8_record_session_entry(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_read_session_entry(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_revoke_user_session_entries(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_check_login_throttle(text, text, integer, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_log_login_attempt(text, text, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_issue_id_recovery_token(uuid, uuid, uuid, text, uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_lookup_id_recovery_token(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p8_mark_id_recovery_token_used(uuid) FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.p8_record_session_entry(uuid, uuid, uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_read_session_entry(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_revoke_user_session_entries(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_check_login_throttle(text, text, integer, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_log_login_attempt(text, text, boolean) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_issue_id_recovery_token(uuid, uuid, uuid, text, uuid, timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_lookup_id_recovery_token(text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p8_mark_id_recovery_token_used(uuid) TO service_role;

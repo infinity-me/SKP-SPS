@@ -435,7 +435,8 @@ jobs:
 
       - name: Start isolated local Supabase stack & stop schema at 000028 (pre-000029)
         run: |
-          supabase start -x studio,imgproxy,vector,logflare
+          supabase stop --no-backup >/dev/null 2>&1 || true
+          supabase start -x studio,imgproxy,vector,logflare || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare)
           supabase status -o env > /tmp/local-sb2.env
           source /tmp/local-sb2.env
           echo "::add-mask::$ANON_KEY"

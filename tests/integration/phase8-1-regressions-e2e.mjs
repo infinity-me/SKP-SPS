@@ -146,7 +146,7 @@ async function makeBearerUser(schoolId, roleCodes, name, enrollMfa = false) {
   }
   const sid = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8")).session_id;
   if (sid) {
-    await admin.schema("app_private").from("session_auth_entries").upsert({ session_id: sid, auth_user_id: u.user.id, school_id: schoolId, entry_mode: entryMode }, { onConflict: "session_id" });
+    assert.ifError((await admin.rpc("p8_record_session_entry", { p_session_id: sid, p_auth_user_id: u.user.id, p_school_id: schoolId, p_entry_mode: entryMode })).error);
   }
   return {
     userId: u.user.id,

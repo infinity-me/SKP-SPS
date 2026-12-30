@@ -11,6 +11,7 @@ import {
   normalizeSchoolId,
   sha256HexText,
 } from "@/lib/auth/school-id";
+import { writeAuditEvent } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -98,12 +99,10 @@ export async function POST(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminDb = admin as SupabaseClient<any>;
   const tokenHash = await sha256HexText(recoveryToken);
-  const { data: tok } = await adminDb
-    .schema("app_private")
-    .from("id_recovery_tokens")
-    .select("id, school_id, login_identifier_id, profile_id, expires_at, used_at, revoked_at")
-    .eq("token_hash", tokenHash)
-    .maybeSingle();
+  const { data: tokRows } = await adminDb.rpc("p8_lookup_id_recovery_token", {
+    p_token_hash: tokenHash,
+  });
+  const tok = Array.isArray(tokRows) ? tokRows[0] : tokRows;
 
   if (!tok || tok.used_at || tok.revoked_at || new Date(tok.expires_at).getTime() < Date.now()) {
     await logLoginAttempt({ bucketHash: throttle.bucketHash, category, succeeded: false });
@@ -153,30 +152,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nowIso = new Date().toISOString();
   await Promise.all([
-    adminDb
-      .schema("app_private")
-      .from("id_recovery_tokens")
-      .update({ used_at: nowIso })
-      .eq("id", tok.id),
-    adminDb
-      .schema("app_private")
-      .from("session_auth_entries")
-      .update({ revoked_at: nowIso })
-      .eq("auth_user_id", prof.auth_user_id)
-      .is("revoked_at", null),
-    adminDb
-      .schema("app_private")
-      .from("audit_events")
-      .insert({
-        school_id: tok.school_id,
-        actor_profile_id: tok.profile_id,
-        action: "auth.school_id_password_recovered",
-        entity_type: "login_identifiers",
-        entity_id: ident.id,
-        summary_json: { category },
-      }),
+    adminDb.rpc("p8_mark_id_recovery_token_used", { p_token_id: tok.id }),
+    adminDb.rpc("p8_revoke_user_session_entries", { p_auth_user_id: prof.auth_user_id }),
+    writeAuditEvent(adminDb, {
+      schoolId: tok.school_id,
+      actorProfileId: tok.profile_id,
+      action: "auth.school_id_password_recovered",
+      entityType: "login_identifiers",
+      entityId: ident.id,
+      details: { category },
+    }),
   ]);
 
   await logLoginAttempt({ bucketHash: throttle.bucketHash, category, succeeded: true });

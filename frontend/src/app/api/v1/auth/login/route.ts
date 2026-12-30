@@ -285,12 +285,21 @@ export async function POST(request: NextRequest) {
   const targetSchoolId = preIdentity.memberships.find((m) =>
     boundMode === "admin_email" ? m.roleCode === "admin" : m.roleCode === "guardian"
   )?.schoolId ?? null;
-  await recordSessionEntryMode({
+  const recorded = await recordSessionEntryMode({
     sessionId: extractJwtSessionId(si.session.access_token),
     authUserId: si.user.id,
     schoolId: targetSchoolId,
     entryMode: boundMode,
   });
+  if (!recorded) {
+    await routeCtx.supabase.auth.signOut({ scope: "local" }).catch(() => {});
+    return routeCtx.applyCookies(
+      NextResponse.json(
+        errorEnvelope({ code: "SESSION_BIND_FAILED", message: "Could not complete secure sign-in. Please retry.", requestId }),
+        { status: 503, headers }
+      )
+    );
+  }
 
   const identity = await resolveServerIdentity(routeCtx.supabase);
   if (!identity.ok) {

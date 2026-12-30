@@ -346,17 +346,17 @@ const { data: aFacts } = await aCli.auth.mfa.listFactors();
 const { data: aCh } = await aCli.auth.mfa.challenge({ factorId: aFacts.totp[0].id });
 const { data: aVer } = await aCli.auth.mfa.verify({ factorId: aFacts.totp[0].id, challengeId: aCh.id, code: totp(adminUser.totpSecret) });
 const aToken = aVer.access_token;
-await admin.schema("app_private").from("session_auth_entries").insert({
-  session_id: JSON.parse(Buffer.from(aToken.split(".")[1], "base64url").toString("utf8")).session_id,
-  auth_user_id: adminUser.userId,
-  school_id: schoolId,
-  entry_mode: "admin_email",
-});
+assert.ifError((await admin.rpc("p8_record_session_entry", {
+  p_session_id: JSON.parse(Buffer.from(aToken.split(".")[1], "base64url").toString("utf8")).session_id,
+  p_auth_user_id: adminUser.userId,
+  p_school_id: schoolId,
+  p_entry_mode: "admin_email",
+})).error);
 const { data: stuIdRow } = await admin.from("login_identifiers").select("id").eq("school_id", schoolId).eq("profile_id", stuUser.profileId).eq("category", "student").single();
 const recIssue = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${aToken}` },
-  body: JSON.stringify({ action: "issue_recovery_token", loginIdentifierId: stuIdRow.id, expiresHours: 24 }),
+  body: JSON.stringify({ action: "issue_recovery_token", identifierId: stuIdRow.id, expiresInHours: 24 }),
 });
 const recJson = await recIssue.json();
 assert.equal(recIssue.status, 201, JSON.stringify(recJson));
