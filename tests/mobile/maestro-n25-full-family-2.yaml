@@ -1,0 +1,54 @@
+appId: in.skpsps.family.isolated
+---
+# SKP School OS 2.0 — N25 Full Step 6 (Pupil sees released guidance only -> submits South Rev 2 -> history keeps Rev 1)
+- launchApp:
+    appId: in.skpsps.family.isolated
+    clearState: false
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible:
+      id: "family-academics-refresh"
+    timeout: 15000
+- tapOn:
+    id: "family-academics-refresh"
+- extendedWaitUntil:
+    visible: ".*Check cardinal direction.*"
+    timeout: 20000
+- assertNotVisible: ".*Internal draft note N25.*"
+- scrollUntilVisible:
+    element:
+      id: "hw-input-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "hw-input-0"
+- inputText: "South"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "hw-submit-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "hw-submit-0"
+- extendedWaitUntil:
+    visible:
+      id: "hw-receipt-0-rev-2"
+    timeout: 20000
+- assertVisible: "South"
+- assertVisible:
+    id: "hw-receipt-0-rev-1"
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000

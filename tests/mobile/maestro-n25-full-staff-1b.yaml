@@ -1,0 +1,82 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Full Step 1b–2 (Fresh TOTP MFA aal2 + Absence Finalise + Publish Compass N25)
+# NEVER captures screenshots of MFA code-entry screen!
+- tapOn:
+    id: "staff-mfa-code"
+- inputText: ${STAFF_TOTP}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "staff-mfa-submit"
+- extendedWaitUntil:
+    visible: ".*MFA verified.*"
+    timeout: 20000
+- tapOn:
+    id: "staff-tab-today"
+- extendedWaitUntil:
+    visible: ".*MFA: aal2.*"
+    timeout: 15000
+# Step 2: Select Class N25-6 - A explicitly, mark absent, save draft v2, finalise online v3, publish Compass N25
+- tapOn:
+    id: "staff-tab-work"
+- extendedWaitUntil:
+    visible: "Class N25-6 - A"
+    timeout: 20000
+- tapOn: "Class N25-6 - A"
+- extendedWaitUntil:
+    visible: "1. आरोही विद्यार्थी N25"
+    timeout: 20000
+- tapOn:
+    id: "staff-att-0-absent"
+- tapOn:
+    id: "staff-att-save-draft"
+- extendedWaitUntil:
+    visible: ".*Draft attendance saved safely.*"
+    timeout: 20000
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element:
+      id: "staff-att-finalise"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-att-finalise"
+- extendedWaitUntil:
+    visible: ".*Attendance finalised online.*"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-opt-0"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-hw-opt-0"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-title"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-title"
+- inputText: "Compass N25"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-instructions"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-instructions"
+- inputText: "Write direction"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-publish"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-publish"
+- extendedWaitUntil:
+    visible: "Homework published to the class."
+    timeout: 25000

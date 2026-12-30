@@ -161,7 +161,7 @@ export function TodayTab() {
       : tr(locale, "Unavailable", "उपलब्ध नहीं");
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <StaffHeader />
       {caps?.mfaRequired && !caps.mfaSatisfied && <NativeMfaCard />}
       {err && <Banner tone="error" text={err} />}
@@ -209,7 +209,7 @@ export function ScheduleTab() {
   }, [api]);
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <StaffHeader />
       <Card>
         <SectionTitle>{tr(locale, "Assigned Classes & Cover Duties", "निर्धारित कक्षाएँ एवं स्थानापन्न कार्य")}</SectionTitle>
@@ -250,7 +250,7 @@ export function InboxTab() {
   };
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <StaffHeader />
       <Banner tone="info" text={tr(locale, "External delivery is disabled. Staff notices appear here (Family records stay separate).", "बाहरी संदेश बंद हैं। स्टाफ़ सूचनाएँ यहाँ दिखती हैं।")} />
       {err && <Banner tone="error" text={err} />}
@@ -300,7 +300,7 @@ export function MoreTab() {
   }, [api, caps?.featureFlags.payroll_enabled, hasPerm]);
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <StaffHeader />
       <NativeMfaCard />
       <Card>

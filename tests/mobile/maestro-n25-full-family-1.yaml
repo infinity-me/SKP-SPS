@@ -1,0 +1,111 @@
+appId: in.skpsps.family.isolated
+---
+# SKP School OS 2.0 — N25 Full Step 3–4 (Guardian Alert/Balance/Sibling B -> Pupil A Submit North Rev 1)
+# Preserves state across roles in the SAME Family binary (clearState: false).
+- launchApp:
+    appId: in.skpsps.family.isolated
+    clearState: false
+- assertVisible: "SKP Sainik Public School"
+- assertVisible: "ISOLATED BUILD"
+- tapOn:
+    id: "family-login-email"
+- inputText: ${GUARDIAN_EMAIL}
+- tapOn:
+    id: "family-login-password"
+- inputText: ${GUARDIAN_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "family-child-chip-0"
+    timeout: 30000
+- tapOn:
+    id: "family-child-chip-0"
+- extendedWaitUntil:
+    visible: "₹650"
+    timeout: 20000
+# Read child A absence alert in Inbox
+- tapOn:
+    id: "family-tab-inbox"
+- extendedWaitUntil:
+    visible: ".*absent.*|.*Absent.*|.*उपस्थिति.*"
+    timeout: 20000
+# Switch to Sibling B: verify finance withheld & child A's alert/assignment absent
+- tapOn:
+    id: "family-tab-home"
+- extendedWaitUntil:
+    visible:
+      id: "family-child-chip-1"
+    timeout: 15000
+- tapOn:
+    id: "family-child-chip-1"
+- extendedWaitUntil:
+    visible: "Unavailable / Restricted"
+    timeout: 20000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: "Assignments & Feedback"
+    timeout: 20000
+- assertNotVisible: "Compass N25"
+- assertNotVisible:
+    id: "hw-submit-0"
+# Sign out Guardian and sign in as Pupil A inside the SAME binary
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000
+- tapOn:
+    id: "family-login-email"
+- inputText: ${PUPIL_EMAIL}
+- tapOn:
+    id: "family-login-password"
+- inputText: ${PUPIL_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible: "STUDENT MODE · ISOLATED"
+    timeout: 30000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: "Compass N25"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: ".*0\\.00% \\(0/1\\).*"
+    timeout: 20000
+# Step 4: Submit "North" -> expect clean Rev 1 receipt!
+- scrollUntilVisible:
+    element:
+      id: "hw-input-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "hw-input-0"
+- inputText: "North"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "hw-submit-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "hw-submit-0"
+- extendedWaitUntil:
+    visible:
+      id: "hw-receipt-0-rev-1"
+    timeout: 20000
+- assertVisible: "North"

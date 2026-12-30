@@ -27,7 +27,34 @@ async function sha256Hex(bytesOrText: Uint8Array | string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function toSafeSubmissionDto(row: Record<string, unknown>) {
+/**
+ * Family / Student submission projection — strictly hides unreleased scores & feedback!
+ * Used on every student/guardian response (GET list, new receipt, replay, concurrent 23505 winner).
+ */
+function toFamilySubmissionDto(row: Record<string, unknown>) {
+  const released = Boolean(row.feedback_released_at);
+  return {
+    id: row.id,
+    assignment_id: row.assignment_id,
+    student_id: row.student_id,
+    revision_no: row.revision_no,
+    text_body: row.text_body ?? null,
+    file_name: row.file_name ?? null,
+    file_mime: row.file_mime ?? null,
+    file_size: row.file_size ?? null,
+    status: row.status,
+    is_late: row.is_late,
+    score: released ? (row.score ?? null) : null,
+    feedback: released ? (row.feedback ?? null) : null,
+    feedback_released_at: row.feedback_released_at ?? null,
+    submitted_at: row.submitted_at,
+  };
+}
+
+/**
+ * Authorised teacher / coordinator projection — retains draft score & feedback for review.
+ */
+function toTeacherSubmissionDto(row: Record<string, unknown>) {
   return {
     id: row.id,
     assignment_id: row.assignment_id,
@@ -406,12 +433,8 @@ export async function GET(request: NextRequest) {
     admin.from("quiz_attempts").select("id, quiz_id, attempt_no, score, max_score, needs_teacher_review, status, submitted_at").eq("school_id", scoped.schoolId).eq("student_id", scoped.studentId),
   ]);
 
-  // Strip unreleased feedback & scores from submissions!
-  const safeSubs = (subR.data ?? []).map((s: Record<string, unknown>) => ({
-    ...s,
-    score: s.feedback_released_at ? s.score : null,
-    feedback: s.feedback_released_at ? s.feedback : null,
-  }));
+  // Strip unreleased feedback & scores from submissions using the shared family DTO!
+  const safeSubs = (subR.data ?? []).map((s: Record<string, unknown>) => toFamilySubmissionDto(s));
 
   // Strip correct_answer & explanation from quiz questions until release_answers_at has passed!
   const allQIds = Array.from(new Set((quizR.data ?? []).flatMap((q: { question_ids?: string[] }) => q.question_ids ?? [])));
@@ -578,7 +601,7 @@ export async function POST(request: NextRequest) {
           );
         }
         return privateJson(
-          { success: true, requestId: ctx.requestId, replayed: true, submission: toSafeSubmissionDto(dup as Record<string, unknown>) },
+          { success: true, requestId: ctx.requestId, replayed: true, submission: toFamilySubmissionDto(dup as Record<string, unknown>) },
           200,
           ctx.requestId,
           ctx.routeCtx
@@ -635,7 +658,7 @@ export async function POST(request: NextRequest) {
 
       if (!error && created) {
         return privateJson(
-          { success: true, requestId: ctx.requestId, replayed: false, submission: toSafeSubmissionDto(created as Record<string, unknown>) },
+          { success: true, requestId: ctx.requestId, replayed: false, submission: toFamilySubmissionDto(created as Record<string, unknown>) },
           201,
           ctx.requestId,
           ctx.routeCtx
@@ -668,7 +691,7 @@ export async function POST(request: NextRequest) {
               );
             }
             return privateJson(
-              { success: true, requestId: ctx.requestId, replayed: true, submission: toSafeSubmissionDto(winner as Record<string, unknown>) },
+              { success: true, requestId: ctx.requestId, replayed: true, submission: toFamilySubmissionDto(winner as Record<string, unknown>) },
               200,
               ctx.requestId,
               ctx.routeCtx
@@ -801,7 +824,7 @@ export async function POST(request: NextRequest) {
   if (d.action === "review_submission") {
     const { data: sub } = await admin
       .from("assignment_submissions")
-      .select("id, assignment_id")
+      .select("id, assignment_id, feedback_released_at")
       .eq("school_id", guard.schoolId)
       .eq("id", d.submissionId)
       .maybeSingle();
@@ -816,6 +839,19 @@ export async function POST(request: NextRequest) {
     if (!canAll) {
       const ok = await isTeacherAuthorizedForSectionDate(admin, { schoolId: guard.schoolId, teacherProfileId: actor, sectionId: asg.section_id, subjectId: asg.subject_id });
       if (!ok) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Not assigned to review this class/subject.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
+    // Fail closed: never let a private draft review silently overwrite or unpublish already-released feedback!
+    if (sub.feedback_released_at && !d.releaseNow) {
+      return privateJson(
+        errorEnvelope({
+          code: "FEEDBACK_ALREADY_RELEASED",
+          message: "Feedback for this submission has already been released. Use Release Feedback to publish an explicit update.",
+          requestId: guard.requestId,
+        }),
+        409,
+        guard.requestId,
+        guard.routeCtx
+      );
     }
     const { data, error } = await admin
       .from("assignment_submissions")
@@ -832,7 +868,7 @@ export async function POST(request: NextRequest) {
       .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at")
       .single();
     if (error) { const m = mapAcademicsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
-    return privateJson({ success: true, requestId: guard.requestId, submission: toSafeSubmissionDto(data as Record<string, unknown>) }, 200, guard.requestId, guard.routeCtx);
+    return privateJson({ success: true, requestId: guard.requestId, submission: toTeacherSubmissionDto(data as Record<string, unknown>) }, 200, guard.requestId, guard.routeCtx);
   }
 
   if (d.action === "create_question") {

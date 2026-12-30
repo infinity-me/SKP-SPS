@@ -750,10 +750,19 @@ export function buildHomeworkScopeKey(schoolId: string, studentId: string, assig
 export class HomeworkSubmissionQueue {
   private readonly store: KeyValueStore;
   private readonly storageKey: string;
+  private writeChain: Promise<unknown> = Promise.resolve();
+  private activeSubmits = new Map<string, Promise<HomeworkQueueEntry>>();
 
   constructor(store: KeyValueStore, actorProfileId: string) {
     this.store = store;
     this.storageKey = `${HW_QUEUE_PREFIX}${actorProfileId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  }
+
+  /** Serialises all read-modify-write storage updates so rapid edits & multi-assignment ops never clobber. */
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.writeChain.then(fn, fn);
+    this.writeChain = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   async list(): Promise<HomeworkQueueEntry[]> {
@@ -775,42 +784,81 @@ export class HomeworkSubmissionQueue {
   }
 
   async upsert(entry: HomeworkQueueEntry): Promise<void> {
-    const all = await this.list();
-    const idx = all.findIndex((e) => e.scopeKey === entry.scopeKey);
-    if (idx >= 0) all[idx] = entry;
-    else all.push(entry);
-    await this.writeAll(all);
+    await this.runSerialized(async () => {
+      const all = await this.list();
+      const idx = all.findIndex((e) => e.scopeKey === entry.scopeKey);
+      if (idx >= 0) all[idx] = entry;
+      else all.push(entry);
+      await this.writeAll(all);
+    });
   }
 
   async clearAll(): Promise<void> {
-    await this.store.deleteItem(this.storageKey);
+    await this.runSerialized(async () => {
+      await this.store.deleteItem(this.storageKey);
+    });
+  }
+
+  /**
+   * Transitions any orphaned `in_flight` entries left behind by an app termination/crash
+   * back to `unsent` while preserving the exact `operationId` and `inFlightText` so retry
+   * confirms the original server receipt without creating duplicate revisions.
+   */
+  async recoverInFlight(): Promise<number> {
+    return this.runSerialized(async () => {
+      const all = await this.list();
+      let recovered = 0;
+      const now = new Date().toISOString();
+      const next = all.map((e) => {
+        if (e.state === "in_flight" && !this.activeSubmits.has(e.scopeKey)) {
+          recovered += 1;
+          return {
+            ...e,
+            state: "unsent" as const,
+            lastErrorCode: e.lastErrorCode || "INTERRUPTED_IN_FLIGHT",
+            lastErrorMessage:
+              "Previous submission was interrupted — your answer is kept safely on this device. Tap Retry to confirm receipt.",
+            updatedAtIso: now,
+          };
+        }
+        return e;
+      });
+      if (recovered > 0) await this.writeAll(next);
+      return recovered;
+    });
   }
 
   async saveDraft(params: { schoolId: string; studentId: string; assignmentId: string; text: string }): Promise<HomeworkQueueEntry> {
-    const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
-    const prev = await this.get(params.schoolId, params.studentId, params.assignmentId);
-    const now = new Date().toISOString();
-    const keepPendingOp = Boolean(prev?.operationId && prev.state === "unsent" && prev.inFlightText === params.text);
-    const next: HomeworkQueueEntry = {
-      scopeKey,
-      schoolId: params.schoolId,
-      studentId: params.studentId,
-      assignmentId: params.assignmentId,
-      operationId: keepPendingOp ? prev!.operationId : prev?.state === "in_flight" ? prev.operationId : null,
-      draftText: params.text,
-      inFlightText: prev?.state === "in_flight" || keepPendingOp ? (prev?.inFlightText ?? null) : null,
-      state: prev?.state === "in_flight" ? "in_flight" : keepPendingOp ? "unsent" : "draft",
-      lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
-      lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
-      lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
-      replayed: false,
-      attemptCount: keepPendingOp ? (prev?.attemptCount ?? 0) : 0,
-      lastErrorCode: null,
-      lastErrorMessage: null,
-      updatedAtIso: now,
-    };
-    await this.upsert(next);
-    return next;
+    return this.runSerialized(async () => {
+      const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
+      const all = await this.list();
+      const prev = all.find((e) => e.scopeKey === scopeKey) ?? null;
+      const now = new Date().toISOString();
+      const keepPendingOp = Boolean(prev?.operationId && prev.state === "unsent" && prev.inFlightText === params.text);
+      const next: HomeworkQueueEntry = {
+        scopeKey,
+        schoolId: params.schoolId,
+        studentId: params.studentId,
+        assignmentId: params.assignmentId,
+        operationId: keepPendingOp ? prev!.operationId : prev?.state === "in_flight" ? prev.operationId : null,
+        draftText: params.text,
+        inFlightText: prev?.state === "in_flight" || keepPendingOp ? (prev?.inFlightText ?? null) : null,
+        state: prev?.state === "in_flight" ? "in_flight" : keepPendingOp ? "unsent" : "draft",
+        lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
+        lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
+        lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
+        replayed: false,
+        attemptCount: keepPendingOp ? (prev?.attemptCount ?? 0) : 0,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        updatedAtIso: now,
+      };
+      const idx = all.findIndex((e) => e.scopeKey === scopeKey);
+      if (idx >= 0) all[idx] = next;
+      else all.push(next);
+      await this.writeAll(all);
+      return next;
+    });
   }
 
   async submit(
@@ -818,115 +866,133 @@ export class HomeworkSubmissionQueue {
     params: { schoolId: string; studentId: string; assignmentId: string; text?: string }
   ): Promise<HomeworkQueueEntry> {
     const scopeKey = buildHomeworkScopeKey(params.schoolId, params.studentId, params.assignmentId);
-    const prev = await this.get(params.schoolId, params.studentId, params.assignmentId);
-    const snapshotText = String(params.text !== undefined ? params.text : prev?.draftText ?? "").trim();
-    if (!snapshotText) {
-      throw new Error("EMPTY_SUBMISSION");
+    // Deduplicate concurrent double-taps for the exact same assignment while in flight!
+    const existingFlight = this.activeSubmits.get(scopeKey);
+    if (existingFlight) return existingFlight;
+
+    const flightPromise = (async () => {
+      const sending = await this.runSerialized(async () => {
+        const all = await this.list();
+        const prev = all.find((e) => e.scopeKey === scopeKey) ?? null;
+        const snapshotText = String(params.text !== undefined ? params.text : prev?.draftText ?? "").trim();
+        if (!snapshotText) {
+          throw new Error("EMPTY_SUBMISSION");
+        }
+        const canReuseOp =
+          Boolean(prev?.operationId) &&
+          (prev!.state === "unsent" || prev!.state === "in_flight") &&
+          prev!.inFlightText === snapshotText;
+        const operationId = canReuseOp ? prev!.operationId! : `hwop-${makeRequestId()}`;
+        const attemptCount = (canReuseOp ? prev!.attemptCount : 0) + 1;
+        const row: HomeworkQueueEntry = {
+          scopeKey,
+          schoolId: params.schoolId,
+          studentId: params.studentId,
+          assignmentId: params.assignmentId,
+          operationId,
+          draftText: prev?.draftText ?? snapshotText,
+          inFlightText: snapshotText,
+          state: "in_flight",
+          lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
+          lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
+          lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
+          replayed: false,
+          attemptCount,
+          lastErrorCode: null,
+          lastErrorMessage: null,
+          updatedAtIso: new Date().toISOString(),
+        };
+        const idx = all.findIndex((e) => e.scopeKey === scopeKey);
+        if (idx >= 0) all[idx] = row;
+        else all.push(row);
+        await this.writeAll(all);
+        return row;
+      });
+
+      const snapshotText = sending.inFlightText!;
+      const operationId = sending.operationId!;
+
+      const res = await api.request<{
+        replayed?: boolean;
+        submission?: { id?: string; revision_no?: number; submitted_at?: string };
+      }>("/api/v1/learning", {
+        method: "POST",
+        body: {
+          action: "submit_assignment",
+          assignmentId: params.assignmentId,
+          studentId: params.studentId,
+          textBody: snapshotText,
+          idempotencyKey: operationId,
+        },
+      });
+
+      return this.runSerialized(async () => {
+        const all = await this.list();
+        const latest = all.find((e) => e.scopeKey === scopeKey) ?? sending;
+        const userEditedInFlight = latest.draftText.trim() !== "" && latest.draftText.trim() !== snapshotText;
+        const now = new Date().toISOString();
+        let nextRow: HomeworkQueueEntry;
+
+        if (res.ok) {
+          nextRow = {
+            ...latest,
+            operationId: null,
+            inFlightText: null,
+            draftText: userEditedInFlight ? latest.draftText : "",
+            state: userEditedInFlight ? "draft" : "confirmed",
+            lastConfirmedSubmissionId: res.data.submission?.id ?? latest.lastConfirmedSubmissionId,
+            lastConfirmedRevisionNo: res.data.submission?.revision_no ?? latest.lastConfirmedRevisionNo,
+            lastConfirmedAtIso: res.data.submission?.submitted_at ?? now,
+            replayed: Boolean(res.data.replayed),
+            lastErrorCode: null,
+            lastErrorMessage: null,
+            updatedAtIso: now,
+          };
+        } else if (res.status === 0) {
+          nextRow = {
+            ...latest,
+            operationId,
+            inFlightText: snapshotText,
+            state: "unsent",
+            lastErrorCode: res.code,
+            lastErrorMessage: "Connection interrupted — your answer is kept safely on this device. Retry to confirm receipt.",
+            updatedAtIso: now,
+          };
+        } else if (res.status === 409) {
+          nextRow = {
+            ...latest,
+            operationId: null,
+            inFlightText: null,
+            state: "conflict",
+            lastErrorCode: res.code,
+            lastErrorMessage: res.message,
+            updatedAtIso: now,
+          };
+        } else {
+          nextRow = {
+            ...latest,
+            operationId: null,
+            inFlightText: null,
+            state: "rejected",
+            lastErrorCode: res.code,
+            lastErrorMessage: res.message,
+            updatedAtIso: now,
+          };
+        }
+        const idx = all.findIndex((e) => e.scopeKey === scopeKey);
+        if (idx >= 0) all[idx] = nextRow;
+        else all.push(nextRow);
+        await this.writeAll(all);
+        return nextRow;
+      });
+    })();
+
+    this.activeSubmits.set(scopeKey, flightPromise);
+    try {
+      return await flightPromise;
+    } finally {
+      this.activeSubmits.delete(scopeKey);
     }
-
-    const canReuseOp =
-      Boolean(prev?.operationId) &&
-      (prev!.state === "unsent" || prev!.state === "in_flight") &&
-      prev!.inFlightText === snapshotText;
-    const operationId = canReuseOp ? prev!.operationId! : `hwop-${makeRequestId()}`;
-    const attemptCount = (canReuseOp ? prev!.attemptCount : 0) + 1;
-
-    const sending: HomeworkQueueEntry = {
-      scopeKey,
-      schoolId: params.schoolId,
-      studentId: params.studentId,
-      assignmentId: params.assignmentId,
-      operationId,
-      draftText: prev?.draftText ?? snapshotText,
-      inFlightText: snapshotText,
-      state: "in_flight",
-      lastConfirmedSubmissionId: prev?.lastConfirmedSubmissionId ?? null,
-      lastConfirmedRevisionNo: prev?.lastConfirmedRevisionNo ?? null,
-      lastConfirmedAtIso: prev?.lastConfirmedAtIso ?? null,
-      replayed: false,
-      attemptCount,
-      lastErrorCode: null,
-      lastErrorMessage: null,
-      updatedAtIso: new Date().toISOString(),
-    };
-    await this.upsert(sending);
-
-    const res = await api.request<{
-      replayed?: boolean;
-      submission?: { id?: string; revision_no?: number; submitted_at?: string };
-    }>("/api/v1/learning", {
-      method: "POST",
-      body: {
-        action: "submit_assignment",
-        assignmentId: params.assignmentId,
-        studentId: params.studentId,
-        textBody: snapshotText,
-        idempotencyKey: operationId,
-      },
-    });
-
-    const latest = (await this.get(params.schoolId, params.studentId, params.assignmentId)) ?? sending;
-    const userEditedInFlight = latest.draftText.trim() !== "" && latest.draftText.trim() !== snapshotText;
-    const now = new Date().toISOString();
-
-    if (res.ok) {
-      const done: HomeworkQueueEntry = {
-        ...latest,
-        operationId: null,
-        inFlightText: null,
-        draftText: userEditedInFlight ? latest.draftText : "",
-        state: userEditedInFlight ? "draft" : "confirmed",
-        lastConfirmedSubmissionId: res.data.submission?.id ?? latest.lastConfirmedSubmissionId,
-        lastConfirmedRevisionNo: res.data.submission?.revision_no ?? latest.lastConfirmedRevisionNo,
-        lastConfirmedAtIso: res.data.submission?.submitted_at ?? now,
-        replayed: Boolean(res.data.replayed),
-        lastErrorCode: null,
-        lastErrorMessage: null,
-        updatedAtIso: now,
-      };
-      await this.upsert(done);
-      return done;
-    }
-
-    if (res.status === 0) {
-      const unsent: HomeworkQueueEntry = {
-        ...latest,
-        operationId,
-        inFlightText: snapshotText,
-        state: "unsent",
-        lastErrorCode: res.code,
-        lastErrorMessage: "Connection interrupted — your answer is kept safely on this device. Retry to confirm receipt.",
-        updatedAtIso: now,
-      };
-      await this.upsert(unsent);
-      return unsent;
-    }
-
-    if (res.status === 409) {
-      const conflict: HomeworkQueueEntry = {
-        ...latest,
-        operationId: null,
-        inFlightText: null,
-        state: "conflict",
-        lastErrorCode: res.code,
-        lastErrorMessage: res.message,
-        updatedAtIso: now,
-      };
-      await this.upsert(conflict);
-      return conflict;
-    }
-
-    const rejected: HomeworkQueueEntry = {
-      ...latest,
-      operationId: null,
-      inFlightText: null,
-      state: "rejected",
-      lastErrorCode: res.code,
-      lastErrorMessage: res.message,
-      updatedAtIso: now,
-    };
-    await this.upsert(rejected);
-    return rejected;
   }
 }
 

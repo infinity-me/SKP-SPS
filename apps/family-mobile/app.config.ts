@@ -10,12 +10,15 @@ const apiBaseUrl = isIsolated
 const config: ExpoConfig = {
   name: isIsolated ? "SKP Family (Isolated)" : isStaging ? "SKP Family (Staging)" : "SKP Family",
   slug: "skp-family-mobile",
-  version: "0.1.2",
+  version: "0.1.3",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
   scheme: isIsolated ? "skpfamilyiso" : "skpfamily",
-  newArchEnabled: true,
+  // Disabled Fabric (New Architecture) on Expo SDK 54 / RN 0.81.5 to eliminate the confirmed
+  // Android live fontScale clipping bug (RN #52895) on BOTH Android 13 & stock API 34 without
+  // capping accessibility scaling, forcing restarts, or discarding active drafts/inputs.
+  newArchEnabled: false,
   splash: {
     image: "./assets/splash-icon.png",
     resizeMode: "contain",
@@ -24,7 +27,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    buildNumber: "3",
+    buildNumber: "4",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSFaceIDUsageDescription: "Optional local convenience unlock only; server roles and MFA remain enforced.",
@@ -35,7 +38,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    versionCode: 3,
+    versionCode: 4,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#183451",

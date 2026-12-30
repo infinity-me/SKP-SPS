@@ -70,6 +70,7 @@ export function AcademicsTab() {
       setQueueMap({});
       return;
     }
+    await homeworkQueue.recoverInFlight();
     const rows = await homeworkQueue.list();
     const map: Record<string, HomeworkQueueEntry> = {};
     const draftSeed: Record<string, string> = {};
@@ -186,7 +187,7 @@ export function AcademicsTab() {
   }
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       {activeMode === "guardian" && !selectedStudentId && (
         <Banner tone="warning" text={tr(locale, "Choose a child first to view attendance, homework and published reports.", "उपस्थिति और रिपोर्ट देखने के लिए पहले बच्चा चुनें।")} />
@@ -206,13 +207,16 @@ export function AcademicsTab() {
       )}
       {learning && (
         <Card>
-          <SectionTitle>{tr(locale, "Assignments & Feedback", "गृहकार्य और प्रतिक्रिया")}</SectionTitle>
+          <View style={uiStyles.row}>
+            <SectionTitle>{tr(locale, "Assignments & Feedback", "गृहकार्य और प्रतिक्रिया")}</SectionTitle>
+            <PrimaryButton testID="family-academics-refresh" tone="ghost" title={tr(locale, "Refresh", "ताज़ा")} onPress={() => void load()} />
+          </View>
           {activeMode === "guardian" && (
             <Text style={uiStyles.muted}>{tr(locale, "Read-only guardian view. Only students submit work.", "अभिभावक के लिए केवल देखने हेतु।")}</Text>
           )}
           {assignments.length === 0 ? (
             <Text style={uiStyles.muted}>{tr(locale, "No published assignments yet.", "कोई प्रकाशित गृहकार्य नहीं है।")}</Text>
-          ) : assignments.map((a) => {
+          ) : assignments.map((a, asgIdx) => {
             const subs = (subsByAsg.get(a.id) ?? []).sort((x, y) => y.revision_no - x.revision_no);
             const qEntry = queueMap[a.id];
             const scopeCheck = caps?.schoolId && effectiveStudentId ? buildHomeworkScopeKey(caps.schoolId, effectiveStudentId, a.id) : null;
@@ -233,7 +237,7 @@ export function AcademicsTab() {
                 {subs.map((sub) => (
                   <View key={sub.id} style={{ backgroundColor: SKP_COLORS.bg, borderRadius: SKP_RADIUS.md, padding: 8, gap: 4 }}>
                     <View style={uiStyles.row}>
-                      <Text testID={`hw-receipt-rev-${sub.revision_no}`} style={[uiStyles.muted, { fontWeight: "700", color: SKP_COLORS.navy }]}>
+                      <Text testID={`hw-receipt-${asgIdx}-rev-${sub.revision_no}`} style={[uiStyles.muted, { fontWeight: "700", color: SKP_COLORS.navy }]}>
                         Rev {sub.revision_no} · {sub.status.toUpperCase()}
                       </Text>
                       <Text style={uiStyles.muted}>{formatIstDate(sub.submitted_at)}</Text>
@@ -264,7 +268,7 @@ export function AcademicsTab() {
                 {activeMode === "student" && a.state === "published" && (
                   <View style={{ gap: 6 }}>
                     <TextInput
-                      testID={`hw-input-${a.id}`}
+                      testID={`hw-input-${asgIdx}`}
                       accessibilityLabel={`Homework answer for ${a.title}`}
                       value={hwTextById[a.id] ?? ""}
                       onChangeText={(t) => handleDraftChange(a.id, t)}
@@ -274,7 +278,7 @@ export function AcademicsTab() {
                     />
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <PrimaryButton
-                        testID={`hw-submit-${a.id}`}
+                        testID={`hw-submit-${asgIdx}`}
                         title={
                           hwBusyId === a.id
                             ? tr(locale, "Submitting...", "जमा हो रहा है...")
@@ -287,6 +291,7 @@ export function AcademicsTab() {
                       />
                       {activeQ?.state === "unsent" && activeQ.inFlightText && (
                         <PrimaryButton
+                          testID={`hw-retry-${asgIdx}`}
                           tone="gold"
                           title={tr(locale, "Retry Pending", "पुनः भेजें")}
                           disabled={hwBusyId === a.id}

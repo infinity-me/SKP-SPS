@@ -1,0 +1,62 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Full Step 5 (Staff reads North, saves private note, then Returns & Releases guidance)
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- tapOn:
+    id: "staff-tab-work"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-refresh"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-hw-refresh"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-sub-0-0-rev-1"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "North"
+# Save PRIVATE draft note (must stay hidden from Family!)
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-feedback-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-feedback-0-0-rev-1"
+- inputText: "Internal draft note N25"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-private-note-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-private-note-0-0-rev-1"
+- extendedWaitUntil:
+    visible: ".*Private review note saved.*"
+    timeout: 20000
+# Return & Release guidance for Pupil A
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-feedback-0-0-rev-1"
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-feedback-0-0-rev-1"
+- eraseText: 40
+- inputText: "Check cardinal direction"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-return-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-return-0-0-rev-1"
+- extendedWaitUntil:
+    visible: ".*feedback released.*"
+    timeout: 20000

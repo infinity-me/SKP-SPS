@@ -1,0 +1,38 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Full Step 1a (Staff Login & Open Native MFA Panel)
+# Separated from 1b so the 30s TOTP code is generated immediately before entry.
+# NEVER captures screenshots of MFA code-entry screen!
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- assertVisible: "SKP Sainik Public School"
+- assertVisible: "ISOLATED BUILD"
+- tapOn:
+    id: "staff-login-email"
+- inputText: ${STAFF_EMAIL}
+- tapOn:
+    id: "staff-login-password"
+- inputText: ${STAFF_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "staff-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "staff-display-name"
+    timeout: 30000
+- assertVisible:
+    id: "staff-mfa-badge"
+- tapOn:
+    id: "staff-tab-more"
+- extendedWaitUntil:
+    visible:
+      id: "staff-mfa-open"
+    timeout: 15000
+- tapOn:
+    id: "staff-mfa-open"
+- extendedWaitUntil:
+    visible:
+      id: "staff-mfa-code"
+    timeout: 15000

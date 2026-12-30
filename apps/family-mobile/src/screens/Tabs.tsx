@@ -80,7 +80,7 @@ export function HomeTab() {
   }, [activeMode, api, selectedStudentId, subjectGen]);
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       {activeMode === "guardian" && childrenList.length === 0 && (
         <EmptyState
@@ -191,7 +191,7 @@ export function TasksTab() {
   }, [activeMode, api, selectedStudentId, subjectGen]);
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       {loading && <LoadingState label={tr(locale, "Loading fees & family tasks...", "शुल्क और कार्य लोड हो रहे हैं...")} />}
       {err && <Banner tone="error" text={err} />}
@@ -275,7 +275,7 @@ export function InboxTab() {
   };
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       <Banner tone="info" text={tr(locale, `External SMS/WhatsApp/push are disabled. Scoped unread: ${unreadCount} (account notices: ${accountUnread}).`, `बाहरी संदेश बंद हैं। अपठित: ${unreadCount} (सामान्य: ${accountUnread})।`)} />
       {activeMode === "guardian" && !selectedStudentId && <Banner tone="warning" text={tr(locale, "Select a child above to read child-specific updates.", "बच्चे से जुड़े संदेश देखने के लिए ऊपर से चयन करें।")} />}
@@ -330,7 +330,7 @@ export function MoreTab() {
   };
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <SubjectHeader />
       {msg && <Banner tone="success" text={msg} />}
       {err && <Banner tone="error" text={err} />}

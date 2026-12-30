@@ -90,7 +90,7 @@ test("v0.1.2 validate-target rejects missing, mixed, hosted-in-isolated, secret 
   assert.equal(rOk.stdout.includes("eyJhbGci"), false);
 });
 
-test("v0.1.2 withSkpAndroidConfig removes fontScale & isolates usesCleartextTraffic", () => {
+test("v0.1.3 withSkpAndroidConfig isolates usesCleartextTraffic & preserves fontScale on Paper (removes only if opted in)", () => {
   const makeManifest = () => ({
     application: [
       {
@@ -107,12 +107,19 @@ test("v0.1.2 withSkpAndroidConfig removes fontScale & isolates usesCleartextTraf
     ],
   });
 
+  // Default (Paper / newArchEnabled: false): keeps fontScale in configChanges so live
+  // changes deliver in-process without destroying MainActivity, keyboard focus, or drafts.
   const iso = withSkpAndroidConfig.applySkpAndroidManifestConfig(makeManifest(), true);
   assert.equal(iso.application[0].$["android:usesCleartextTraffic"], "true");
-  assert.equal(iso.application[0].activity[0].$["android:configChanges"].includes("fontScale"), false);
+  assert.equal(iso.application[0].activity[0].$["android:configChanges"].includes("fontScale"), true);
   assert.equal(iso.application[0].activity[0].$["android:configChanges"].includes("screenSize"), true);
 
+  // Staging/prod strictly disable cleartext transport
   const stg = withSkpAndroidConfig.applySkpAndroidManifestConfig(makeManifest(), false);
   assert.equal(stg.application[0].$["android:usesCleartextTraffic"], "false");
-  assert.equal(stg.application[0].activity[0].$["android:configChanges"].includes("fontScale"), false);
+  assert.equal(stg.application[0].activity[0].$["android:configChanges"].includes("fontScale"), true);
+
+  // Explicit opt-in removeFontScale=true still works cleanly if Fabric is ever re-enabled
+  const noFs = withSkpAndroidConfig.applySkpAndroidManifestConfig(makeManifest(), true, true);
+  assert.equal(noFs.application[0].activity[0].$["android:configChanges"].includes("fontScale"), false);
 });

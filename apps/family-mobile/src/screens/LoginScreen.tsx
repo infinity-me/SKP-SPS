@@ -48,7 +48,7 @@ export function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={uiStyles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView key={fsKey} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
           <Image source={require("../../assets/splash-icon.png")} style={styles.logo} accessibilityLabel="SKP School crest" />
           <Text style={styles.title}>{SCHOOL_IDENTITY_DEFAULT.name}</Text>

@@ -91,9 +91,10 @@ export function WorkTab() {
       setErr(r.message);
       return;
     }
-    setSections(r.data.sections ?? []);
-    if (!secId && r.data.sections?.[0]?.sectionId && !pendingResumeRef.current) {
-      setSectionId(r.data.sections[0].sectionId);
+    const sortedSections = [...(r.data.sections ?? [])].sort((a, b) => a.label.localeCompare(b.label));
+    setSections(sortedSections);
+    if (!secId && sortedSections[0]?.sectionId && !pendingResumeRef.current) {
+      setSectionId(sortedSections[0].sectionId);
       return;
     }
     const serverEntries = r.data.entries ?? [];
@@ -150,7 +151,11 @@ export function WorkTab() {
         body: { action: "open_session", sectionId, sessionDate: activeDate, attendanceMode: "daily" },
       });
       if (!op.ok) {
-        setErr(op.message);
+        setErr(
+          op.status === 0
+            ? tr(locale, "Offline with no previously opened session — open this class once online before saving offline. Your selected marks remain on screen.", "ऑफ़लाइन मोड में बिना खुले सत्र के ड्राफ्ट सहेजा नहीं जा सकता। पहले कक्षा ऑनलाइन खोलें। आपके चयन सुरक्षित हैं।")
+            : op.message
+        );
         return;
       }
       sess = op.data.session;
@@ -179,7 +184,12 @@ export function WorkTab() {
       savedAtIso: new Date().toISOString(),
       expiresAtIso: new Date(Date.now() + 12 * 3600_000).toISOString(),
     };
-    await draftQueue.upsert(draftObj);
+    try {
+      await draftQueue.upsert(draftObj);
+    } catch {
+      setErr(tr(locale, "Could not save draft to device storage. Keep this screen open and retry.", "डिवाइस स्टोरेज में ड्राफ्ट सहेजा नहीं जा सका।"));
+      return;
+    }
     const synced = await draftQueue.syncDraft(api, opId);
     await loadDrafts();
     if (synced?.state === "committed") {
@@ -315,7 +325,7 @@ export function WorkTab() {
   };
 
   return (
-    <ScrollView key={fsKey} style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
       <StaffHeader />
       {err && <Banner tone="error" text={err} />}
       {msg && <Banner tone="success" text={msg} />}
@@ -371,7 +381,7 @@ export function WorkTab() {
       {savedDrafts.length > 0 && (
         <Card>
           <SectionTitle>{tr(locale, "Local Draft Queue", "स्थानीय ड्राफ्ट कतार")}</SectionTitle>
-          {savedDrafts.map((d) => {
+          {savedDrafts.map((d, draftIdx) => {
             const diffs = d.state === "conflict" && d.conflictDetail?.serverEntries
               ? diffAttendanceDraftConflict(d.entries, d.conflictDetail.serverEntries)
               : [];
@@ -392,12 +402,12 @@ export function WorkTab() {
                 )}
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                   {d.state !== "committed" && (
-                    <PrimaryButton tone="ghost" title={tr(locale, "Resume", "खोलें")} onPress={() => resumeDraft(d)} />
+                    <PrimaryButton testID={`staff-draft-resume-${draftIdx}`} tone="ghost" title={tr(locale, "Resume", "खोलें")} onPress={() => resumeDraft(d)} />
                   )}
                   {(d.state === "unsent" || d.state === "draft") && (
-                    <PrimaryButton title={tr(locale, "Retry Sync", "पुनः सिंक करें")} onPress={() => void retryDraft(d)} />
+                    <PrimaryButton testID={`staff-draft-retry-${draftIdx}`} title={tr(locale, "Retry Sync", "पुनः सिंक करें")} onPress={() => void retryDraft(d)} />
                   )}
-                  <PrimaryButton tone="danger" title={tr(locale, "Discard", "हटाएँ")} onPress={() => void discardDraft(d.operationId)} />
+                  <PrimaryButton testID={`staff-draft-discard-${draftIdx}`} tone="danger" title={tr(locale, "Discard", "हटाएँ")} onPress={() => void discardDraft(d.operationId)} />
                 </View>
               </View>
             );

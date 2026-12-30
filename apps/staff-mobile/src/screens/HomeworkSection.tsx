@@ -73,7 +73,10 @@ export function HomeworkSection() {
     if (!r.ok) {
       setErr(r.message);
     } else {
-      setOptions(r.data.teachingOptions ?? []);
+      const sortedOpts = [...(r.data.teachingOptions ?? [])].sort((a, b) =>
+        `${a.sectionLabel} · ${a.subjectName}`.localeCompare(`${b.sectionLabel} · ${b.subjectName}`)
+      );
+      setOptions(sortedOpts);
       setAssignments(r.data.assignments ?? []);
       setSubmissions(r.data.submissions ?? []);
     }
@@ -256,7 +259,7 @@ export function HomeworkSection() {
 
       {assignments.length === 0 && !loading ? (
         <Text style={uiStyles.muted}>{tr(locale, "No homework assigned to your classes yet.", "अभी आपकी कक्षाओं के लिए कोई गृहकार्य नहीं है।")}</Text>
-      ) : assignments.map((a) => {
+      ) : assignments.map((a, asgIdx) => {
         const subs = (subsByAsg.get(a.id) ?? []).sort((x, y) => y.revision_no - x.revision_no);
         return (
           <View key={a.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
@@ -271,31 +274,31 @@ export function HomeworkSection() {
             {a.state === "draft" && (
               <PrimaryButton tone="gold" disabled={busy} title={tr(locale, "Publish now", "अभी प्रकाशित करें")} onPress={() => void setAssignmentState(a.id, "published")} />
             )}
-            {subs.map((sub) => (
+            {subs.map((sub, subIdx) => (
               <View key={sub.id} style={{ backgroundColor: SKP_COLORS.bg, borderRadius: SKP_RADIUS.md, padding: 10, gap: 6 }}>
                 <View style={uiStyles.row}>
                   <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>
-                    {sub.students?.full_name || "Student"} · Rev {sub.revision_no}
+                    {sub.students?.full_name || "Student"} ({sub.students?.admission_no || "—"}) · Rev {sub.revision_no}
                   </Text>
                   <Badge label={sub.status} state={sub.status} />
                 </View>
                 <Text style={uiStyles.muted}>{formatIstDate(sub.submitted_at)}{sub.file_name ? ` · File: ${sub.file_name}` : ""}</Text>
-                {sub.text_body && <Text testID={`staff-hw-sub-body-${sub.revision_no}`} style={uiStyles.body}>{sub.text_body}</Text>}
+                {sub.text_body && <Text testID={`staff-hw-sub-${asgIdx}-${subIdx}-rev-${sub.revision_no}`} style={uiStyles.body}>{sub.text_body}</Text>}
                 {sub.feedback_released_at ? (
                   <Text style={uiStyles.muted}>{tr(locale, "Released feedback:", "जारी प्रतिक्रिया:")} {sub.feedback}</Text>
                 ) : sub.feedback ? (
                   <Text style={uiStyles.muted}>{tr(locale, "Private draft note (hidden from family):", "निजी नोट:")} {sub.feedback}</Text>
                 ) : null}
                 <TextInput
-                  testID={`staff-hw-feedback-${sub.revision_no}`}
-                  accessibilityLabel={`Feedback for revision ${sub.revision_no}`}
+                  testID={`staff-hw-feedback-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
+                  accessibilityLabel={`Feedback for ${sub.students?.full_name || "student"} revision ${sub.revision_no}`}
                   value={feedbackById[sub.id] ?? ""}
                   onChangeText={(t) => setFeedbackById((p) => ({ ...p, [sub.id]: t }))}
                   placeholder={tr(locale, "Write feedback for student...", "छात्र के लिए प्रतिक्रिया लिखें...")}
                   style={{ minHeight: 42, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 10, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
                 />
                 <TextInput
-                  accessibilityLabel={`Optional score for revision ${sub.revision_no}`}
+                  accessibilityLabel={`Optional score for ${sub.students?.full_name || "student"} revision ${sub.revision_no}`}
                   value={scoreById[sub.id] ?? ""}
                   onChangeText={(t) => setScoreById((p) => ({ ...p, [sub.id]: t }))}
                   keyboardType="numeric"
@@ -304,25 +307,28 @@ export function HomeworkSection() {
                 />
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                   <PrimaryButton
-                    testID={`staff-hw-return-${sub.revision_no}`}
+                    testID={`staff-hw-return-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
                     tone="danger"
                     disabled={busy}
                     title={tr(locale, "Return & Release", "वापस भेजें")}
                     onPress={() => void reviewSub(sub, "returned", true)}
                   />
                   <PrimaryButton
-                    testID={`staff-hw-review-release-${sub.revision_no}`}
+                    testID={`staff-hw-review-release-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
                     tone="success"
                     disabled={busy}
                     title={tr(locale, "Review & Release", "स्वीकृत व जारी")}
                     onPress={() => void reviewSub(sub, "reviewed", true)}
                   />
-                  <PrimaryButton
-                    tone="ghost"
-                    disabled={busy}
-                    title={tr(locale, "Save Private Note", "निजी नोट")}
-                    onPress={() => void reviewSub(sub, "reviewed", false)}
-                  />
+                  {!sub.feedback_released_at && (
+                    <PrimaryButton
+                      testID={`staff-hw-private-note-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
+                      tone="ghost"
+                      disabled={busy}
+                      title={tr(locale, "Save Private Note", "निजी नोट")}
+                      onPress={() => void reviewSub(sub, "reviewed", false)}
+                    />
+                  )}
                 </View>
               </View>
             ))}

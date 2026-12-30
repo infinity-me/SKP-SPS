@@ -1,4 +1,4 @@
-name: Mobile Native (Expo SDK 54 — v0.1.2 Isolated Android APKs, Maestro N25 & iOS Simulator)
+name: Mobile Native (Expo SDK 54 — v0.1.3 Isolated Android APKs, Full N25 & Live Font Scale)
 
 on:
   push:
@@ -128,7 +128,7 @@ jobs:
           curl -i http://127.0.0.1:3000/api/v1/health || true
           cat /tmp/next-n25.log || true
           exit 1
-      - name: Prebuild & assemble isolated v0.1.2 (versionCode 3) APKs + manifest/permission audit
+      - name: Prebuild & assemble isolated v0.1.3 (versionCode 4) APKs + manifest/permission audit
         run: |
           export EXPO_PUBLIC_APP_ENV=isolated
           export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:3000
@@ -141,19 +141,19 @@ jobs:
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building ISOLATED $APP (v0.1.2 / versionCode 3) ==="
+            echo "=== Building ISOLATED $APP (v0.1.3 / versionCode 4 / Paper) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
             MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
-            if grep -q 'fontScale' "$MANIFEST"; then
-              echo "ERROR: fontScale still present in MainActivity configChanges in $MANIFEST!"
-              exit 1
-            fi
             if ! grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
               echo "ERROR: Isolated build expected android:usesCleartextTraffic=true in $MANIFEST!"
               exit 1
             fi
+            if ! grep -q 'fontScale' "$MANIFEST"; then
+              echo "ERROR: Expected fontScale in MainActivity configChanges on Paper renderer in $MANIFEST!"
+              exit 1
+            fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.2.apk"
+            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.3.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -190,11 +190,11 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           script: bash tools/mobile/run-ci-n25-android.sh
-      - name: Upload isolated v0.1.2 Android APKs & sanitized screenshots
+      - name: Upload isolated v0.1.3 Android APKs & sanitized screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-isolated-v0.1.2
+          name: skp-android-isolated-v0.1.3
           path: |
             artifacts/android-isolated/*.apk
             artifacts/android-isolated/SHA256SUMS.txt

@@ -297,3 +297,67 @@ test("v0.1.2: validateResumeDraft rejects wrong actor/school/corrupt drafts; Fin
   const k4 = await fos.getOrCreate({ schoolId: "sch-1", sessionId: "sess-1", expectedVersion: 1, rosterRevision: "a".repeat(64), entries: [{ enrolmentId: "e1", status: "present" }, { enrolmentId: "e2", status: "present" }] });
   assert.notEqual(k4, k3);
 });
+
+test("v0.1.3: HomeworkSubmissionQueue recovers orphaned in_flight, deduplicates double-taps & serialises rapid multi-assignment edits", async () => {
+  const store = new MemoryKeyValueStore();
+  const session = new SkpMobileSession({ appKind: "family", store, supabaseUrl: "http://127.0.0.1:54321", supabaseAnonKey: "anon-key" });
+  await session.save({ accessToken: "mock.tok", refreshToken: "mock.ref", expiresAt: Math.floor(Date.now() / 1000) + 3600, userId: "stu-u2", email: "s@test.local" });
+  const api = new SkpApiClient({ baseUrl: "http://127.0.0.1:3000", appVersion: "0.1.3", session });
+  const hq = new HomeworkSubmissionQueue(store, "stu-prof-2");
+
+  // 1. Seed an orphaned in_flight entry simulating app force-stop after submit started
+  await hq.upsert({
+    scopeKey: "sch-1::stu-1::asg-crash",
+    schoolId: "sch-1",
+    studentId: "stu-1",
+    assignmentId: "asg-crash",
+    operationId: "hwop-crash-keep-me",
+    draftText: "North",
+    inFlightText: "North",
+    state: "in_flight",
+    lastConfirmedSubmissionId: null,
+    lastConfirmedRevisionNo: null,
+    lastConfirmedAtIso: null,
+    replayed: false,
+    attemptCount: 1,
+    lastErrorCode: null,
+    lastErrorMessage: null,
+    updatedAtIso: new Date().toISOString(),
+  });
+  assert.equal(await hq.recoverInFlight(), 1);
+  const rec = await hq.get("sch-1", "stu-1", "asg-crash");
+  assert.equal(rec?.state, "unsent");
+  assert.equal(rec?.operationId, "hwop-crash-keep-me");
+  assert.equal(rec?.inFlightText, "North");
+
+  // 2. Rapid concurrent edits across two distinct assignments must never clobber either entry
+  await Promise.all([
+    hq.saveDraft({ schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-A", text: "उत्तर एक" }),
+    hq.saveDraft({ schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-B", text: "उत्तर दो" }),
+    hq.saveDraft({ schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-A", text: "उत्तर एक संपादित" }),
+  ]);
+  const a = await hq.get("sch-1", "stu-1", "asg-A");
+  const b = await hq.get("sch-1", "stu-1", "asg-B");
+  assert.equal(a?.draftText, "उत्तर एक संपादित");
+  assert.equal(b?.draftText, "उत्तर दो");
+
+  // 3. Double-tap submit while in flight produces exactly 1 network POST
+  let postCount = 0;
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      postCount += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return new Response(JSON.stringify({ success: true, replayed: false, submission: { id: "s1", revision_no: 1 } }), { status: 201 });
+    };
+    const [tap1, tap2] = await Promise.all([
+      hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-dt", text: "North" }),
+      hq.submit(api, { schoolId: "sch-1", studentId: "stu-1", assignmentId: "asg-dt", text: "North" }),
+    ]);
+    assert.equal(postCount, 1);
+    assert.equal(tap1.lastConfirmedRevisionNo, 1);
+    assert.equal(tap2.lastConfirmedRevisionNo, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
