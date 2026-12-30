@@ -133,8 +133,12 @@ const stuUser = await mkUser(schoolId, ["student"], "P84 Student Zeroes", { inte
 await addId(schoolId, stuUser.profileId, "student", stuReg, "student_admission_no", false);
 const { data: stuRow } = await admin.from("students").insert({ school_id: schoolId, profile_id: stuUser.profileId, admission_no: stuReg, full_name: "P84 Student Zeroes", status: "active" }).select("id").single();
 
-const tchUser = await mkUser(schoolId, ["teacher"], "P84 Teacher", { enrollMfa: true });
+const tchUser = await mkUser(schoolId, ["teacher"], "P84 Teacher", { enrollMfa: false });
 await addId(schoolId, tchUser.profileId, "staff", tchId, "employee_no", false);
+
+const acctId = `ACC-${tag}`;
+const acctUser = await mkUser(schoolId, ["accountant"], "P84 Accountant MFA", { enrollMfa: true });
+await addId(schoolId, acctUser.profileId, "staff", acctId, "employee_no", false);
 
 const libUser = await mkUser(schoolId, ["librarian"], "P84 Non-Teaching Librarian");
 await addId(schoolId, libUser.profileId, "staff", libId, "employee_no", false);
@@ -236,7 +240,7 @@ const gEmailStu = await fetch(`${APP_URL}/api/v1/auth/login`, {
 assert.equal(gEmailStu.status, 403);
 pass("S1A guardian isolation from student ID & student email");
 
-// 5. Valid Staff Teacher ID + MFA required (AAL1 -> AAL2) + Non-teaching librarian gets NO teaching role!
+// 5. Valid Staff Teacher ID (classroom teacher, privileged MFA accountant, non-teaching librarian!)
 const tLogin = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -245,8 +249,19 @@ const tLogin = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
 const tJson = await tLogin.json();
 assert.equal(tLogin.status, 200);
 assert.equal(tJson.entryMode, "teacher_id");
-assert.equal(tJson.mfa.mfaRequired, true);
-assert.equal(tJson.mfa.satisfied, false);
+assert.deepEqual(tJson.activeRoles, ["teacher"]);
+assert.equal(tJson.mfa.mfaRequired, false);
+
+const aStfLogin = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ category: "staff", identifier: acctId, password: acctUser.password, transport: "bearer" }),
+});
+const aStfJson = await aStfLogin.json();
+assert.equal(aStfLogin.status, 200);
+assert.equal(aStfJson.entryMode, "teacher_id");
+assert.equal(aStfJson.mfa.mfaRequired, true);
+assert.equal(aStfJson.mfa.satisfied, false);
 
 const libLogin = await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {
   method: "POST",
@@ -257,7 +272,7 @@ const libJson = await libLogin.json();
 assert.equal(libLogin.status, 200);
 assert.deepEqual(libJson.activeRoles, ["librarian"]);
 assert.equal(libJson.activeRoles.includes("teacher"), false);
-pass("S1A staff Teacher ID + MFA intact + non-teaching role isolation");
+pass("S1A staff Teacher ID + privileged MFA enforced (accountant) + non-teaching role isolation");
 
 // 6. Multi-role isolation (Student ID vs Guardian Email vs Teacher ID on SAME auth account!)
 const mStu = await (await fetch(`${APP_URL}/api/v1/auth/school-id-login`, {

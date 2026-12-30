@@ -193,6 +193,7 @@ restore_device() {
     else
       adb_t shell settings put system font_scale "$ORIG_FS" >/dev/null 2>&1 || true
     fi
+    sleep 1
     local NOW_FS
     if NOW_FS="$(adb_t shell settings get system font_scale 2>/dev/null | tr -d '\r')" && [ "$NOW_FS" = "$ORIG_FS" ]; then
       echo "FONT_SCALE_RESTORED=${NOW_FS:-<empty>} (expected=${ORIG_FS:-<empty>})"

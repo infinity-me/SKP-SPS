@@ -10,9 +10,16 @@ appId: in.skpsps.family.isolated
     timeout: 15000
 - tapOn:
     id: "family-entry-guardian"
+- waitForAnimationToEnd
 - tapOn:
     id: "family-login-email"
 - inputText: ${GUARDIAN_EMAIL}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "family-login-password"
+    direction: DOWN
+    timeout: 15000
 - tapOn:
     id: "family-login-password"
 - inputText: ${GUARDIAN_PASSWORD}
