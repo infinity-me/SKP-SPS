@@ -1,0 +1,40 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Step 5a: Staff opens North (Rev 1) & saves PRIVATE draft note (must stay hidden from Family!)
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- tapOn:
+    id: "staff-tab-work"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-refresh"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-hw-refresh"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-sub-0-0-rev-1"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "North"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-feedback-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-feedback-0-0-rev-1"
+- inputText: "Internal draft note N25"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-private-note-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-private-note-0-0-rev-1"
+- extendedWaitUntil:
+    visible: ".*Private review note saved.*"
+    timeout: 20000

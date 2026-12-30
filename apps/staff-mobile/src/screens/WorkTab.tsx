@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getIstTodayIso, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
+import { getIstTodayIso, tr } from "@skp/design";
 import {
   diffAttendanceDraftConflict,
   type AttendanceStatus,
@@ -9,7 +9,7 @@ import {
   validateResumeDraft,
 } from "@skp/mobile-core";
 import { useStaff } from "../context/StaffContext";
-import { Badge, Banner, Card, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
+import { Badge, Banner, Card, PrimaryButton, SectionTitle, SkpTextInput, uiStyles } from "../components/Ui";
 import { StaffHeader } from "./StaffHeader";
 import { HomeworkSection } from "./HomeworkSection";
 
@@ -39,7 +39,6 @@ interface LibraryActiveLoan {
  */
 export function WorkTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, caps, hasPerm, api, draftQueue, finaliseOpStore } = useStaff();
   const [sections, setSections] = useState<Array<{ sectionId: string; label: string }>>([]);
   const [sectionId, setSectionId] = useState("");
@@ -420,11 +419,12 @@ export function WorkTab() {
       {(hasPerm("library.circulate") || hasPerm("library.read")) && caps?.featureFlags.library_enabled && (
         <Card>
           <SectionTitle>{tr(locale, "Library Barcode Lookup", "पुस्तकालय बारकोड खोज")}</SectionTitle>
-          <TextInput
+          <SkpTextInput
+            testID="staff-lib-barcode"
+            accessibilityLabel="Library barcode or accession number"
             value={manualBarcode}
             onChangeText={setManualBarcode}
-            placeholder="000901 (preserves leading zeros)"
-            style={{ minHeight: 44, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
+            placeholder="000901"
           />
           <PrimaryButton title={tr(locale, "Lookup copy", "पुस्तक खोजें")} onPress={() => void lookupBarcode()} />
           {libMsg && <Banner tone="info" text={libMsg} />}

@@ -103,11 +103,15 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     }
     const d = res.data;
     const sRoles: string[] = Array.isArray(d.staffRoles) ? d.staffRoles : [];
+    const roleKey = d.profile?.id ? `skp_stf_role_${d.profile.id}` : null;
+    const savedRole = roleKey ? await secureStoreAdapter.getItem(roleKey) : null;
     const resolvedRole = typeof d.selectedRoleCode === "string" && sRoles.includes(d.selectedRoleCode)
       ? d.selectedRoleCode
-      : sRoles.length === 1
-        ? sRoles[0]
-        : null;
+      : savedRole && sRoles.includes(savedRole)
+        ? savedRole
+        : sRoles.length === 1
+          ? sRoles[0]
+          : null;
     setCaps({
       schoolId: d.schoolId ?? null,
       schoolName: d.school?.schoolName || SCHOOL_IDENTITY_DEFAULT.name,
@@ -133,8 +137,11 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveRole = useCallback((role: string) => {
     setActiveRoleState(role);
+    if (caps?.profileId) {
+      void secureStoreAdapter.setItem(`skp_stf_role_${caps.profileId}`, role).catch(() => undefined);
+    }
     void refreshIdentity(role);
-  }, [refreshIdentity]);
+  }, [caps?.profileId, refreshIdentity]);
 
   const signIn = useCallback(
     async (email: string, password: string) => {
@@ -153,12 +160,13 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     reqGenRef.current += 1;
     await draftQueue?.clearAll();
     await finaliseOpStore?.clearAll();
+    if (caps?.profileId) await secureStoreAdapter.deleteItem(`skp_stf_role_${caps.profileId}`);
     const out = await session.signOut(scope);
     setSignedIn(false);
     setCaps(null);
     setActiveRoleState(null);
     return { serverRevoked: out.serverRevoked };
-  }, [draftQueue, finaliseOpStore, session]);
+  }, [caps?.profileId, draftQueue, finaliseOpStore, session]);
 
   const hasPerm = useCallback(
     (perm: string) => Boolean(caps?.permissions.includes(perm)),

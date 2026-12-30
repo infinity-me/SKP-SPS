@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { formatInrFromPaise, formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
+import { formatInrFromPaise, formatIstDate, tr } from "@skp/design";
 import { useStaff } from "../context/StaffContext";
-import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
+import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, SkpTextInput, uiStyles } from "../components/Ui";
 import { StaffHeader } from "./StaffHeader";
 
 export { WorkTab } from "./WorkTab";
@@ -111,14 +111,13 @@ function NativeMfaCard() {
           )}
           {activeFactorId ? (
             <>
-              <TextInput
+              <SkpTextInput
                 testID="staff-mfa-code"
                 accessibilityLabel="6-digit authenticator code"
                 value={code}
                 onChangeText={(t) => setCode(t.replace(/\D/g, "").slice(0, 6))}
                 keyboardType="number-pad"
                 placeholder="123456"
-                style={{ minHeight: 44, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
               />
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <PrimaryButton testID="staff-mfa-submit" disabled={busy || code.length !== 6} title={tr(locale, "Verify 6-digit code", "कोड सत्यापित करें")} onPress={() => void submitVerify()} />
@@ -136,7 +135,6 @@ function NativeMfaCard() {
 
 export function TodayTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, caps, hasPerm, api } = useStaff();
   const [mgmt, setMgmt] = useState<MgmtAcademicsResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -193,7 +191,6 @@ export function TodayTab() {
 
 export function ScheduleTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, api } = useStaff();
   const [sections, setSections] = useState<Array<{ sectionId: string; label: string; isSubstitute?: boolean }>>([]);
   const [loading, setLoading] = useState(true);
@@ -230,7 +227,6 @@ export function ScheduleTab() {
 
 export function InboxTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, api } = useStaff();
   const [items, setItems] = useState<InboxMsgItem[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -275,7 +271,6 @@ export function InboxTab() {
 
 export function MoreTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, toggleLocale, caps, activeRole, setActiveRole, hasPerm, signOut, api } = useStaff();
   const [slips, setSlips] = useState<PayslipRow[]>([]);
   const [slipState, setSlipState] = useState<"idle" | "disabled" | "denied" | "error" | "ok">("idle");

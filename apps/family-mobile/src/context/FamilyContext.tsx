@@ -151,16 +151,25 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     setLastRefreshIso(new Date().toISOString());
 
     // Select mode strictly from server-verified grants — never trust client guesses.
+    const uiKey = d.profile?.id ? `skp_fam_ui_${d.profile.id}` : null;
+    const savedUiRaw = uiKey ? await secureStoreAdapter.getItem(uiKey) : null;
+    let savedUi: { mode?: string; studentId?: string | null } | null = null;
+    if (savedUiRaw) {
+      try { savedUi = JSON.parse(savedUiRaw); } catch { savedUi = null; }
+    }
+
     setActiveModeState((prev) => {
       if (prev && fModes.includes(prev)) return prev;
+      if (savedUi?.mode && fModes.includes(savedUi.mode)) return savedUi.mode as "student" | "guardian";
       if (fModes.length === 1) return fModes[0] as "student" | "guardian";
       if (fModes.includes("guardian") && items.length > 0 && !fModes.includes("student")) return "guardian";
       return null;
     });
 
-    // Preserve valid selected child; clear immediately if revoked; NEVER silently fall back to sibling[0] for multi-child!
+    // Preserve valid selected child (incl. across fontScale Activity recreation); clear immediately if revoked; NEVER fall back to sibling[0]!
     setSelectedStudentId((prev) => {
       if (prev && items.some((c) => c.studentId === prev)) return prev;
+      if (savedUi?.studentId && items.some((c) => c.studentId === savedUi!.studentId)) return savedUi.studentId;
       if (items.length === 1 && !fModes.includes("student")) return items[0].studentId;
       return null;
     });
@@ -176,10 +185,14 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     (mode: "student" | "guardian") => {
       cache.clearAll();
       setSubjectGen(cache.nextGeneration());
-      setSelectedStudentId(mode === "guardian" && childrenList.length === 1 ? childrenList[0].studentId : null);
+      const nextChild = mode === "guardian" && childrenList.length === 1 ? childrenList[0].studentId : null;
+      setSelectedStudentId(nextChild);
       setActiveModeState(mode);
+      if (caps?.profileId) {
+        void secureStoreAdapter.setItem(`skp_fam_ui_${caps.profileId}`, JSON.stringify({ mode, studentId: nextChild })).catch(() => undefined);
+      }
     },
-    [cache, childrenList]
+    [cache, caps?.profileId, childrenList]
   );
 
   const selectStudent = useCallback(
@@ -188,8 +201,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
       cache.clearAll();
       setSubjectGen(cache.nextGeneration());
       setSelectedStudentId(studentId);
+      if (caps?.profileId) {
+        void secureStoreAdapter.setItem(`skp_fam_ui_${caps.profileId}`, JSON.stringify({ mode: activeMode || "guardian", studentId })).catch(() => undefined);
+      }
     },
-    [cache]
+    [activeMode, cache, caps?.profileId]
   );
 
   const signIn = useCallback(
@@ -207,10 +223,11 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async (scope: "local" | "global" = "local") => {
     await homeworkQueue?.clearAll();
+    if (caps?.profileId) await secureStoreAdapter.deleteItem(`skp_fam_ui_${caps.profileId}`);
     const out = await session.signOut(scope);
     resetProtectedState();
     return { serverRevoked: out.serverRevoked };
-  }, [homeworkQueue, resetProtectedState, session]);
+  }, [caps?.profileId, homeworkQueue, resetProtectedState, session]);
 
   const clearLocalCache = useCallback(() => {
     cache.clearAll();

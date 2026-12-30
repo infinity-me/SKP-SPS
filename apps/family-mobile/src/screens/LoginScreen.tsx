@@ -1,13 +1,14 @@
 import React, { useState } from "react";
-import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { SCHOOL_IDENTITY_DEFAULT, SKP_COLORS, SKP_RADIUS, SKP_SPACING, tr } from "@skp/design";
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SCHOOL_IDENTITY_DEFAULT, SKP_COLORS, SKP_SPACING, tr } from "@skp/design";
 import { APP_CONFIG } from "../config";
 import { useFamily } from "../context/FamilyContext";
-import { Badge, Banner, Card, PrimaryButton, uiStyles, useFontScaleKey } from "../components/Ui";
+import { Badge, Banner, Card, PrimaryButton, SkpTextInput, uiStyles } from "../components/Ui";
 
 export function LoginScreen() {
+  const insets = useSafeAreaInsets();
   const { locale, toggleLocale, signIn, authError } = useFamily();
-  const fsKey = useFontScaleKey();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,7 +49,13 @@ export function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={uiStyles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: Math.max(insets.top, 12) + 12, paddingBottom: Math.max(insets.bottom, 24) + 24 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.hero}>
           <Image source={require("../../assets/splash-icon.png")} style={styles.logo} accessibilityLabel="SKP School crest" />
           <Text style={styles.title}>{SCHOOL_IDENTITY_DEFAULT.name}</Text>
@@ -77,7 +84,7 @@ export function LoginScreen() {
           {(err || authError) && <Banner tone="error" text={err || authError || ""} />}
 
           <Text style={styles.label}>{tr(locale, "Email", "ईमेल")}</Text>
-          <TextInput
+          <SkpTextInput
             testID="family-login-email"
             accessibilityLabel={tr(locale, "Email address", "ईमेल पता")}
             autoCapitalize="none"
@@ -87,10 +94,9 @@ export function LoginScreen() {
             value={email}
             onChangeText={setEmail}
             placeholder="name@example.com"
-            style={styles.input}
           />
           <Text style={styles.label}>{tr(locale, "Password", "पासवर्ड")}</Text>
-          <TextInput
+          <SkpTextInput
             testID="family-login-password"
             accessibilityLabel={tr(locale, "Password", "पासवर्ड")}
             autoCapitalize="none"
@@ -99,8 +105,7 @@ export function LoginScreen() {
             autoComplete="password"
             value={password}
             onChangeText={setPassword}
-            placeholder="••••••••"
-            style={styles.input}
+            placeholder="Enter password"
           />
           <PrimaryButton
             testID="family-login-submit"
@@ -119,14 +124,22 @@ export function LoginScreen() {
 
         <Card>
           <Text style={uiStyles.h2}>{tr(locale, "Public School Help", "सार्वजनिक सहायता")}</Text>
-          <TextInput
+          <Text style={uiStyles.muted}>
+            {tr(
+              locale,
+              "Ask about the school address, timings, admissions, or holidays.",
+              "विद्यालय का पता, समय, प्रवेश या अवकाश से जुड़ा प्रश्न पूछें।"
+            )}
+          </Text>
+          <SkpTextInput
+            testID="family-help-input"
             accessibilityLabel={tr(locale, "Ask a school question", "विद्यालय से जुड़ा प्रश्न पूछें")}
+            multiline
             value={helpQ}
             onChangeText={setHelpQ}
-            placeholder={tr(locale, "Ask about school address, timings, admissions...", "पता, समय या प्रवेश के बारे में पूछें...")}
-            style={styles.input}
+            placeholder={tr(locale, "Type your question...", "अपना प्रश्न लिखें...")}
           />
-          <PrimaryButton tone="gold" title={tr(locale, "Ask help desk", "पूछें")} onPress={() => void askPublicBot()} />
+          <PrimaryButton testID="family-help-submit" tone="gold" title={tr(locale, "Ask help desk", "पूछें")} onPress={() => void askPublicBot()} />
           {helpAnswer && <Banner tone="info" text={helpAnswer} />}
         </Card>
       </ScrollView>
@@ -135,20 +148,10 @@ export function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: SKP_SPACING.lg, gap: SKP_SPACING.lg, paddingBottom: 40 },
-  hero: { alignItems: "center", paddingTop: 20, gap: 6 },
+  container: { padding: SKP_SPACING.lg, gap: SKP_SPACING.lg },
+  hero: { alignItems: "center", paddingTop: 12, gap: 6 },
   logo: { width: 88, height: 88, borderRadius: 44 },
   title: { fontSize: 22, fontWeight: "800", color: SKP_COLORS.navy, textAlign: "center" },
   subtitle: { fontSize: 14, color: SKP_COLORS.muted, textAlign: "center" },
   label: { fontSize: 13, fontWeight: "600", color: SKP_COLORS.navy, marginTop: 4 },
-  input: {
-    minHeight: SKP_SPACING.touchMin,
-    borderWidth: 1,
-    borderColor: SKP_COLORS.border,
-    borderRadius: SKP_RADIUS.md,
-    paddingHorizontal: 12,
-    fontSize: 15,
-    backgroundColor: "#FFFFFF",
-    color: SKP_COLORS.ink,
-  },
 });

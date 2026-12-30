@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
 import { buildHomeworkScopeKey, type HomeworkQueueEntry } from "@skp/mobile-core";
 import { useFamily } from "../context/FamilyContext";
-import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, uiStyles, useFontScaleKey } from "../components/Ui";
+import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, SkpTextInput, uiStyles } from "../components/Ui";
 import { SubjectHeader } from "./SubjectHeader";
 
 interface FamilyAssignment {
@@ -51,7 +51,6 @@ interface LearningPayload {
 
 export function AcademicsTab() {
   const insets = useSafeAreaInsets();
-  const fsKey = useFontScaleKey();
   const { locale, caps, activeMode, selectedStudentId, api, homeworkQueue, subjectGen } = useFamily();
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [learning, setLearning] = useState<LearningPayload | null>(null);
@@ -267,14 +266,13 @@ export function AcademicsTab() {
 
                 {activeMode === "student" && a.state === "published" && (
                   <View style={{ gap: 6 }}>
-                    <TextInput
+                    <SkpTextInput
                       testID={`hw-input-${asgIdx}`}
                       accessibilityLabel={`Homework answer for ${a.title}`}
                       value={hwTextById[a.id] ?? ""}
                       onChangeText={(t) => handleDraftChange(a.id, t)}
                       placeholder={subs.length > 0 ? tr(locale, "Write revised answer...", "संशोधित उत्तर लिखें...") : tr(locale, "Type your answer...", "अपना उत्तर लिखें...")}
                       multiline
-                      style={{ minHeight: 48, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
                     />
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <PrimaryButton

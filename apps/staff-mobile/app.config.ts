@@ -10,14 +10,14 @@ const apiBaseUrl = isIsolated
 const config: ExpoConfig = {
   name: isIsolated ? "SKP Staff (Isolated)" : isStaging ? "SKP Staff (Staging)" : "SKP Staff",
   slug: "skp-staff-mobile",
-  version: "0.1.3",
+  version: "0.1.4",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
   scheme: isIsolated ? "skpstaffiso" : "skpstaff",
-  // Disabled Fabric (New Architecture) on Expo SDK 54 / RN 0.81.5 to eliminate the confirmed
-  // Android live fontScale clipping bug (RN #52895) on BOTH Android 13 & stock API 34 without
-  // capping accessibility scaling, forcing restarts, or discarding active drafts/inputs.
+  // Paper (newArchEnabled: false) + removeFontScale:true lets Android cleanly recreate MainActivity
+  // on live font_scale changes (1.0->1.3->1.5->1.0) so ALL mounted text genuinely enlarges without
+  // RN #52895 Fabric clipping. Session, drafts & activeRole survive via SecureStore.
   newArchEnabled: false,
   splash: {
     image: "./assets/splash-icon.png",
@@ -27,7 +27,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    buildNumber: "4",
+    buildNumber: "5",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: "Used only when scanning library barcodes; manual barcode entry is always available.",
@@ -38,7 +38,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    versionCode: 4,
+    versionCode: 5,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#102338",
@@ -65,7 +65,7 @@ const config: ExpoConfig = {
         fonts: ["./assets/fonts/NotoSansDevanagari-Regular.ttf"],
       },
     ],
-    ["../../tools/mobile/withSkpAndroidConfig.js", { appEnv }],
+    ["../../tools/mobile/withSkpAndroidConfig.js", { appEnv, removeFontScale: true }],
   ],
   extra: {
     appKind: "staff",

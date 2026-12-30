@@ -1,0 +1,66 @@
+appId: in.skpsps.family.isolated
+---
+# SKP School OS 2.0 — N25 Step 7: Guardian signs back in to SAME Family APK -> confirms final comment on A, hidden on B
+- launchApp:
+    appId: in.skpsps.family.isolated
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000
+- tapOn:
+    id: "family-login-email"
+- inputText: ${GUARDIAN_EMAIL}
+- tapOn:
+    id: "family-login-password"
+- inputText: ${GUARDIAN_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "family-child-chip-0"
+    timeout: 30000
+- tapOn:
+    id: "family-child-chip-0"
+- extendedWaitUntil:
+    visible: "₹650"
+    timeout: 20000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: ".*Correct final answer.*"
+    timeout: 20000
+- assertNotVisible: ".*Internal draft note N25.*"
+- tapOn:
+    id: "family-tab-home"
+- extendedWaitUntil:
+    visible:
+      id: "family-child-chip-1"
+    timeout: 15000
+- tapOn:
+    id: "family-child-chip-1"
+- extendedWaitUntil:
+    visible: "Unavailable / Restricted"
+    timeout: 20000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: "Assignments & Feedback"
+    timeout: 20000
+- assertNotVisible: ".*Correct final answer.*"
+- assertNotVisible: "Compass N25"
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-login-submit"
+    timeout: 15000

@@ -1,6 +1,6 @@
 appId: in.skpsps.family.isolated
 ---
-# SKP School OS 2.0 — N25 Full Step 3–4 (Guardian Alert/Balance/Sibling B -> Pupil A Submit North Rev 1)
+# SKP School OS 2.0 — N25 Full Step 3–4 (Guardian Alert/₹650/Sibling B incl. B Inbox -> Pupil A Submit North Rev 1)
 # Preserves state across roles in the SAME Family binary (clearState: false).
 - launchApp:
     appId: in.skpsps.family.isolated
@@ -32,7 +32,7 @@ appId: in.skpsps.family.isolated
 - extendedWaitUntil:
     visible: ".*absent.*|.*Absent.*|.*उपस्थिति.*"
     timeout: 20000
-# Switch to Sibling B: verify finance withheld & child A's alert/assignment absent
+# Switch to Sibling B: verify finance withheld, B's inbox has NO child A absence alert, & assignment hidden
 - tapOn:
     id: "family-tab-home"
 - extendedWaitUntil:
@@ -45,6 +45,12 @@ appId: in.skpsps.family.isolated
     visible: "Unavailable / Restricted"
     timeout: 20000
 - tapOn:
+    id: "family-tab-inbox"
+- extendedWaitUntil:
+    visible: ".*Inbox.*"
+    timeout: 15000
+- assertNotVisible: ".*absent.*|.*Absent.*|.*उपस्थिति.*"
+- tapOn:
     id: "family-tab-academics"
 - extendedWaitUntil:
     visible: "Assignments & Feedback"
@@ -52,6 +58,14 @@ appId: in.skpsps.family.isolated
 - assertNotVisible: "Compass N25"
 - assertNotVisible:
     id: "hw-submit-0"
+# Switch back to child A cleanly
+- tapOn:
+    id: "family-tab-home"
+- tapOn:
+    id: "family-child-chip-0"
+- extendedWaitUntil:
+    visible: "₹650"
+    timeout: 20000
 # Sign out Guardian and sign in as Pupil A inside the SAME binary
 - tapOn:
     id: "family-tab-more"

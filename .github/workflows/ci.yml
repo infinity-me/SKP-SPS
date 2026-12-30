@@ -20,6 +20,8 @@ jobs:
         run: node --test tools/migration/tests/rehearsal.test.mjs
       - name: Run deterministic school-bot tests (60+ EN/HI/Hinglish)
         run: node --test packages/school-bot/tests/school-bot.test.js
+      - name: Run mobile runner safety mock tests (Bash + PowerShell)
+        run: node --test tools/mobile/tests/runner-safety.test.mjs
       - name: Run frontend auth, role, MFA, and school-identity contract tests
         run: node --test frontend/tests/auth-and-contracts.test.mjs
       - name: Run P1.5 RBAC, CSRF, and bootstrap dry-run tests

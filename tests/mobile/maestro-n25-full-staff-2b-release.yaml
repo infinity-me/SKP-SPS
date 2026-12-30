@@ -1,0 +1,28 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Step 5c: Staff returns Rev 1 with released guidance
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- tapOn:
+    id: "staff-tab-work"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-feedback-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-feedback-0-0-rev-1"
+- eraseText: 40
+- inputText: "Check cardinal direction"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-return-0-0-rev-1"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-return-0-0-rev-1"
+- extendedWaitUntil:
+    visible: ".*feedback released.*"
+    timeout: 20000

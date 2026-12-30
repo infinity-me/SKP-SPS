@@ -1,0 +1,40 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — N25 Step 6b: Staff opens Rev 2 (South), reads South, releases distinct final comment
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- tapOn:
+    id: "staff-tab-work"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-refresh"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-hw-refresh"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-sub-0-0-rev-2"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "South"
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-feedback-0-0-rev-2"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-feedback-0-0-rev-2"
+- inputText: "Correct final answer"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-hw-review-release-0-0-rev-2"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-hw-review-release-0-0-rev-2"
+- extendedWaitUntil:
+    visible: ".*feedback released.*"
+    timeout: 20000

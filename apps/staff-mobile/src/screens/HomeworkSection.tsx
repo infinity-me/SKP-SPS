@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Text, View } from "react-native";
 import { formatIstDate, SKP_COLORS, SKP_RADIUS, tr } from "@skp/design";
 import { useStaff } from "../context/StaffContext";
-import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, uiStyles } from "../components/Ui";
+import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, SkpTextInput, uiStyles } from "../components/Ui";
 
 interface TeachingOption {
   sectionId: string;
@@ -222,22 +222,20 @@ export function HomeworkSection() {
               />
             ))}
           </View>
-          <TextInput
+          <SkpTextInput
             testID="staff-hw-title"
             accessibilityLabel="Homework title"
             value={newTitle}
             onChangeText={setNewTitle}
-            placeholder={tr(locale, "Homework title (e.g. Compass Directions)", "शीर्षक...")}
-            style={{ minHeight: 44, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
+            placeholder={tr(locale, "Homework title (e.g. Compass)", "शीर्षक...")}
           />
-          <TextInput
+          <SkpTextInput
             testID="staff-hw-instructions"
             accessibilityLabel="Homework instructions"
             value={newInstr}
             onChangeText={setNewInstr}
             placeholder={tr(locale, "Instructions for students...", "निर्देश...")}
             multiline
-            style={{ minHeight: 52, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <PrimaryButton
@@ -289,21 +287,20 @@ export function HomeworkSection() {
                 ) : sub.feedback ? (
                   <Text style={uiStyles.muted}>{tr(locale, "Private draft note (hidden from family):", "निजी नोट:")} {sub.feedback}</Text>
                 ) : null}
-                <TextInput
+                <SkpTextInput
                   testID={`staff-hw-feedback-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
                   accessibilityLabel={`Feedback for ${sub.students?.full_name || "student"} revision ${sub.revision_no}`}
                   value={feedbackById[sub.id] ?? ""}
                   onChangeText={(t) => setFeedbackById((p) => ({ ...p, [sub.id]: t }))}
-                  placeholder={tr(locale, "Write feedback for student...", "छात्र के लिए प्रतिक्रिया लिखें...")}
-                  style={{ minHeight: 42, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 10, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
+                  placeholder={tr(locale, "Write feedback...", "प्रतिक्रिया लिखें...")}
                 />
-                <TextInput
+                <SkpTextInput
+                  testID={`staff-hw-score-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}
                   accessibilityLabel={`Optional score for ${sub.students?.full_name || "student"} revision ${sub.revision_no}`}
                   value={scoreById[sub.id] ?? ""}
                   onChangeText={(t) => setScoreById((p) => ({ ...p, [sub.id]: t }))}
                   keyboardType="numeric"
                   placeholder={tr(locale, "Optional score", "वैकल्पिक अंक")}
-                  style={{ minHeight: 40, borderWidth: 1, borderColor: SKP_COLORS.border, borderRadius: SKP_RADIUS.md, paddingHorizontal: 10, backgroundColor: "#FFFFFF", color: SKP_COLORS.ink }}
                 />
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                   <PrimaryButton

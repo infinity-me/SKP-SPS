@@ -1,6 +1,23 @@
 import React from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, type TextInputProps, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { SKP_COLORS, SKP_RADIUS, SKP_SPACING, SKP_TYPE, statusBadgeTone } from "@skp/design";
+
+/**
+ * Shared accessible TextInput with explicit high-contrast placeholderTextColor (#516275 on #FFFFFF)
+ * so FuntouchOS 13 / Android light-dark themes never render invisible hints (v0.1.4).
+ */
+export function SkpTextInput({ style, multiline, ...props }: TextInputProps) {
+  return (
+    <TextInput
+      allowFontScaling
+      placeholderTextColor={SKP_COLORS.muted}
+      multiline={multiline}
+      textAlignVertical={multiline ? "top" : "center"}
+      style={[styles.input, multiline ? styles.multilineInput : null, style]}
+      {...props}
+    />
+  );
+}
 
 /** Forces text re-measurement on Android/FuntouchOS when fontScale changes mid-Activity (Phase 8.1 N23). */
 export function useFontScaleKey(): string {
@@ -161,4 +178,18 @@ const styles = StyleSheet.create({
   bannerText: { fontSize: SKP_TYPE.label - 1, lineHeight: 19, fontWeight: "600" },
   center: { padding: 32, alignItems: "center", justifyContent: "center", gap: 12 },
   muted: { fontSize: SKP_TYPE.label - 1, color: SKP_COLORS.muted },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: SKP_COLORS.border,
+    borderRadius: SKP_RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    backgroundColor: "#FFFFFF",
+    color: SKP_COLORS.ink,
+  },
+  multilineInput: {
+    minHeight: 64,
+  },
 });
