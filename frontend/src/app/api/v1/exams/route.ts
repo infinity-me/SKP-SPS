@@ -196,8 +196,12 @@ export async function GET(request: NextRequest) {
     admin.from("examinations").select("*").eq("school_id", guard.schoolId).order("created_at", { ascending: false }),
     admin.from("grading_versions").select("*").eq("school_id", guard.schoolId).order("effective_from", { ascending: false }),
     examId
-      ? admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).eq("examination_id", examId)
-      : admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
+      ? admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).eq("examination_id", examId).order("id", { ascending: false })
+      : allowedPaperIds && allowedPaperIds.size === 0
+      ? Promise.resolve({ data: [], error: null })
+      : allowedPaperIds
+      ? admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).in("id", Array.from(allowedPaperIds)).order("exam_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(100)
+      : admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).order("exam_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(100),
     examId
       ? admin.from("marks").select("id, paper_id, enrolment_id, revision, outcome, score, reason, created_at").eq("school_id", guard.schoolId).order("revision", { ascending: false }).limit(500)
       : Promise.resolve({ data: [] }),
