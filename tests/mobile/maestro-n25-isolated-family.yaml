@@ -22,7 +22,7 @@ appId: in.skpsps.family.isolated
     timeout: 30000
 - tapOn: "आरोही विद्यार्थी N25"
 - extendedWaitUntil:
-    visible: "650.00"
+    visible: "₹650"
     timeout: 20000
 - tapOn: "रोहन भाई N25 Sibling B"
 - extendedWaitUntil:
@@ -48,15 +48,22 @@ appId: in.skpsps.family.isolated
     id: "family-login-password"
 - inputText: ${PUPIL_PASSWORD}
 - hideKeyboard
+- waitForAnimationToEnd
 - tapOn:
     id: "family-login-submit"
 - extendedWaitUntil:
-    visible: "STUDENT MODE"
-    timeout: 25000
+    visible: "STUDENT MODE · ISOLATED"
+    timeout: 30000
 - tapOn:
     id: "family-tab-academics"
 - extendedWaitUntil:
     visible: "Assignments & Feedback"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Compass N25"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: ".*0\\.00% \\(0/1\\).*"
     timeout: 20000
 - tapOn:
     id: "family-tab-more"
