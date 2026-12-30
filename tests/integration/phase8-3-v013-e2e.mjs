@@ -132,15 +132,20 @@ async function scenario(id, fn) {
   }
 }
 
-const { data: school } = await admin.from("schools").select("id").limit(1).single();
+const { data: school, error: schoolErr } = await admin.from("schools").select("id").limit(1).single();
+assert.ifError(schoolErr);
 const schoolId = school.id;
 for (const key of ["library_enabled", "inventory_enabled", "activities_enabled", "certificates_enabled", "front_office_enabled"]) {
-  await admin.from("feature_flags").upsert({ school_id: schoolId, key, enabled: true }, { onConflict: "school_id,key" });
+  assert.ifError((await admin.from("feature_flags").upsert({ school_id: schoolId, key, enabled: true }, { onConflict: "school_id,key" })).error);
 }
-const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolId, code: `P83-${crypto.randomUUID().slice(0, 6)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
-const { data: cls } = await admin.from("classes").insert({ school_id: schoolId, code: `P83C-${crypto.randomUUID().slice(0, 4)}`, name: "Class P83-7", sort_order: 97 }).select("id").single();
-const { data: sec } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
-const { data: subj } = await admin.from("subjects").insert({ school_id: schoolId, code: `P83S-${crypto.randomUUID().slice(0, 4)}`, name: "Geography P83" }).select("id").single();
+const { data: ay, error: ayErr } = await admin.from("academic_years").insert({ school_id: schoolId, code: `P83-${crypto.randomUUID().slice(0, 6)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayErr);
+const { data: cls, error: clsErr } = await admin.from("classes").insert({ school_id: schoolId, code: `P83C-${crypto.randomUUID().slice(0, 4)}`, name: "Class P83-7", sort_order: 97 }).select("id").single();
+assert.ifError(clsErr);
+const { data: sec, error: secErr } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
+assert.ifError(secErr);
+const { data: subj, error: subjErr } = await admin.from("subjects").insert({ school_id: schoolId, code: `P83S-${crypto.randomUUID().slice(0, 4)}`, name: "Geography P83" }).select("id").single();
+assert.ifError(subjErr);
 
 const teacher = await createActor(schoolId, "teacher", "P83 Teacher", true);
 const otherTeacher = await createActor(schoolId, "teacher", "P83 Unrelated Teacher", false);
@@ -152,15 +157,19 @@ const guardianActor = await createActor(schoolId, "guardian", "P83 Guardian", fa
 const accountant = await createActor(schoolId, "accountant", "P83 Accountant", true);
 const principal = await createActor(schoolId, "principal", "P83 Principal", true);
 
-const { data: stuA } = await admin.from("students").insert({ school_id: schoolId, profile_id: pupilActor.profileId, admission_no: `P83A-${crypto.randomUUID().slice(0, 4)}`, full_name: "P83 Pupil A", status: "active" }).select("id").single();
-const { data: stuB } = await admin.from("students").insert({ school_id: schoolId, profile_id: siblingActor.profileId, admission_no: `P83B-${crypto.randomUUID().slice(0, 4)}`, full_name: "P83 Sibling B", status: "active" }).select("id").single();
-await admin.from("enrolments").insert([
+const { data: stuA, error: stuAErr } = await admin.from("students").insert({ school_id: schoolId, profile_id: pupilActor.profileId, admission_no: `P83A-${crypto.randomUUID().slice(0, 4)}`, full_name: "P83 Pupil A", status: "active" }).select("id").single();
+assert.ifError(stuAErr);
+const { data: stuB, error: stuBErr } = await admin.from("students").insert({ school_id: schoolId, profile_id: siblingActor.profileId, admission_no: `P83B-${crypto.randomUUID().slice(0, 4)}`, full_name: "P83 Sibling B", status: "active" }).select("id").single();
+assert.ifError(stuBErr);
+assert.ifError((await admin.from("enrolments").insert([
   { school_id: schoolId, student_id: stuA.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, status: "active", effective_from: "2026-04-01", roll_no: 1 },
   { school_id: schoolId, student_id: stuB.id, academic_year_id: ay.id, class_id: cls.id, section_id: sec.id, status: "active", effective_from: "2026-04-01", roll_no: 2 },
-]);
-await admin.from("teaching_assignments").insert({ school_id: schoolId, profile_id: teacher.profileId, academic_year_id: ay.id, section_id: sec.id, subject_id: subj.id, status: "active", valid_from: "2026-04-01" });
-const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianActor.profileId, full_name: "P83 Guardian", verification_status: "verified" }).select("id").single();
-const { data: gLink } = await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: stuA.id, relationship: "mother", scopes: ["academic", "finance", "activities"], starts_at: "2026-04-01" }).select("id").single();
+])).error);
+assert.ifError((await admin.from("teaching_assignments").insert({ school_id: schoolId, profile_id: teacher.profileId, academic_year_id: ay.id, section_id: sec.id, subject_id: subj.id, status: "active", valid_from: "2026-04-01" })).error);
+const { data: gRow, error: gErr } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: guardianActor.profileId, full_name: "P83 Guardian", verification_status: "verified" }).select("id").single();
+assert.ifError(gErr);
+const { data: gLink, error: glErr } = await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: stuA.id, relationship: "mother", scopes: ["academic", "finance", "activities"], starts_at: "2026-04-01" }).select("id").single();
+assert.ifError(glErr);
 
 // Tiny valid 1x1 PNG
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=", "base64");

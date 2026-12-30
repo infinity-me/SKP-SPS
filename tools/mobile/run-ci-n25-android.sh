@@ -101,7 +101,7 @@ for PAIR in "in.skpsps.family.isolated:$FAMILY_APK" "in.skpsps.staff.isolated:$S
   if [ -n "${ANDROID_HOME:-}" ]; then
     AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
     if [ -n "$AAPT2" ]; then
-      BADGE="$("$AAPT2" dump badging "$APK_FILE" | head -n 1)"
+      BADGE="$("$AAPT2" dump badging "$APK_FILE" | sed -n '1p')"
       echo "APK_BADGING $BADGE"
       if ! echo "$BADGE" | grep -q "name='${EXP_PKG}'"; then
         echo "ABORT: APK package mismatch (expected $EXP_PKG)!"
