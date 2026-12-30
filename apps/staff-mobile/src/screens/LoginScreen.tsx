@@ -58,6 +58,7 @@ export function LoginScreen() {
             testID="staff-login-email"
             accessibilityLabel={tr(locale, "Email address", "ईमेल पता")}
             autoCapitalize="none"
+            autoCorrect={false}
             keyboardType="email-address"
             value={email}
             onChangeText={setEmail}
@@ -65,7 +66,7 @@ export function LoginScreen() {
             style={styles.input}
           />
           <Text style={styles.label}>{tr(locale, "Password", "पासवर्ड")}</Text>
-          <TextInput testID="staff-login-password" accessibilityLabel={tr(locale, "Password", "पासवर्ड")} secureTextEntry value={password} onChangeText={setPassword} placeholder="••••••••" style={styles.input} />
+          <TextInput testID="staff-login-password" accessibilityLabel={tr(locale, "Password", "पासवर्ड")} autoCapitalize="none" autoCorrect={false} secureTextEntry value={password} onChangeText={setPassword} placeholder="••••••••" style={styles.input} />
           <PrimaryButton
             testID="staff-login-submit"
             title={busy ? tr(locale, "Signing in...", "साइन इन हो रहा है...") : tr(locale, "Sign in", "साइन इन")}

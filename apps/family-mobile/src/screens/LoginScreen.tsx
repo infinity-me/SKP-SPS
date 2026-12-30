@@ -81,6 +81,7 @@ export function LoginScreen() {
             testID="family-login-email"
             accessibilityLabel={tr(locale, "Email address", "ईमेल पता")}
             autoCapitalize="none"
+            autoCorrect={false}
             keyboardType="email-address"
             autoComplete="email"
             value={email}
@@ -92,6 +93,8 @@ export function LoginScreen() {
           <TextInput
             testID="family-login-password"
             accessibilityLabel={tr(locale, "Password", "पासवर्ड")}
+            autoCapitalize="none"
+            autoCorrect={false}
             secureTextEntry
             autoComplete="password"
             value={password}

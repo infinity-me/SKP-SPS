@@ -13,12 +13,13 @@ appId: in.skpsps.family.isolated
     id: "family-login-password"
 - inputText: ${GUARDIAN_PASSWORD}
 - hideKeyboard
+- waitForAnimationToEnd
 - tapOn:
     id: "family-login-submit"
 - extendedWaitUntil:
     visible:
       id: "family-child-chip-0"
-    timeout: 25000
+    timeout: 30000
 - tapOn: "आरोही विद्यार्थी N25"
 - extendedWaitUntil:
     visible: "650.00"
