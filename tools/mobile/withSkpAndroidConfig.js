@@ -8,32 +8,39 @@
  *    a manual user restart. Session (SecureStore) and unsaved drafts persist
  *    across Activity recreation.
  * 2. Sets `android:usesCleartextTraffic="true"` STRICTLY when
- *    `EXPO_PUBLIC_APP_ENV === "isolated"` so loopback `http://10.0.2.2` works
- *    in isolated emulator tests; sets `"false"` explicitly for staging/production.
+ *    `EXPO_PUBLIC_APP_ENV === "isolated"` so loopback `http://127.0.0.1` / `10.0.2.2`
+ *    works in isolated tests; sets `"false"` explicitly for staging/production.
  */
-const { withAndroidManifest } = require("expo/config-plugins");
+function applySkpAndroidManifestConfig(manifest, isIsolated) {
+  const app = manifest && manifest.application && manifest.application[0];
+  if (!app || !app.$) return manifest;
 
-module.exports = function withSkpAndroidConfig(config, props = {}) {
+  app.$["android:usesCleartextTraffic"] = isIsolated ? "true" : "false";
+
+  const activities = app.activity || [];
+  for (const act of activities) {
+    if (!act || !act.$) continue;
+    if (act.$["android:name"] === ".MainActivity" && typeof act.$["android:configChanges"] === "string") {
+      const filtered = act.$["android:configChanges"]
+        .split("|")
+        .map((t) => t.trim())
+        .filter((t) => t && t !== "fontScale");
+      act.$["android:configChanges"] = filtered.join("|");
+    }
+  }
+  return manifest;
+}
+
+function withSkpAndroidConfig(config, props = {}) {
+  // Lazy-require so unit tests in non-Expo CI jobs can verify pure manifest logic directly.
+  const { withAndroidManifest } = require("expo/config-plugins");
   const isIsolated = String(props.appEnv || process.env.EXPO_PUBLIC_APP_ENV || "") === "isolated";
 
   return withAndroidManifest(config, (modConfig) => {
-    const manifest = modConfig.modResults.manifest;
-    const app = manifest.application && manifest.application[0];
-    if (!app || !app.$) return modConfig;
-
-    app.$["android:usesCleartextTraffic"] = isIsolated ? "true" : "false";
-
-    const activities = app.activity || [];
-    for (const act of activities) {
-      if (!act || !act.$) continue;
-      if (act.$["android:name"] === ".MainActivity" && typeof act.$["android:configChanges"] === "string") {
-        const filtered = act.$["android:configChanges"]
-          .split("|")
-          .map((t) => t.trim())
-          .filter((t) => t && t !== "fontScale");
-        act.$["android:configChanges"] = filtered.join("|");
-      }
-    }
+    applySkpAndroidManifestConfig(modConfig.modResults.manifest, isIsolated);
     return modConfig;
   });
-};
+}
+
+withSkpAndroidConfig.applySkpAndroidManifestConfig = applySkpAndroidManifestConfig;
+module.exports = withSkpAndroidConfig;

@@ -139,11 +139,12 @@ const { data: school } = await admin.from("schools").select("id").limit(1).singl
 const schoolId = school.id;
 
 // Second school strictly for cross-school isolation tests
-const { data: otherSchool } = await admin
+const { data: otherSchool, error: osErr } = await admin
   .from("schools")
-  .insert({ name: `P82 Other ${RUN_MARKER.slice(0, 6)}`, code: `P82O-${crypto.randomUUID().slice(0, 4)}`.toUpperCase(), domain: `p82o-${crypto.randomUUID().slice(0, 6)}.local` })
+  .insert({ slug: `p82-other-${crypto.randomUUID().slice(0, 6)}`, name: `P82 Other ${RUN_MARKER.slice(0, 6)}`, timezone: "Asia/Kolkata", status: "active" })
   .select("id")
   .single();
+assert.ifError(osErr);
 
 for (const key of ["library_enabled", "certificates_enabled", "inventory_enabled", "activities_enabled", "complaints_enabled", "transport_enabled", "payroll_enabled"]) {
   await admin.from("feature_flags").upsert({ school_id: schoolId, key, enabled: true }, { onConflict: "school_id,key" });

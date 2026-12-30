@@ -91,41 +91,28 @@ test("v0.1.2 validate-target rejects missing, mixed, hosted-in-isolated, secret 
 });
 
 test("v0.1.2 withSkpAndroidConfig removes fontScale & isolates usesCleartextTraffic", () => {
-  // Capture the modifier callback passed to withAndroidManifest without touching Expo project files
-  const mockManifest = (appEnv) => {
-    const manifestObj = {
-      manifest: {
-        application: [
+  const makeManifest = () => ({
+    application: [
+      {
+        $: { "android:usesCleartextTraffic": "false" },
+        activity: [
           {
-            $: { "android:usesCleartextTraffic": "false" },
-            activity: [
-              {
-                $: {
-                  "android:name": ".MainActivity",
-                  "android:configChanges": "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|fontScale",
-                },
-              },
-            ],
+            $: {
+              "android:name": ".MainActivity",
+              "android:configChanges": "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|fontScale",
+            },
           },
         ],
       },
-    };
-    const cfg = withSkpAndroidConfig({ name: "SKP", slug: "skp" }, { appEnv });
-    // Expo's withAndroidManifest stores the modifier inside cfg.mods.android.manifest
-    assert.ok(cfg.mods?.android?.manifest);
-    const modFn = cfg.mods.android.manifest;
-    const out = modFn({ modResults: manifestObj });
-    return out.then ? out : Promise.resolve(out);
-  };
-
-  return Promise.all([mockManifest("isolated"), mockManifest("staging")]).then(([iso, stg]) => {
-    const isoApp = iso.modResults.manifest.application[0];
-    assert.equal(isoApp.$["android:usesCleartextTraffic"], "true");
-    assert.equal(isoApp.activity[0].$["android:configChanges"].includes("fontScale"), false);
-    assert.equal(isoApp.activity[0].$["android:configChanges"].includes("screenSize"), true);
-
-    const stgApp = stg.modResults.manifest.application[0];
-    assert.equal(stgApp.$["android:usesCleartextTraffic"], "false");
-    assert.equal(stgApp.activity[0].$["android:configChanges"].includes("fontScale"), false);
+    ],
   });
+
+  const iso = withSkpAndroidConfig.applySkpAndroidManifestConfig(makeManifest(), true);
+  assert.equal(iso.application[0].$["android:usesCleartextTraffic"], "true");
+  assert.equal(iso.application[0].activity[0].$["android:configChanges"].includes("fontScale"), false);
+  assert.equal(iso.application[0].activity[0].$["android:configChanges"].includes("screenSize"), true);
+
+  const stg = withSkpAndroidConfig.applySkpAndroidManifestConfig(makeManifest(), false);
+  assert.equal(stg.application[0].$["android:usesCleartextTraffic"], "false");
+  assert.equal(stg.application[0].activity[0].$["android:configChanges"].includes("fontScale"), false);
 });
