@@ -192,7 +192,6 @@ try {
   assert.match(examBody, /86\.00%/);
   await cPage.screenshot({ path: path.join(OUT_DIR, "p8-c4-exams-published-1280.png"), fullPage: true });
   report.push({ step: "C4-2 Coordinator (MFA) locks & publishes 86.00% report via UI", status: "PASS" });
-  await cCtx.close();
 
   // 3. Guardian views 86.00% in Family UI & downloads PDF -> then revoked link returns 403!
   const gCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -226,10 +225,7 @@ try {
   }).select("id").single();
   assert.ifError(rvErr);
 
-  const cCtx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const cPage2 = await cCtx2.newPage();
-  await loginBrowser(cPage2, coord);
-  const reissueOk = await cPage2.evaluate(async (rId) => {
+  const reissueOk = await cPage.evaluate(async (rId) => {
     const r = await fetch("/api/v1/exams", {
       method: "POST",
       credentials: "same-origin",
@@ -239,10 +235,10 @@ try {
     return { status: r.status, json: await r.json().catch(() => null) };
   }, reevalRow.id);
   assert.equal(reissueOk.status, 200, `Expected reissue 200, got ${reissueOk.status}`);
-  await cPage2.goto(`${APP_URL}/staff/exams`, { waitUntil: "networkidle" });
-  const examBody2 = await cPage2.locator("body").innerText();
+  await cPage.goto(`${APP_URL}/staff/exams`, { waitUntil: "networkidle" });
+  const examBody2 = await cPage.locator("body").innerText();
   assert.match(examBody2, /80\.00%/);
-  await cCtx2.close();
+  await cCtx.close();
 
   const { data: allRevs } = await admin.from("report_snapshots").select("id, revision, state").eq("school_id", schoolId).eq("enrolment_id", enrolRow.id).order("revision", { ascending: true });
   assert.equal((allRevs ?? []).length, 2, "Expected both Rev 1 (86% superseded) and Rev 2 (80% released)");
