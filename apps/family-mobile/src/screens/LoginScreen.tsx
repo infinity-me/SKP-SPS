@@ -3,10 +3,11 @@ import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, Te
 import { SCHOOL_IDENTITY_DEFAULT, SKP_COLORS, SKP_RADIUS, SKP_SPACING, tr } from "@skp/design";
 import { APP_CONFIG } from "../config";
 import { useFamily } from "../context/FamilyContext";
-import { Badge, Banner, Card, PrimaryButton, uiStyles } from "../components/Ui";
+import { Badge, Banner, Card, PrimaryButton, uiStyles, useFontScaleKey } from "../components/Ui";
 
 export function LoginScreen() {
   const { locale, toggleLocale, signIn, authError } = useFamily();
+  const fsKey = useFontScaleKey();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,12 +48,12 @@ export function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={uiStyles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView key={fsKey} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
           <Image source={require("../../assets/splash-icon.png")} style={styles.logo} accessibilityLabel="SKP School crest" />
           <Text style={styles.title}>{SCHOOL_IDENTITY_DEFAULT.name}</Text>
           <Text style={styles.subtitle}>{tr(locale, "SKP Family — Student & Guardian App", "SKP परिवार — छात्र एवं अभिभावक ऐप")}</Text>
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 8, marginTop: 8 }}>
             {APP_CONFIG.isStaging && <Badge label="STAGING BUILD" state="pending" />}
             <PrimaryButton
               tone="ghost"

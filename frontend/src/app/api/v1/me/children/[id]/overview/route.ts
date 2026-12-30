@@ -4,6 +4,7 @@ import academicsDomain from "../../../../../../../../../packages/domain/src/acad
 import { createPhase3AdminClient } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { requireFamilyApi, resolveScopedStudent } from "@/server/academics/db";
+import { computeStudentFeeSummary } from "@/server/finance/student-ledger-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,8 @@ export async function GET(
   let upcomingAssignments: unknown[] = [];
   let classNotices: unknown[] = [];
   let pendingFeePaise: number | null = null;
+  let pendingFeeStatus: "ok" | "no_account" | "unavailable" | "restricted" = "restricted";
+  let feeSummary = null;
   let hasFinanceScope = Boolean(financeAccess);
 
   if (academicAccess && enrol) {
@@ -72,13 +75,9 @@ export async function GET(
   }
 
   if (hasFinanceScope) {
-    const { data: debtor } = await admin.from("debtor_accounts").select("id").eq("school_id", scoped.schoolId).eq("student_id", scoped.studentId).maybeSingle();
-    if (debtor?.id) {
-      const { data: invs } = await admin.from("invoices").select("total_paise, concession_paise, state").eq("school_id", scoped.schoolId).eq("debtor_id", debtor.id).in("state", ["open", "partial"]);
-      pendingFeePaise = (invs ?? []).reduce((acc: number, i: { total_paise: number; concession_paise: number }) => acc + Math.max(0, Number(i.total_paise) - Number(i.concession_paise)), 0);
-    } else {
-      pendingFeePaise = 0;
-    }
+    feeSummary = await computeStudentFeeSummary(admin, scoped.schoolId, scoped.studentId);
+    pendingFeePaise = feeSummary.pendingFeePaise;
+    pendingFeeStatus = feeSummary.status;
   }
 
   return privateJson(
@@ -102,6 +101,8 @@ export async function GET(
       upcomingAssignments,
       classNotices,
       pendingFeePaise,
+      pendingFeeStatus,
+      feeSummary,
     },
     200,
     ctx.requestId,

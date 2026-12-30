@@ -1,16 +1,17 @@
 import type { ExpoConfig } from "expo/config";
 
 const appEnv = process.env.EXPO_PUBLIC_APP_ENV || "staging";
+const isIsolated = appEnv === "isolated";
 const isStaging = appEnv !== "production";
 
 const config: ExpoConfig = {
-  name: isStaging ? "SKP Staff (Staging)" : "SKP Staff",
+  name: isIsolated ? "SKP Staff (Isolated)" : isStaging ? "SKP Staff (Staging)" : "SKP Staff",
   slug: "skp-staff-mobile",
-  version: "0.1.0",
+  version: "0.1.1",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
-  scheme: "skpstaff",
+  scheme: isIsolated ? "skpstaffiso" : "skpstaff",
   newArchEnabled: true,
   splash: {
     image: "./assets/splash-icon.png",
@@ -19,16 +20,16 @@ const config: ExpoConfig = {
   },
   ios: {
     supportsTablet: true,
-    bundleIdentifier: isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    buildNumber: "1",
+    bundleIdentifier: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
+    buildNumber: "2",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: "Used only when scanning library barcodes; manual barcode entry is always available.",
     },
   },
   android: {
-    package: isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    versionCode: 1,
+    package: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
+    versionCode: 2,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#102338",
@@ -42,6 +43,9 @@ const config: ExpoConfig = {
       "android.permission.READ_CONTACTS",
       "android.permission.READ_MEDIA_IMAGES",
       "android.permission.READ_MEDIA_VIDEO",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
     ],
   },
   plugins: [

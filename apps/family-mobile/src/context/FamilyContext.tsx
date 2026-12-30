@@ -44,7 +44,7 @@ interface FamilyContextValue {
   cache: ScopedSubjectCache;
   subjectGen: number;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
-  signOut: () => Promise<{ serverRevoked: boolean }>;
+  signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
   refreshIdentity: () => Promise<void>;
   clearLocalCache: () => void;
 }
@@ -200,8 +200,8 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     [refreshIdentity, session]
   );
 
-  const signOut = useCallback(async () => {
-    const out = await session.signOut();
+  const signOut = useCallback(async (scope: "local" | "global" = "local") => {
+    const out = await session.signOut(scope);
     resetProtectedState();
     return { serverRevoked: out.serverRevoked };
   }, [resetProtectedState, session]);

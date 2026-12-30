@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
 import { AttendanceDraftQueue, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
 import { APP_CONFIG } from "../config";
@@ -10,6 +10,8 @@ export interface StaffCaps {
   profileId: string | null;
   displayName: string;
   staffRoles: string[];
+  selectedRoleCode: string | null;
+  requiresRoleSelection: boolean;
   permissions: string[];
   mfaLevel: string | null;
   mfaRequired: boolean;
@@ -30,8 +32,11 @@ interface StaffContextValue {
   api: SkpApiClient;
   draftQueue: AttendanceDraftQueue | null;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; message?: string }>;
-  signOut: () => Promise<{ serverRevoked: boolean }>;
-  refreshIdentity: () => Promise<void>;
+  signOut: (scope?: "local" | "global") => Promise<{ serverRevoked: boolean }>;
+  refreshIdentity: (roleOverride?: string | null) => Promise<void>;
+  listMfaFactors: () => Promise<{ ok: boolean; totp: Array<{ id: string; friendlyName: string; status: string }>; message?: string }>;
+  enrollTotp: () => Promise<{ ok: boolean; factorId?: string; secret?: string; uri?: string; message?: string }>;
+  verifyTotp: (factorId: string, code: string) => Promise<{ ok: boolean; message?: string }>;
 }
 
 const StaffContext = createContext<StaffContextValue | null>(null);
@@ -56,31 +61,36 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [caps, setCaps] = useState<StaffCaps | null>(null);
-  const [activeRole, setActiveRole] = useState<string | null>(null);
+  const [activeRole, setActiveRoleState] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const reqGenRef = useRef(0);
 
   const draftQueue = useMemo(
     () => (caps?.profileId ? new AttendanceDraftQueue(secureStoreAdapter, caps.profileId) : null),
     [caps?.profileId]
   );
 
-  const refreshIdentity = useCallback(async () => {
+  const refreshIdentity = useCallback(async (roleOverride?: string | null) => {
+    const gen = ++reqGenRef.current;
     setAuthError(null);
     const token = await session.getValidAccessToken(false);
+    if (gen !== reqGenRef.current) return;
     if (!token) {
       setSignedIn(false);
       setCaps(null);
-      setActiveRole(null);
+      setActiveRoleState(null);
       setReady(true);
       return;
     }
-    const res = await api.request<Record<string, any>>("/api/v1/mobile/capabilities");
+    const qs = roleOverride ? `?roleCode=${encodeURIComponent(roleOverride)}` : "";
+    const res = await api.request<Record<string, any>>(`/api/v1/mobile/capabilities${qs}`);
+    if (gen !== reqGenRef.current) return;
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        await session.signOut();
+        await session.signOut("local");
         setSignedIn(false);
         setCaps(null);
-        setActiveRole(null);
+        setActiveRoleState(null);
       }
       setAuthError(res.message);
       setReady(true);
@@ -88,25 +98,37 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     }
     const d = res.data;
     const sRoles: string[] = Array.isArray(d.staffRoles) ? d.staffRoles : [];
+    const resolvedRole = typeof d.selectedRoleCode === "string" && sRoles.includes(d.selectedRoleCode)
+      ? d.selectedRoleCode
+      : sRoles.length === 1
+        ? sRoles[0]
+        : null;
     setCaps({
       schoolId: d.schoolId ?? null,
       schoolName: d.school?.schoolName || SCHOOL_IDENTITY_DEFAULT.name,
       profileId: d.profile?.id ?? null,
       displayName: d.profile?.displayName || "Staff Member",
       staffRoles: sRoles,
+      selectedRoleCode: resolvedRole,
+      requiresRoleSelection: Boolean(d.requiresRoleSelection),
       permissions: Array.isArray(d.permissions) ? d.permissions : [],
       mfaLevel: d.mfa?.currentLevel ?? null,
       mfaRequired: Boolean(d.mfa?.mfaRequired),
       mfaSatisfied: Boolean(d.mfa?.satisfied),
       featureFlags: d.featureFlags ?? {},
     });
-    setActiveRole((prev) => (prev && sRoles.includes(prev) ? prev : sRoles.length === 1 ? sRoles[0] : null));
+    setActiveRoleState(resolvedRole);
     setSignedIn(true);
     setReady(true);
   }, [api, session]);
 
   useEffect(() => {
-    void refreshIdentity();
+    void refreshIdentity(null);
+  }, [refreshIdentity]);
+
+  const setActiveRole = useCallback((role: string) => {
+    setActiveRoleState(role);
+    void refreshIdentity(role);
   }, [refreshIdentity]);
 
   const signIn = useCallback(
@@ -116,18 +138,19 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
       }
       const r = await session.signInWithPassword(email, password);
       if (!r.ok) return { ok: false, message: r.message };
-      await refreshIdentity();
+      await refreshIdentity(null);
       return { ok: true };
     },
     [refreshIdentity, session]
   );
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (scope: "local" | "global" = "local") => {
+    reqGenRef.current += 1;
     await draftQueue?.clearAll();
-    const out = await session.signOut();
+    const out = await session.signOut(scope);
     setSignedIn(false);
     setCaps(null);
-    setActiveRole(null);
+    setActiveRoleState(null);
     return { serverRevoked: out.serverRevoked };
   }, [draftQueue, session]);
 
@@ -135,6 +158,23 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     (perm: string) => Boolean(caps?.permissions.includes(perm)),
     [caps?.permissions]
   );
+
+  const listMfaFactors = useCallback(async () => {
+    const r = await session.listMfaFactors();
+    return r.ok ? { ok: true, totp: r.data.totp } : { ok: false, totp: [], message: r.message };
+  }, [session]);
+
+  const enrollTotp = useCallback(async () => {
+    const r = await session.enrollTotp("SKP Staff App");
+    return r.ok ? { ok: true, factorId: r.data.factorId, secret: r.data.secret, uri: r.data.uri } : { ok: false, message: r.message };
+  }, [session]);
+
+  const verifyTotp = useCallback(async (factorId: string, code: string) => {
+    const r = await session.challengeAndVerifyTotp(factorId, code);
+    if (!r.ok) return { ok: false, message: r.message };
+    await refreshIdentity(activeRole);
+    return { ok: true };
+  }, [activeRole, refreshIdentity, session]);
 
   return (
     <StaffContext.Provider
@@ -153,6 +193,9 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         signIn,
         signOut,
         refreshIdentity,
+        listMfaFactors,
+        enrollTotp,
+        verifyTotp,
       }}
     >
       {children}

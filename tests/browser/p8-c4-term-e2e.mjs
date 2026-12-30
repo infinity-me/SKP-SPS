@@ -214,6 +214,56 @@ try {
   assert.equal(pdfResRevoked.status(), 403);
   report.push({ step: "C4-3 Guardian views 86%, downloads private PDF, revoked link immediately returns 403", status: "PASS" });
   await gCtx.close();
+
+  // 4. Re-restore guardian link, file re-evaluation via API, Coordinator reissues corrected 80% report via RPC,
+  //    verify BOTH revisions (Rev 1 = 86% superseded, Rev 2 = 80% released) remain downloadable as valid PDFs!
+  await admin.from("guardian_student_links").update({ revoked_at: null }).eq("id", linkRow.id);
+  const { data: enrolRow } = await admin.from("enrolments").select("id").eq("school_id", schoolId).eq("student_id", stu.id).single();
+  const { data: paperRow } = await admin.from("papers").select("id").eq("school_id", schoolId).eq("examination_id", exam.id).single();
+  const { data: reevalRow, error: rvErr } = await admin.from("re_evaluation_requests").insert({
+    school_id: schoolId, examination_id: exam.id, enrolment_id: enrolRow.id, paper_id: paperRow.id,
+    requested_by: guardian.profileId, reason: "Totalling check requested", status: "under_review",
+  }).select("id").single();
+  assert.ifError(rvErr);
+
+  const cCtx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const cPage2 = await cCtx2.newPage();
+  await loginBrowser(cPage2, coord);
+  const reissueOk = await cPage2.evaluate(async (rId) => {
+    const r = await fetch("/api/v1/exams", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reissue_report", reevalId: rId, newOutcome: "scored", newScore: 80, reason: "Corrected from 86 to 80" }),
+    });
+    return { status: r.status, json: await r.json().catch(() => null) };
+  }, reevalRow.id);
+  assert.equal(reissueOk.status, 200, `Expected reissue 200, got ${reissueOk.status}`);
+  await cPage2.goto(`${APP_URL}/staff/exams`, { waitUntil: "networkidle" });
+  const examBody2 = await cPage2.locator("body").innerText();
+  assert.match(examBody2, /80\.00%/);
+  await cCtx2.close();
+
+  const { data: allRevs } = await admin.from("report_snapshots").select("id, revision, state").eq("school_id", schoolId).eq("enrolment_id", enrolRow.id).order("revision", { ascending: true });
+  assert.equal((allRevs ?? []).length, 2, "Expected both Rev 1 (86% superseded) and Rev 2 (80% released)");
+  assert.equal(allRevs[0].state, "superseded");
+  assert.equal(allRevs[1].state, "released");
+
+  const gCtx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const gPage2 = await gCtx2.newPage();
+  await loginBrowser(gPage2, guardian);
+  const [pdfRev1, pdfRev2] = await Promise.all([
+    gCtx2.request.get(`${APP_URL}/api/v1/reports/${allRevs[0].id}/pdf`),
+    gCtx2.request.get(`${APP_URL}/api/v1/reports/${allRevs[1].id}/pdf`),
+  ]);
+  assert.equal(pdfRev1.status(), 200);
+  assert.equal(pdfRev2.status(), 200);
+  await gPage2.goto(`${APP_URL}/parent?tab=academics&child=${stu.id}`, { waitUntil: "networkidle" });
+  assert.match(await gPage2.locator("body").innerText(), /80/);
+  await admin.from("guardian_student_links").update({ revoked_at: new Date().toISOString() }).eq("id", linkRow.id);
+  assert.equal((await gCtx2.request.get(`${APP_URL}/api/v1/reports/${allRevs[1].id}/pdf`)).status(), 403);
+  await gCtx2.close();
+  report.push({ step: "C4-4 Reissue 86%->80% retains both PDF revisions & revoke immediately denies Rev 2", status: "PASS" });
 } finally {
   await browser.close();
 }

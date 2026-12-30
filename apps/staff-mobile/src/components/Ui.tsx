@@ -1,13 +1,24 @@
 import React from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { SKP_COLORS, SKP_RADIUS, SKP_SPACING, SKP_TYPE, statusBadgeTone } from "@skp/design";
+
+/** Forces text re-measurement on Android/FuntouchOS when fontScale changes mid-Activity (Phase 8.1 N23). */
+export function useFontScaleKey(): string {
+  const { fontScale, width } = useWindowDimensions();
+  return `${Math.round(fontScale * 100)}-${Math.round(width)}`;
+}
 
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <Text style={styles.sectionTitle} accessibilityRole="header">{children}</Text>;
+  const fsKey = useFontScaleKey();
+  return (
+    <Text key={fsKey} allowFontScaling style={[styles.sectionTitle, { flexShrink: 1 }]} accessibilityRole="header">
+      {children}
+    </Text>
+  );
 }
 
 export function PrimaryButton({
@@ -21,6 +32,7 @@ export function PrimaryButton({
   disabled?: boolean;
   tone?: "navy" | "gold" | "danger" | "ghost" | "success";
 }) {
+  const fsKey = useFontScaleKey();
   const bg =
     tone === "gold"
       ? SKP_COLORS.gold
@@ -43,16 +55,17 @@ export function PrimaryButton({
         tone === "ghost" ? { borderWidth: 1, borderColor: SKP_COLORS.border } : null,
       ]}
     >
-      <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>
+      <Text key={fsKey} allowFontScaling style={[styles.buttonText, { color: fg }]}>{title}</Text>
     </Pressable>
   );
 }
 
 export function Badge({ label, state }: { label: string; state: string }) {
+  const fsKey = useFontScaleKey();
   const tone = statusBadgeTone(state);
   return (
     <View style={[styles.badge, { backgroundColor: tone.bg, borderColor: tone.border }]}>
-      <Text style={[styles.badgeText, { color: tone.text }]}>{label}</Text>
+      <Text key={fsKey} allowFontScaling style={[styles.badgeText, { color: tone.text }]}>{label}</Text>
     </View>
   );
 }
@@ -105,18 +118,21 @@ const styles = StyleSheet.create({
     minHeight: SKP_SPACING.touchMin,
     borderRadius: SKP_RADIUS.md,
     paddingHorizontal: SKP_SPACING.md,
+    paddingVertical: 10,
     justifyContent: "center",
     alignItems: "center",
+    flexShrink: 1,
   },
-  buttonText: { fontSize: SKP_TYPE.label - 1, fontWeight: "700" },
+  buttonText: { fontSize: SKP_TYPE.label - 1, fontWeight: "700", textAlign: "center", flexShrink: 1 },
   badge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: SKP_RADIUS.pill,
     borderWidth: 1,
     alignSelf: "flex-start",
+    flexShrink: 1,
   },
-  badgeText: { fontSize: 11, fontWeight: "700", textTransform: "uppercase" },
+  badgeText: { fontSize: 11, fontWeight: "700", textTransform: "uppercase", flexShrink: 1 },
   banner: { borderWidth: 1, borderRadius: SKP_RADIUS.md, padding: SKP_SPACING.md },
   bannerText: { fontSize: SKP_TYPE.label - 1, lineHeight: 19, fontWeight: "600" },
   center: { padding: 32, alignItems: "center", justifyContent: "center", gap: 12 },

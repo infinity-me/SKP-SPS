@@ -4,6 +4,7 @@ import academicsDomain from "../../../../../../../../packages/domain/src/academi
 import { createPhase3AdminClient } from "@/lib/phase3/server-db";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { requireFamilyApi } from "@/server/academics/db";
+import { computeStudentFeeSummary } from "@/server/finance/student-ledger-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
     .limit(1)
     .maybeSingle();
 
-  const [attR, polR, reportsR, asgR, noticesR, inboxR, debtorR] = await Promise.all([
+  const [attR, polR, reportsR, asgR, noticesR, inboxR, feeSummary] = await Promise.all([
     enrol
       ? admin
           .from("attendance_entries")
@@ -75,14 +76,8 @@ export async function GET(request: NextRequest) {
       ? admin.from("class_notices").select("id, title, body, published_at").eq("school_id", st.schoolId).eq("section_id", enrol.section_id).order("published_at", { ascending: false }).limit(10)
       : Promise.resolve({ data: [] }),
     admin.from("inbox_messages").select("id", { count: "exact", head: true }).eq("recipient_profile_id", ctx.profileId).is("read_at", null),
-    admin.from("debtor_accounts").select("id").eq("school_id", st.schoolId).eq("student_id", st.studentId).maybeSingle(),
+    computeStudentFeeSummary(admin, st.schoolId, st.studentId),
   ]);
-
-  let pendingFeePaise: number | null = null;
-  if (debtorR.data?.id) {
-    const { data: invs } = await admin.from("invoices").select("total_paise, concession_paise, state").eq("school_id", st.schoolId).eq("debtor_id", debtorR.data.id).in("state", ["open", "partial"]);
-    pendingFeePaise = (invs ?? []).reduce((acc: number, i: { total_paise: number; concession_paise: number }) => acc + Math.max(0, Number(i.total_paise) - Number(i.concession_paise)), 0);
-  }
 
   const attendance = computeAttendanceMetrics(
     (attR.data ?? []).map((r: { status: "present" | "absent" | "late" | "leave" }) => ({ status: r.status })),
@@ -104,7 +99,9 @@ export async function GET(request: NextRequest) {
       upcomingAssignments: asgR.data ?? [],
       classNotices: noticesR.data ?? [],
       unreadInboxCount: inboxR.count ?? 0,
-      pendingFeePaise,
+      pendingFeePaise: feeSummary.pendingFeePaise,
+      pendingFeeStatus: feeSummary.status,
+      feeSummary,
     },
     200,
     ctx.requestId,

@@ -11,6 +11,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tests/mobile/**'
+      - 'tools/mobile/**'
       - '.github/workflows/mobile-native.yml'
   pull_request:
   workflow_dispatch:
@@ -41,6 +42,7 @@ jobs:
           EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          node tools/mobile/validate-target.mjs
           npm run export:android --workspace=skp-family-mobile
           npm run export:android --workspace=skp-staff-mobile
           if grep -rnE "SUPABASE_SECRET|service_role|sb_secret_|GROQ_API_KEY|GEMINI_API_KEY|GOOGLE_CLIENT_SECRET|NEXTAUTH_SECRET" apps/family-mobile/dist-android apps/staff-mobile/dist-android; then
@@ -73,12 +75,27 @@ jobs:
           EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          node tools/mobile/validate-target.mjs
           mkdir -p artifacts/android
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building $APP ==="
+            echo "=== Building $APP (v0.1.1 / versionCode 2) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "artifacts/android/skp-$APP-staging-v0.1.0.apk"
+            OUT="artifacts/android/skp-$APP-staging-v0.1.1.apk"
+            cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
+            echo "--- Cert fingerprint for $APP ---"
+            "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
+            echo "--- Permissions check for $APP ---"
+            PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
+            echo "$PERMS"
+            for FORBIDDEN in SYSTEM_ALERT_WINDOW READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION READ_CONTACTS READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do
+              if echo "$PERMS" | grep -q "android.permission.$FORBIDDEN"; then
+                echo "ERROR: Forbidden permission android.permission.$FORBIDDEN found in $APP APK!"
+                exit 1
+              fi
+            done
           done
           sha256sum artifacts/android/*.apk | tee artifacts/android/SHA256SUMS.txt
           ls -lh artifacts/android/*.apk
@@ -108,6 +125,7 @@ jobs:
           EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          node tools/mobile/validate-target.mjs
           mkdir -p artifacts/ios
           for APP in family-mobile staff-mobile; do
             echo "=== Building iOS Simulator $APP ==="
@@ -118,10 +136,35 @@ jobs:
             DD_DIR="$RUNNER_TEMP/dd-$APP"
             xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator -derivedDataPath "$DD_DIR" CODE_SIGNING_ALLOWED=NO build | tail -n 30
             APP_BUNDLE=$(find "$DD_DIR/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
-            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios/skp-$APP-staging-sim-v0.1.0.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "artifacts/ios/skp-$APP-staging-sim-v0.1.1.zip"
           done
           shasum -a 256 artifacts/ios/*.zip | tee artifacts/ios/SHA256SUMS.txt
           ls -lh artifacts/ios/*.zip
+      - name: Boot iOS Simulator and verify standalone cold-start launch (no Metro)
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available iPhone --json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); const all = Object.values(d.devices).flat(); const pref = all.find(x => /iPhone (16|15|17)/.test(x.name)) || all[0]; if (pref) console.log(pref.udid);")
+          if [ -z "$SIM_UDID" ]; then
+            echo "ERROR: No available iPhone simulator found on macOS runner."
+            exit 1
+          fi
+          echo "Using iOS Simulator UDID=$SIM_UDID"
+          xcrun simctl boot "$SIM_UDID"
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          mkdir -p artifacts/ios/screenshots
+          for ITEM in "family-mobile:in.skpsps.family.staging" "staff-mobile:in.skpsps.staff.staging"; do
+            APP="${ITEM%%:*}"
+            BUNDLE="${ITEM##*:}"
+            rm -rf "$RUNNER_TEMP/sim-$APP" && mkdir -p "$RUNNER_TEMP/sim-$APP"
+            ditto -x -k "artifacts/ios/skp-$APP-staging-sim-v0.1.1.zip" "$RUNNER_TEMP/sim-$APP"
+            APP_DIR=$(find "$RUNNER_TEMP/sim-$APP" -maxdepth 2 -name "*.app" | head -n 1)
+            xcrun simctl install "$SIM_UDID" "$APP_DIR"
+            xcrun simctl launch "$SIM_UDID" "$BUNDLE"
+            sleep 6
+            xcrun simctl io "$SIM_UDID" screenshot "artifacts/ios/screenshots/$APP-ios-cold-start.png"
+            echo "PASS: iOS Simulator standalone launch OK for $BUNDLE"
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE" || true
+          done
+          xcrun simctl shutdown "$SIM_UDID" || true
       - name: Upload iOS Simulator zip artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -129,4 +172,5 @@ jobs:
           path: |
             artifacts/ios/*.zip
             artifacts/ios/SHA256SUMS.txt
+            artifacts/ios/screenshots/*.png
           retention-days: 14

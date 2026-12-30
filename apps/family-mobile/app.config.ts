@@ -1,16 +1,17 @@
 import type { ExpoConfig } from "expo/config";
 
 const appEnv = process.env.EXPO_PUBLIC_APP_ENV || "staging";
+const isIsolated = appEnv === "isolated";
 const isStaging = appEnv !== "production";
 
 const config: ExpoConfig = {
-  name: isStaging ? "SKP Family (Staging)" : "SKP Family",
+  name: isIsolated ? "SKP Family (Isolated)" : isStaging ? "SKP Family (Staging)" : "SKP Family",
   slug: "skp-family-mobile",
-  version: "0.1.0",
+  version: "0.1.1",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
-  scheme: "skpfamily",
+  scheme: isIsolated ? "skpfamilyiso" : "skpfamily",
   newArchEnabled: true,
   splash: {
     image: "./assets/splash-icon.png",
@@ -19,16 +20,16 @@ const config: ExpoConfig = {
   },
   ios: {
     supportsTablet: true,
-    bundleIdentifier: isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    buildNumber: "1",
+    bundleIdentifier: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
+    buildNumber: "2",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSFaceIDUsageDescription: "Optional local convenience unlock only; server roles and MFA remain enforced.",
     },
   },
   android: {
-    package: isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    versionCode: 1,
+    package: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
+    versionCode: 2,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#183451",
@@ -42,6 +43,9 @@ const config: ExpoConfig = {
       "android.permission.READ_CONTACTS",
       "android.permission.READ_MEDIA_IMAGES",
       "android.permission.READ_MEDIA_VIDEO",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
     ],
   },
   plugins: [

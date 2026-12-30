@@ -18,6 +18,32 @@ export async function GET(request: NextRequest) {
   if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId: guard.requestId }), 503, guard.requestId, guard.routeCtx);
 
   const enabled = await isDepartmentEnabled(admin, guard.schoolId, "library_enabled");
+  const lookupRaw = request.nextUrl.searchParams.get("lookupBarcode");
+  if (lookupRaw !== null) {
+    const code = normalizeIdentifierPreserveZeros(lookupRaw);
+    if (!code) {
+      return privateJson(errorEnvelope({ code: "INVALID_BARCODE", message: "Enter a barcode or accession number.", requestId: guard.requestId }), 422, guard.requestId, guard.routeCtx);
+    }
+    const { data: copyRow } = await admin
+      .from("library_copies")
+      .select("id, title_id, accession_no, barcode, shelf_location, replacement_cost_paise, condition, availability, library_titles(title, authors, isbn)")
+      .eq("school_id", guard.schoolId)
+      .or(`barcode.eq.${code},accession_no.eq.${code}`)
+      .maybeSingle();
+    if (!copyRow) {
+      return privateJson(errorEnvelope({ code: "COPY_NOT_FOUND", message: `No library copy found for code ${code}.`, requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    }
+    const { data: activeLoan } = await admin
+      .from("library_loans")
+      .select("id, copy_id, borrower_profile_id, borrower_student_id, issued_on, due_on, renewal_count, status")
+      .eq("school_id", guard.schoolId)
+      .eq("copy_id", copyRow.id)
+      .in("status", ["issued", "overdue", "lost"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    return privateJson({ success: true, requestId: guard.requestId, departmentEnabled: enabled, code, lookupCopy: copyRow, activeLoan: activeLoan ?? null }, 200, guard.requestId, guard.routeCtx);
+  }
   const [titlesR, copiesR, loansR, holdsR, stocktakesR, stocktakeLinesR, students, staff] = await Promise.all([
     admin.from("library_titles").select("id, title, authors, edition, isbn, language, category, status").eq("school_id", guard.schoolId).order("title").limit(200),
     admin.from("library_copies").select("id, title_id, accession_no, barcode, shelf_location, replacement_cost_paise, condition, availability").eq("school_id", guard.schoolId).order("accession_no").limit(500),

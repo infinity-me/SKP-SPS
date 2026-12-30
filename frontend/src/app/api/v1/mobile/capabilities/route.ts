@@ -31,7 +31,43 @@ export async function GET(request: NextRequest) {
   const clientVersion = request.headers.get("x-skp-app-version") || "0.1.0";
   const versionOk = isClientVersionSupported(clientVersion, MIN_SUPPORTED_APP_VERSION);
   const schoolIds = Array.from(new Set(identity.memberships.map((m) => m.schoolId)));
-  const primarySchoolId = schoolIds[0] ?? null;
+  const requestedSchoolId = request.nextUrl.searchParams.get("schoolId")?.trim() || null;
+  const requestedRoleCode = request.nextUrl.searchParams.get("roleCode")?.trim() || null;
+
+  if (requestedSchoolId && !schoolIds.includes(requestedSchoolId)) {
+    return privateJson(
+      errorEnvelope({ code: "SCHOOL_ACCESS_DENIED", message: "You do not have an active membership for the requested school.", requestId }),
+      403,
+      requestId,
+      routeCtx
+    );
+  }
+
+  const primarySchoolId = requestedSchoolId || schoolIds[0] || null;
+  const schoolMemberships = primarySchoolId
+    ? identity.memberships.filter((m) => m.schoolId === primarySchoolId)
+    : [];
+  const schoolRoles = Array.from(new Set(schoolMemberships.map((m) => m.roleCode)));
+  const familyModes = schoolRoles.filter((r) => FAMILY_MODE_ROLES.includes(r));
+  const staffRoles = schoolRoles.filter((r) => !FAMILY_MODE_ROLES.includes(r));
+
+  if (requestedRoleCode && !schoolRoles.includes(requestedRoleCode)) {
+    return privateJson(
+      errorEnvelope({ code: "ROLE_ACCESS_DENIED", message: "You do not hold the requested role in this school.", requestId }),
+      403,
+      requestId,
+      routeCtx
+    );
+  }
+
+  // Never silently union permissions across schools or across multiple distinct roles when a role is selected!
+  const effectiveRoleCode = requestedRoleCode || (staffRoles.length === 1 ? staffRoles[0] : familyModes.length === 1 && staffRoles.length === 0 ? familyModes[0] : null);
+  const scopedMemberships = effectiveRoleCode
+    ? schoolMemberships.filter((m) => m.roleCode === effectiveRoleCode)
+    : schoolMemberships.filter((m) => !FAMILY_MODE_ROLES.includes(m.roleCode)).length > 1
+      ? []
+      : schoolMemberships;
+  const permissions = Array.from(new Set(scopedMemberships.flatMap((m) => m.permissionCodes))).sort();
 
   const admin = getOpsAdminClient();
   const flags: Record<string, boolean> = {};
@@ -55,12 +91,6 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const familyModes = identity.activeRoles.filter((r) => FAMILY_MODE_ROLES.includes(r));
-  const staffRoles = identity.activeRoles.filter((r) => !FAMILY_MODE_ROLES.includes(r));
-  const permissions = Array.from(
-    new Set(identity.memberships.flatMap((m) => m.permissionCodes))
-  ).sort();
-
   return privateJson(
     {
       success: true,
@@ -70,12 +100,21 @@ export async function GET(request: NextRequest) {
       clientVersionSupported: versionOk,
       authMode: routeCtx.authMode,
       schoolId: primarySchoolId,
+      availableSchoolIds: schoolIds,
       school,
       profile: identity.profile,
       mfa: identity.mfa,
+      selectedRoleCode: effectiveRoleCode,
+      requiresRoleSelection: !effectiveRoleCode && staffRoles.length > 1,
       familyModes,
       staffRoles,
-      activeRoles: identity.activeRoles,
+      activeRoles: schoolRoles,
+      memberships: identity.memberships.map((m) => ({
+        schoolId: m.schoolId,
+        branchId: m.branchId,
+        roleCode: m.roleCode,
+        permissionCount: m.permissionCodes.length,
+      })),
       permissions,
       featureFlags: flags,
       liveFinanceEnabled: process.env.ENABLE_LIVE_FINANCE === "true",

@@ -112,5 +112,34 @@ export async function DELETE(request: NextRequest) {
     .eq("profile_id", identity.profile.id);
 
   if (error) return privateJson(errorEnvelope({ code: "REVOKE_FAILED", message: "Could not revoke device.", requestId }), 400, requestId, routeCtx);
-  return privateJson({ success: true, requestId, revokedDeviceId: deviceId }, 200, requestId, routeCtx);
+  return privateJson({ success: true, requestId, revokedDeviceId: deviceId, note: "Push device registration revoked. Sign out globally in account security to revoke active Auth sessions on other devices." }, 200, requestId, routeCtx);
+}
+
+export async function PATCH(request: NextRequest) {
+  const requestId = request.headers.get("x-request-id") || createRequestId();
+  const routeCtx = createSupabaseRouteClient(request);
+  if (!routeCtx) return privateJson(errorEnvelope({ code: "AUTH_UNCONFIGURED", message: "Service unavailable.", requestId }), 503, requestId);
+  if (routeCtx.authMode === "cookie" && !isSameOriginRequest({ requestUrl: request.url, originHeader: request.headers.get("origin"), refererHeader: request.headers.get("referer"), appOriginEnv: process.env.NEXT_PUBLIC_APP_ORIGIN })) {
+    return privateJson(errorEnvelope({ code: "CSRF_ORIGIN_DENIED", message: "Cross-origin request denied.", requestId }), 403, requestId);
+  }
+  const identity = await resolveServerIdentity(routeCtx.supabase);
+  if (!identity.ok || !identity.profile) {
+    return privateJson(errorEnvelope({ code: identity.ok ? "AUTH_REQUIRED" : identity.code, message: "Sign in required.", requestId }), identity.ok ? 401 : identity.status, requestId, routeCtx);
+  }
+  const body = (await request.json().catch(() => null)) as { deviceId?: string; pushOptIn?: boolean } | null;
+  if (!body?.deviceId || typeof body.pushOptIn !== "boolean") {
+    return privateJson(errorEnvelope({ code: "VALIDATION_FAILED", message: "Provide deviceId and pushOptIn.", requestId }), 422, requestId, routeCtx);
+  }
+  const admin = getOpsAdminClient();
+  if (!admin) return privateJson(errorEnvelope({ code: "SERVICE_UNAVAILABLE", message: "Service unavailable.", requestId }), 503, requestId, routeCtx);
+  const { data, error } = await admin
+    .from("mobile_push_devices")
+    .update({ push_opt_in: body.pushOptIn, last_seen_at: new Date().toISOString() })
+    .eq("id", body.deviceId)
+    .eq("profile_id", identity.profile.id)
+    .is("revoked_at", null)
+    .select("id, app_kind, platform, device_label, push_opt_in, app_version, last_seen_at")
+    .maybeSingle();
+  if (error || !data) return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Active device not found.", requestId }), 404, requestId, routeCtx);
+  return privateJson({ success: true, requestId, pushDeliveryEnabled: false, device: data }, 200, requestId, routeCtx);
 }

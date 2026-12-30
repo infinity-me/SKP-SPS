@@ -226,14 +226,104 @@ export class SkpMobileSession {
   }
 
   /**
-   * Immediately wipes local session first, then attempts server logout (discloses offline residual risk).
+   * Lists verified/unverified MFA factors for the current native session (Supabase Auth GoTrue API).
    */
-  async signOut(): Promise<{ localCleared: true; serverRevoked: boolean }> {
+  async listMfaFactors(): Promise<ApiResult<{ totp: Array<{ id: string; friendlyName: string; status: string }> }>> {
+    const requestId = makeRequestId();
+    const token = await this.getValidAccessToken(false);
+    if (!token) return { ok: false, status: 401, code: "AUTH_REQUIRED", message: "Sign in required.", requestId };
+    try {
+      const res = await fetch(`${this.supabaseUrl}/auth/v1/user`, {
+        headers: { apikey: this.supabaseAnonKey, Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json().catch(() => null)) as { factors?: Array<{ id: string; factor_type: string; friendly_name?: string; status: string }> } | null;
+      if (!res.ok || !json) return { ok: false, status: res.status || 400, code: "MFA_LIST_FAILED", message: "Could not load authenticator status.", requestId };
+      const totp = (json.factors ?? [])
+        .filter((f) => f.factor_type === "totp")
+        .map((f) => ({ id: f.id, friendlyName: f.friendly_name || "Authenticator", status: f.status }));
+      return { ok: true, status: 200, data: { totp }, requestId };
+    } catch {
+      return { ok: false, status: 0, code: "NETWORK_UNAVAILABLE", message: "Network unavailable.", requestId };
+    }
+  }
+
+  /**
+   * Enrols a new TOTP authenticator factor inside the native app (returns secret/URI ONLY in memory for display).
+   */
+  async enrollTotp(friendlyName = "SKP Staff App"): Promise<ApiResult<{ factorId: string; secret: string; uri: string }>> {
+    const requestId = makeRequestId();
+    const token = await this.getValidAccessToken(false);
+    if (!token) return { ok: false, status: 401, code: "AUTH_REQUIRED", message: "Sign in required.", requestId };
+    try {
+      const res = await fetch(`${this.supabaseUrl}/auth/v1/factors`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: this.supabaseAnonKey, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ factor_type: "totp", friendly_name: friendlyName }),
+      });
+      const json = (await res.json().catch(() => null)) as { id?: string; totp?: { secret?: string; uri?: string }; msg?: string; error_description?: string } | null;
+      if (!res.ok || !json?.id || !json?.totp?.secret) {
+        return { ok: false, status: res.status || 400, code: "MFA_ENROLL_FAILED", message: String(json?.msg || json?.error_description || "Could not start authenticator setup."), requestId };
+      }
+      return { ok: true, status: 200, data: { factorId: json.id, secret: json.totp.secret, uri: json.totp.uri || "" }, requestId };
+    } catch {
+      return { ok: false, status: 0, code: "NETWORK_UNAVAILABLE", message: "Network unavailable.", requestId };
+    }
+  }
+
+  /**
+   * Completes native TOTP MFA challenge + verify, upgrading the stored session token to AAL2!
+   * Never logs the 6-digit code or access token.
+   */
+  async challengeAndVerifyTotp(factorId: string, code: string): Promise<ApiResult<StoredSession>> {
+    const requestId = makeRequestId();
+    const cleanCode = String(code || "").replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      return { ok: false, status: 422, code: "INVALID_TOTP_FORMAT", message: "Enter the 6-digit authenticator code.", requestId };
+    }
+    const token = await this.getValidAccessToken(false);
+    const current = await this.load();
+    if (!token || !current) return { ok: false, status: 401, code: "AUTH_REQUIRED", message: "Sign in required.", requestId };
+    try {
+      const chRes = await fetch(`${this.supabaseUrl}/auth/v1/factors/${encodeURIComponent(factorId)}/challenge`, {
+        method: "POST",
+        headers: { apikey: this.supabaseAnonKey, Authorization: `Bearer ${token}` },
+      });
+      const chJson = (await chRes.json().catch(() => null)) as { id?: string; msg?: string } | null;
+      if (!chRes.ok || !chJson?.id) {
+        return { ok: false, status: chRes.status || 400, code: "MFA_CHALLENGE_FAILED", message: String(chJson?.msg || "Could not create MFA challenge."), requestId };
+      }
+      const verRes = await fetch(`${this.supabaseUrl}/auth/v1/factors/${encodeURIComponent(factorId)}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: this.supabaseAnonKey, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ challenge_id: chJson.id, code: cleanCode }),
+      });
+      const verJson = (await verRes.json().catch(() => null)) as Record<string, any> | null;
+      if (!verRes.ok || !verJson?.access_token || !verJson?.refresh_token) {
+        return { ok: false, status: verRes.status || 401, code: "INVALID_TOTP_CODE", message: String(verJson?.msg || verJson?.error_description || "Invalid or expired 6-digit code."), requestId };
+      }
+      const upgraded: StoredSession = {
+        accessToken: String(verJson.access_token),
+        refreshToken: String(verJson.refresh_token),
+        expiresAt: Number(verJson.expires_at || Math.floor(Date.now() / 1000) + Number(verJson.expires_in || 3600)),
+        userId: String(verJson.user?.id || current.userId),
+        email: verJson.user?.email ? String(verJson.user.email) : current.email,
+      };
+      await this.save(upgraded);
+      return { ok: true, status: 200, data: upgraded, requestId };
+    } catch {
+      return { ok: false, status: 0, code: "NETWORK_UNAVAILABLE", message: "Network unavailable. Try verifying again when connected.", requestId };
+    }
+  }
+
+  /**
+   * Immediately wipes local session first, then attempts server logout (local or global to revoke all devices).
+   */
+  async signOut(scope: "local" | "global" = "local"): Promise<{ localCleared: true; serverRevoked: boolean }> {
     const prev = await this.load();
     await this.save(null);
     if (!prev?.accessToken) return { localCleared: true, serverRevoked: true };
     try {
-      const res = await fetch(`${this.supabaseUrl}/auth/v1/logout?scope=local`, {
+      const res = await fetch(`${this.supabaseUrl}/auth/v1/logout?scope=${scope}`, {
         method: "POST",
         headers: {
           apikey: this.supabaseAnonKey,
@@ -384,7 +474,7 @@ export class ScopedSubjectCache {
 // ── P8-I Offline Attendance Draft Queue & Conflict Engine ──────────────────
 
 export type AttendanceStatus = "present" | "absent" | "late" | "leave";
-export type DraftSyncState = "draft" | "unsent" | "syncing" | "conflict" | "committed" | "expired" | "cancelled";
+export type DraftSyncState = "draft" | "unsent" | "syncing" | "conflict" | "committed" | "expired" | "cancelled" | "validation_failed";
 
 export interface OfflineAttendanceDraft {
   operationId: string;
@@ -392,6 +482,7 @@ export interface OfflineAttendanceDraft {
   schoolId: string;
   branchId: string | null;
   sectionId: string;
+  sectionLabel?: string;
   sessionId: string;
   sessionDate: string; // YYYY-MM-DD
   period: number | null;
@@ -401,6 +492,9 @@ export interface OfflineAttendanceDraft {
   state: DraftSyncState;
   savedAtIso: string;
   expiresAtIso: string;
+  attemptCount?: number;
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
   conflictDetail?: {
     code: string;
     message: string;
@@ -493,7 +587,13 @@ export class AttendanceDraftQueue {
       return exp;
     }
 
-    const syncing: OfflineAttendanceDraft = { ...draft, state: "syncing" };
+    const syncing: OfflineAttendanceDraft = {
+      ...draft,
+      state: "syncing",
+      attemptCount: (draft.attemptCount ?? 0) + 1,
+      lastErrorCode: undefined,
+      lastErrorMessage: undefined,
+    };
     await this.upsert(syncing);
 
     const payloadEntries = Object.entries(draft.entries).map(([enrolmentId, status]) => ({ enrolmentId, status }));
@@ -514,7 +614,7 @@ export class AttendanceDraftQueue {
 
     if (res.ok) {
       const done: OfflineAttendanceDraft = {
-        ...draft,
+        ...syncing,
         state: "committed",
         baseVersion: Number(res.data.version ?? draft.baseVersion + 1),
         conflictDetail: undefined,
@@ -524,7 +624,12 @@ export class AttendanceDraftQueue {
     }
 
     if (res.status === 0) {
-      const unsent: OfflineAttendanceDraft = { ...draft, state: "unsent" };
+      const unsent: OfflineAttendanceDraft = {
+        ...syncing,
+        state: "unsent",
+        lastErrorCode: res.code,
+        lastErrorMessage: "No connection — draft kept safely on device for retry.",
+      };
       await this.upsert(unsent);
       return unsent;
     }
@@ -532,8 +637,10 @@ export class AttendanceDraftQueue {
     if (res.status === 409) {
       const c = (res.conflict || {}) as { currentVersion?: number; serverEntries?: Array<{ enrolmentId: string; status: AttendanceStatus; version: number }> };
       const conflicted: OfflineAttendanceDraft = {
-        ...draft,
+        ...syncing,
         state: "conflict",
+        lastErrorCode: res.code,
+        lastErrorMessage: res.message,
         conflictDetail: {
           code: res.code,
           message: res.message,
@@ -547,17 +654,33 @@ export class AttendanceDraftQueue {
 
     if (res.status === 403 || res.status === 401) {
       const cancelled: OfflineAttendanceDraft = {
-        ...draft,
+        ...syncing,
         state: "cancelled",
+        lastErrorCode: res.code,
+        lastErrorMessage: res.message,
         conflictDetail: { code: res.code, message: res.message },
       };
       await this.upsert(cancelled);
       return cancelled;
     }
 
+    if (res.status === 400 || res.status === 422) {
+      const invalid: OfflineAttendanceDraft = {
+        ...syncing,
+        state: "validation_failed",
+        lastErrorCode: res.code,
+        lastErrorMessage: res.message,
+        conflictDetail: { code: res.code, message: res.message },
+      };
+      await this.upsert(invalid);
+      return invalid;
+    }
+
     const failed: OfflineAttendanceDraft = {
-      ...draft,
+      ...syncing,
       state: "unsent",
+      lastErrorCode: res.code,
+      lastErrorMessage: res.message,
       conflictDetail: { code: res.code, message: res.message },
     };
     await this.upsert(failed);

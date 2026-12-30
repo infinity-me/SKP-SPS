@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
+import mobileContracts from "../../../../../../../packages/contracts/src/mobile.js";
 import { privateJson } from "@/lib/auth/admin-guard";
 import { requireFamilyApi } from "@/server/academics/db";
 import { buildInboxAccessChecker, getCommsAdminClient, type InboxRowRaw } from "@/server/comms/db";
@@ -8,6 +9,7 @@ import { buildInboxAccessChecker, getCommsAdminClient, type InboxRowRaw } from "
 export const dynamic = "force-dynamic";
 
 const { errorEnvelope } = contracts;
+const { parseChildSelectionFromSearchParams } = mobileContracts;
 
 const InboxActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("mark_read"), messageId: z.string().uuid() }),
@@ -38,10 +40,24 @@ export async function GET(request: NextRequest) {
 
   const canReadRow = buildInboxAccessChecker(ctx);
   const messageId = request.nextUrl.searchParams.get("id");
-  const studentFilter = request.nextUrl.searchParams.get("studentId");
+  const scopeParam = request.nextUrl.searchParams.get("scope"); // optional "staff" excludes child-scoped Family rows!
+  const includeAccountWide = request.nextUrl.searchParams.get("includeAccountWide") === "true";
   const statusFilter = request.nextUrl.searchParams.get("status"); // unread | read | all
   const topicFilter = request.nextUrl.searchParams.get("topic");
   const limit = Math.min(Math.max(Number(request.nextUrl.searchParams.get("limit") || 40), 1), 100);
+
+  const parsedStudent = parseChildSelectionFromSearchParams(request.nextUrl.searchParams, { allowWebAlias: false });
+  if (!parsedStudent.ok) {
+    return privateJson(errorEnvelope({ code: parsedStudent.code, message: parsedStudent.message, requestId: ctx.requestId }), parsedStudent.status, ctx.requestId, ctx.routeCtx);
+  }
+  const studentFilter = parsedStudent.studentId;
+  if (studentFilter) {
+    const isOwn = ctx.ownStudent?.studentId.toLowerCase() === studentFilter;
+    const isLinked = ctx.linkedChildren.some((c) => c.studentId.toLowerCase() === studentFilter);
+    if (!isOwn && !isLinked) {
+      return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "You do not have active permission to view messages for this student.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
+    }
+  }
 
   if (messageId) {
     const { data: one } = await admin
@@ -49,10 +65,25 @@ export async function GET(request: NextRequest) {
       .select("id, school_id, event_id, recipient_profile_id, student_id, subject_type, required_scope, category, quarantined, event_key, title, body, action_link, read_at, created_at")
       .eq("id", messageId)
       .maybeSingle();
-    if (!one || !canReadRow(one as InboxRowRaw)) {
+    if (!one || !canReadRow(one as InboxRowRaw) || (scopeParam === "staff" && one.student_id !== null)) {
       return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "This message is not available for your current account permissions.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
     }
-    return privateJson({ success: true, requestId: ctx.requestId, message: one }, 200, ctx.requestId, ctx.routeCtx);
+    return privateJson({
+      success: true,
+      requestId: ctx.requestId,
+      message: {
+        id: one.id,
+        eventKey: one.event_key,
+        category: one.category,
+        studentId: one.student_id,
+        subjectType: one.subject_type,
+        title: one.title,
+        body: one.body,
+        actionLink: one.action_link,
+        readAt: one.read_at,
+        createdAt: one.created_at,
+      },
+    }, 200, ctx.requestId, ctx.routeCtx);
   }
 
   const { data: allRows } = await admin
@@ -63,10 +94,19 @@ export async function GET(request: NextRequest) {
     .limit(200);
 
   const authorized = ((allRows ?? []) as InboxRowRaw[]).filter(canReadRow);
-  const unreadTotal = authorized.filter((r) => !r.read_at).length;
+  const accountUnreadCount = authorized.filter((r) => r.student_id === null && !r.read_at).length;
 
-  let filtered = authorized;
-  if (studentFilter) filtered = filtered.filter((r) => r.student_id === studentFilter);
+  let scopedRows = authorized;
+  if (scopeParam === "staff") {
+    scopedRows = authorized.filter((r) => r.student_id === null);
+  } else if (studentFilter) {
+    scopedRows = authorized.filter((r) => r.student_id === studentFilter || (includeAccountWide && r.student_id === null));
+  }
+
+  // Scoped unread count matches the exact visible scope (never leaks sibling unread counts!)
+  const scopedUnreadCount = scopedRows.filter((r) => !r.read_at).length;
+
+  let filtered = scopedRows;
   if (statusFilter === "unread") filtered = filtered.filter((r) => !r.read_at);
   if (statusFilter === "read") filtered = filtered.filter((r) => Boolean(r.read_at));
   if (topicFilter && topicFilter !== "all") filtered = filtered.filter((r) => r.event_key.startsWith(topicFilter) || r.category === topicFilter);
@@ -80,7 +120,8 @@ export async function GET(request: NextRequest) {
     {
       success: true,
       requestId: ctx.requestId,
-      unreadCount: unreadTotal,
+      unreadCount: scopedUnreadCount,
+      accountUnreadCount,
       items: filtered.slice(0, limit).map((r) => ({
         id: r.id,
         eventKey: r.event_key,
@@ -128,6 +169,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "mark_all_read") {
+    if (d.studentId) {
+      const isOwn = ctx.ownStudent?.studentId === d.studentId;
+      const isLinked = ctx.linkedChildren.some((c) => c.studentId === d.studentId);
+      if (!isOwn && !isLinked) {
+        return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "You do not have active permission for this student.", requestId: ctx.requestId }), 403, ctx.requestId, ctx.routeCtx);
+      }
+    }
     const { data: rows } = await admin
       .from("inbox_messages")
       .select("id, school_id, recipient_profile_id, student_id, required_scope, quarantined, read_at")

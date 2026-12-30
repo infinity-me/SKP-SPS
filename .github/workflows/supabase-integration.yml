@@ -271,6 +271,14 @@ jobs:
           P8_E2E_REPORT_PATH=artifacts/phase8-e2e-report.json \
           node tests/integration/phase8-mobile-contracts-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
+      - name: Run Phase 8.1 Regression E2E Suite (R2 ₹650 parity, scoped inbox, capabilities, teacher exams RBAC, library 000901, payroll self, D15, D19 QR, D28)
+        run: |
+          mkdir -p artifacts
+          REQUIRE_LIVE_SUPABASE=true \
+          TEST_APP_ORIGIN=http://127.0.0.1:3000 \
+          P81_E2E_REPORT_PATH=artifacts/phase8-1-e2e-report.json \
+          node tests/integration/phase8-1-regressions-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
       - name: Run signed-in Playwright browser E2E (U1-U6 & M21)
         run: |
           mkdir -p artifacts/browser

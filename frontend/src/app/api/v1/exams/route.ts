@@ -118,9 +118,50 @@ export async function GET(request: NextRequest) {
 
   const examId = request.nextUrl.searchParams.get("examinationId");
   const paperIdParam = request.nextUrl.searchParams.get("paperId");
+  const actor = guard.identity.profile!.id;
+  const canReviewAll = guard.identity.memberships.some(
+    (m) =>
+      m.schoolId === guard.schoolId &&
+      (["admin", "principal", "director", "academic_coordinator"].includes(m.roleCode) ||
+        m.permissionCodes.some((p) => ["results.review", "results.publish", "marks.publish", "results.correct", "reports.reissue"].includes(p)))
+  );
+
+  let allowedPaperIds: Set<string> | null = null;
+  if (!canReviewAll) {
+    const todayIst = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const [taR, subR, allPapersR] = await Promise.all([
+      admin.from("teaching_assignments").select("section_id, subject_id").eq("school_id", guard.schoolId).eq("profile_id", actor).eq("status", "active").lte("valid_from", todayIst).or(`valid_to.is.null,valid_to.gte.${todayIst}`),
+      admin.from("substitutions").select("timetable_entries(section_id, subject_id)").eq("school_id", guard.schoolId).eq("substitute_profile_id", actor).eq("substitute_date", todayIst).eq("status", "published"),
+      admin.from("papers").select("id, section_id, subject_id").eq("school_id", guard.schoolId),
+    ]);
+    const assignedPairs = new Set<string>();
+    const assignedClassSecs = new Set<string>();
+    for (const ta of taR.data ?? []) {
+      if (ta.section_id) {
+        if (ta.subject_id) assignedPairs.add(`${ta.section_id}:${ta.subject_id}`);
+        else assignedClassSecs.add(String(ta.section_id));
+      }
+    }
+    for (const s of (subR.data ?? []) as Array<{ timetable_entries?: { section_id?: string; subject_id?: string } }>) {
+      const te = s.timetable_entries;
+      if (te?.section_id && te?.subject_id) {
+        assignedPairs.add(`${te.section_id}:${te.subject_id}`);
+      }
+    }
+    allowedPaperIds = new Set<string>();
+    for (const p of allPapersR.data ?? []) {
+      if (assignedClassSecs.has(String(p.section_id)) || assignedPairs.has(`${p.section_id}:${p.subject_id}`)) {
+        allowedPaperIds.add(String(p.id));
+      }
+    }
+  }
+
   let paperRoster: Array<{ enrolmentId: string; studentId: string; admissionNo: string; fullName: string; rollNo: number | null; outcome: string; score: number | null; reason: string; revision: number }> = [];
 
   if (paperIdParam) {
+    if (allowedPaperIds && !allowedPaperIds.has(paperIdParam)) {
+      return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "You are not assigned to view this examination paper.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    }
     const { data: paper } = await admin.from("papers").select("id, section_id").eq("school_id", guard.schoolId).eq("id", paperIdParam).maybeSingle();
     if (paper) {
       const [enrolR, pmR] = await Promise.all([
@@ -156,7 +197,7 @@ export async function GET(request: NextRequest) {
     admin.from("grading_versions").select("*").eq("school_id", guard.schoolId).order("effective_from", { ascending: false }),
     examId
       ? admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).eq("examination_id", examId)
-      : admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).limit(100),
+      : admin.from("papers").select("*, subjects(name, code), sections(name, classes(name))").eq("school_id", guard.schoolId).order("created_at", { ascending: false }).limit(100),
     examId
       ? admin.from("marks").select("id, paper_id, enrolment_id, revision, outcome, score, reason, created_at").eq("school_id", guard.schoolId).order("revision", { ascending: false }).limit(500)
       : Promise.resolve({ data: [] }),
@@ -167,18 +208,25 @@ export async function GET(request: NextRequest) {
     admin.from("exam_seating").select("*").eq("school_id", guard.schoolId).limit(200),
   ]);
 
+  const scopedPapers = allowedPaperIds ? (papersR.data ?? []).filter((p: { id: string }) => allowedPaperIds!.has(String(p.id))) : (papersR.data ?? []);
+  const scopedMarks = allowedPaperIds ? (marksR.data ?? []).filter((m: { paper_id: string }) => allowedPaperIds!.has(String(m.paper_id))) : (marksR.data ?? []);
+  const scopedReevals = allowedPaperIds ? (reevalR.data ?? []).filter((rv: { paper_id: string }) => allowedPaperIds!.has(String(rv.paper_id))) : (reevalR.data ?? []);
+  const scopedSeating = allowedPaperIds ? (seatR.data ?? []).filter((st: { paper_id: string }) => allowedPaperIds!.has(String(st.paper_id))) : (seatR.data ?? []);
+  const scopedReports = canReviewAll ? (reportsR.data ?? []) : [];
+
   return privateJson(
     {
       success: true,
       requestId: guard.requestId,
+      canReviewAll,
       examinations: examsR.data ?? [],
       gradingVersions: gvR.data ?? [],
-      papers: papersR.data ?? [],
+      papers: scopedPapers,
       paperRoster,
-      marks: marksR.data ?? [],
-      reports: reportsR.data ?? [],
-      reEvaluations: reevalR.data ?? [],
-      seating: seatR.data ?? [],
+      marks: scopedMarks,
+      reports: scopedReports,
+      reEvaluations: scopedReevals,
+      seating: scopedSeating,
     },
     200,
     guard.requestId,
