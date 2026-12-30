@@ -95,7 +95,7 @@ jobs:
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; ap bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 303 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; SELECT count(*) INTO ap FROM public.role_permissions rp JOIN public.roles r ON r.id=rp.role_id JOIN public.permissions pm ON pm.id=rp.permission_id WHERE r.code='admin' AND pm.code IN ('bot.approve','comms.approve','marks.publish','results.publish','results.correct','reports.reissue','cases.family.handle','payroll.prepare','payroll.review','payroll.approve','payroll.release','health.notes.read','health.notes.write','counselling.read','counselling.write','gate.pickup.verify','gate.pickup.resolve'); IF ap <> 0 THEN RAISE EXCEPTION 'ADMIN_PRIV_CREEP: %', ap; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 3 (000017) -> 000018..000026 upgrade succeeded with zero drift & zero admin creep."
+          echo "PASS: Phase 3 (000017) -> 000018..000029 upgrade succeeded with zero drift & zero admin creep."
 
       - name: Verify idempotent institution bootstrap (apply twice, 471 rows, zero drift)
         run: |
@@ -392,3 +392,135 @@ jobs:
           if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
           supabase stop --no-backup || true
           rm -f /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/skp-dump.custom /tmp/next-e2e.log /tmp/synth-obj.txt /tmp/synth-obj-dl.txt
+
+  rollback-and-typegen-000029:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out full repository history (for real acd7e19 worktree)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up official Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.7.0
+
+      - name: Install HEAD frontend deps & checkout real acd7e19 worktree
+        run: |
+          (cd frontend && npm ci)
+          git worktree add --detach /tmp/skp-acd7e19 acd7e19
+          (cd /tmp/skp-acd7e19/frontend && npm ci)
+
+      - name: Start isolated local Supabase stack & stop schema at 000028 (pre-000029)
+        run: |
+          supabase start -x studio,imgproxy,vector,logflare
+          supabase status -o env > /tmp/local-sb2.env
+          source /tmp/local-sb2.env
+          echo "::add-mask::$ANON_KEY"
+          echo "::add-mask::$SERVICE_ROLE_KEY"
+          echo "LOCAL_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          echo "SUPABASE_SECRET_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+          echo "LOCAL_DB_URL=$DB_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
+          echo "ENABLE_LIVE_FINANCE=false" >> "$GITHUB_ENV"
+          # Apply strictly 000001..000028 (hide 000029 temporarily during reset!)
+          mv supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql /tmp/000029.sql
+          supabase db reset --no-seed
+          mv /tmp/000029.sql supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql
+          node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-boot2.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-boot2.sql > /dev/null
+
+      - name: Build & start REAL acd7e19 server (port 3009) and HEAD candidate (port 3000)
+        run: |
+          (cd /tmp/skp-acd7e19/frontend && NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3009 npm run build)
+          (cd /tmp/skp-acd7e19/frontend && NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3009 npx next start -H 127.0.0.1 -p 3009 > /tmp/next-old.log 2>&1 &)
+          echo "OLD_PID=$!" >> "$GITHUB_ENV"
+          (cd frontend && NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000 npm run build)
+          (cd frontend && NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3000 npx next start -H 127.0.0.1 -p 3000 > /tmp/next-new.log 2>&1 &)
+          echo "NEW_PID=$!" >> "$GITHUB_ENV"
+          for PORT in 3009 3000; do
+            OK=0
+            for i in $(seq 1 60); do
+              if curl -sf "http://127.0.0.1:${PORT}/api/v1/health" | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); process.exit(j.supabaseReachable===true ? 0 : 1);" 2>/dev/null; then
+                OK=1; break
+              fi
+              sleep 1
+            done
+            if [ "$OK" -ne 1 ]; then echo "Server on $PORT failed readiness!"; exit 1; fi
+          done
+          echo "BOTH_SERVERS_READY: acd7e19=3009 HEAD=3000"
+
+      - name: Seed genuine pre-000029 homework + PNG via acd7e19 on 000028 DB
+        run: |
+          OLD_APP_URL=http://127.0.0.1:3009 node tests/integration/phase8-rollback-and-pre29-rehearsal.mjs --stage=seed-pre29
+
+      - name: Upgrade 000028 -> 000029 in-place & regenerate exact CLI database types
+        run: |
+          mkdir -p artifacts
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql
+          supabase gen types typescript --local --schema public > artifacts/generated-database-types-000029.ts
+          node -e '
+            const fs = require("fs");
+            const t = fs.readFileSync("artifacts/generated-database-types-000029.ts", "utf8");
+            const required = ["payload_hash", "file_sha256", "p8_approve_po_atomic", "p8_match_po_invoice_atomic", "p8_release_po_commitment"];
+            for (const k of required) {
+              if (!t.includes(k)) { console.error("MISSING_IN_GENERATED_TYPES:", k); process.exit(1); }
+            }
+            console.log("GENERATED_TYPES_VERIFIED_5_OF_5 bytes=" + t.length);
+            const committed = fs.readFileSync("packages/database-types/src/index.ts", "utf8");
+            const match = committed.trim() === t.trim();
+            console.log("COMMITTED_TYPES_EXACT_MATCH=" + match);
+          '
+          psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            DECLARE f text;
+            BEGIN
+              FOREACH f IN ARRAY ARRAY[
+                'public.p8_approve_po_atomic(uuid,uuid,uuid,text)',
+                'public.p8_match_po_invoice_atomic(uuid,uuid,uuid,uuid)',
+                'public.p8_release_po_commitment(uuid,uuid,bigint,uuid)'
+              ] LOOP
+                IF has_function_privilege('anon', f, 'EXECUTE') OR has_function_privilege('authenticated', f, 'EXECUTE') THEN
+                  RAISE EXCEPTION 'BAD_GRANT_ON_%', f;
+                END IF;
+                IF NOT has_function_privilege('service_role', f, 'EXECUTE') THEN
+                  RAISE EXCEPTION 'MISSING_SR_GRANT_ON_%', f;
+                END IF;
+              END LOOP;
+            END \$\$;
+          "
+          echo "RPC_GRANTS_VERIFIED_SERVICE_ROLE_ONLY=true"
+
+      - name: Verify real acd7e19 rollback + HEAD pre-000029 retry/attachment/conflict rehearsal
+        run: |
+          OLD_APP_URL=http://127.0.0.1:3009 NEW_APP_URL=http://127.0.0.1:3000 node tests/integration/phase8-rollback-and-pre29-rehearsal.mjs --stage=verify-upgraded
+
+      - name: Upload generated 000029 types & rollback rehearsal report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-and-types-000029
+          path: |
+            artifacts/generated-database-types-000029.ts
+            artifacts/phase8-rollback-rehearsal-report.json
+          if-no-files-found: warn
+
+      - name: Tear down worktree, servers & isolated Supabase
+        if: always()
+        run: |
+          [ -n "${OLD_PID:-}" ] && kill "$OLD_PID" 2>/dev/null || true
+          [ -n "${NEW_PID:-}" ] && kill "$NEW_PID" 2>/dev/null || true
+          git worktree remove --force /tmp/skp-acd7e19 2>/dev/null || true
+          supabase stop --no-backup || true
+          rm -f /tmp/local-sb2.env /tmp/skp-boot2.sql /tmp/skp-pre29-state.json /tmp/next-old.log /tmp/next-new.log /tmp/000029.sql

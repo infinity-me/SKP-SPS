@@ -565,30 +565,41 @@ export async function POST(request: NextRequest) {
 
     const payloadHash = await sha256Hex(JSON.stringify([textBody, fileName, fileSha256 ?? ""]));
 
-    const matchesExistingPayload = (dup: Record<string, unknown>): boolean => {
+    const matchesExistingPayload = async (dup: Record<string, unknown>): Promise<boolean> => {
       if (typeof dup.payload_hash === "string" && dup.payload_hash.length === 64) {
         return dup.payload_hash === payloadHash;
       }
-      // Backward compatibility for rows inserted prior to 000029 (strict field equality — never silent replay on collision!)
-      return (
-        String(dup.text_body ?? "") === textBody &&
-        String(dup.file_name ?? "") === fileName &&
-        String(dup.file_sha256 ?? "") === String(fileSha256 ?? "")
-      );
+      // Backward compatibility for rows inserted prior to 000029 (strict equality — never silent replay on collision!)
+      if (String(dup.text_body ?? "") !== textBody || String(dup.file_name ?? "") !== fileName) {
+        return false;
+      }
+      const existingKey = typeof dup.file_object_key === "string" ? dup.file_object_key : null;
+      if (!existingKey && !fileSha256) return true;
+      if (Boolean(existingKey) !== Boolean(fileSha256)) return false;
+      if (typeof dup.file_sha256 === "string" && dup.file_sha256.length === 64) {
+        return dup.file_sha256 === fileSha256;
+      }
+      // Pre-000029 attachment row where file_sha256 is NULL: verify metadata and actual stored bytes SHA-256!
+      if (fileSize !== null && Number(dup.file_size) !== fileSize) return false;
+      if (fileMime !== null && dup.file_mime !== fileMime) return false;
+      const { data: storedBlob, error: storedErr } = await admin.storage.from("academic-files").download(existingKey!);
+      if (storedErr || !storedBlob) return false;
+      const storedSha = await sha256Hex(new Uint8Array(await storedBlob.arrayBuffer()));
+      return storedSha === fileSha256;
     };
 
     // Strict idempotency check BEFORE storage upload so retries never create orphan objects!
     if (d.idempotencyKey) {
       const { data: dup } = await admin
         .from("assignment_submissions")
-        .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
+        .select("id, assignment_id, student_id, revision_no, text_body, file_object_key, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
         .eq("school_id", scoped.schoolId)
         .eq("assignment_id", asg.id)
         .eq("student_id", scoped.studentId)
         .eq("idempotency_key", d.idempotencyKey)
         .maybeSingle();
       if (dup) {
-        if (!matchesExistingPayload(dup as Record<string, unknown>)) {
+        if (!(await matchesExistingPayload(dup as Record<string, unknown>))) {
           return privateJson(
             errorEnvelope({
               code: "IDEMPOTENCY_KEY_CONFLICT",
@@ -670,7 +681,7 @@ export async function POST(request: NextRequest) {
         if (d.idempotencyKey) {
           const { data: winner } = await admin
             .from("assignment_submissions")
-            .select("id, assignment_id, student_id, revision_no, text_body, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
+            .select("id, assignment_id, student_id, revision_no, text_body, file_object_key, file_name, file_mime, file_size, status, is_late, score, feedback, feedback_released_at, submitted_at, payload_hash, file_sha256")
             .eq("school_id", scoped.schoolId)
             .eq("assignment_id", asg.id)
             .eq("student_id", scoped.studentId)
@@ -678,7 +689,7 @@ export async function POST(request: NextRequest) {
             .maybeSingle();
           if (winner) {
             if (fileKey) await admin.storage.from("academic-files").remove([fileKey]).catch(() => undefined);
-            if (!matchesExistingPayload(winner as Record<string, unknown>)) {
+            if (!(await matchesExistingPayload(winner as Record<string, unknown>))) {
               return privateJson(
                 errorEnvelope({
                   code: "IDEMPOTENCY_KEY_CONFLICT",
