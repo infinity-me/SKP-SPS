@@ -19,13 +19,11 @@ appId: in.skpsps.family.isolated
     visible:
       id: "family-child-chip-0"
     timeout: 25000
-- tapOn:
-    id: "family-child-chip-0"
+- tapOn: "आरोही विद्यार्थी N25"
 - extendedWaitUntil:
     visible: "650.00"
     timeout: 20000
-- tapOn:
-    id: "family-child-chip-1"
+- tapOn: "रोहन भाई N25 Sibling B"
 - extendedWaitUntil:
     visible: "Unavailable / Restricted"
     timeout: 20000

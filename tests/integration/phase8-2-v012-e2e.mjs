@@ -338,9 +338,10 @@ await scenario("P82-02 Teacher homework scoping, private notes, guardian 403 & e
   assert.equal((await teacherB.req("/api/v1/learning", { method: "POST", body: { action: "review_submission", submissionId: southSubId, feedback: "Bad", status: "reviewed" } })).status, 403);
   assert.equal((await teacherB.req("/api/v1/learning", { method: "POST", body: { action: "set_assignment_state", assignmentId: sharedAsgId, state: "closed" } })).status, 403);
 
-  // Expire teacherExp's assignment -> immediately denied without fresh login!
-  await admin.from("teaching_assignments").update({ valid_to: "2025-12-31" }).eq("school_id", schoolId).eq("profile_id", teacherExp.profileId);
-  assert.equal((await teacherExp.req("/api/v1/learning", { method: "POST", body: { action: "review_submission", submissionId: southSubId, feedback: "Expired", status: "reviewed" } })).status, 403);
+  // Expire teacherExp's assignment (valid_to >= valid_from AND strictly before today) -> immediately denied without fresh login!
+  const { error: expErr } = await admin.from("teaching_assignments").update({ valid_to: "2026-04-02" }).eq("school_id", schoolId).eq("profile_id", teacherExp.profileId);
+  assert.ifError(expErr);
+  assert.equal((await teacherExp.req("/api/v1/learning", { method: "POST", body: { action: "review_submission", submissionId: southSubId, feedback: "Expired", status: "reviewed" } })).status, 403, "Expired teacher assignment must return 403");
 });
 
 // ── P82-03: D15 Concurrent Persisted PO Budget Race + ₹12k/₹7k/₹5k/₹38k/₹43k ─

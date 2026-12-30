@@ -160,6 +160,14 @@ jobs:
           node tools/mobile/seed-isolated-n25.mjs --out=/tmp/skp-n25-fixture.json
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+            ls -la /dev/kvm
+          else
+            echo "NO_KVM_DEVICE — enabling TCG software fallback"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
       - name: Boot Android API 34 emulator, run Maestro N25 & live font-scale 1.0->1.3->1.5->1.0 checks
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -168,6 +176,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
+          disable-linux-hw-accel: auto
           script: |
             set +x
             export PATH="$HOME/.maestro/bin:$PATH"

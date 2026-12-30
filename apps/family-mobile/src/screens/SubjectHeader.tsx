@@ -36,15 +36,17 @@ export function SubjectHeader() {
       </View>
       {activeMode === "guardian" && childrenList.length > 1 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-          {childrenList.map((ch, idx) => (
-            <PrimaryButton
-              key={ch.studentId}
-              testID={`family-child-chip-${idx}`}
-              tone={selectedStudentId === ch.studentId ? "gold" : "ghost"}
-              title={ch.fullName}
-              onPress={() => selectStudent(ch.studentId)}
-            />
-          ))}
+          {[...childrenList]
+            .sort((a, b) => a.fullName.localeCompare(b.fullName))
+            .map((ch, idx) => (
+              <PrimaryButton
+                key={ch.studentId}
+                testID={`family-child-chip-${idx}`}
+                tone={selectedStudentId === ch.studentId ? "gold" : "ghost"}
+                title={ch.fullName}
+                onPress={() => selectStudent(ch.studentId)}
+              />
+            ))}
         </View>
       )}
     </Card>
