@@ -1,8 +1,26 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`acd7e19`, mobile native `b2d53e8` / `52681681119`; hosted `000028` live, Worker `a6799908-f39c-4ddb-9fdc-79c079224287`)
+**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`v0.1.2` isolated candidate **`219d50d`**; **hosted staging UNCHANGED** on `acd7e19` / `000028` / Worker `a6799908-f39c-4ddb-9fdc-79c079224287` / `.staging` `v0.1.1`)
 
-> **Phase 8.1 Update (`v0.1.1` / `versionCode 2`):** GitHub repository public **Variables** (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — zero secrets) are configured and validated by `tools/mobile/validate-target.mjs` before every export/build. Both `v0.1.1` APKs passed `aapt2` blocked-permission checks (`SYSTEM_ALERT_WINDOW`, `READ/WRITE_EXTERNAL_STORAGE`, location, contacts, media all absent), matched existing signing cert SHA-256 `fac61745...`, and upgraded **in-place** on the physical `iQOO I2011` (`860ms` / `653ms` cold, `0` crash bytes, live bot reply, no missing-auth banner). Both `v0.1.1` iOS Simulator zips cold-started cleanly on `macos-latest` (no Metro). Hosted `pbabwsihoffmlujgykdp` now runs `000028` (`40` entries, `207/207` RLS ON) and `skp-school-os-staging` runs `a6799908` (`200/200` checks). **Known `v0.1.2` item:** live mid-Activity `font_scale` resize still clips on RN `0.81.5` Fabric until restart (remove `fontScale` from `configChanges` or remount root on `fontScale`).
+> **Phase 8 `v0.1.2` Isolated Signed-In Android Testing (`219d50d`):**
+> - Isolated binaries (`in.skpsps.family.isolated` / `skpfamilyiso://`, `in.skpsps.staff.isolated` / `skpstaffiso://`, `version: 0.1.2`, `versionCode: 3`, `buildNumber: "3"`) are configured via `tools/mobile/withSkpAndroidConfig.js` (removes `fontScale` from `MainActivity` `configChanges`; sets `android:usesCleartextTraffic="true"` strictly when `EXPO_PUBLIC_APP_ENV=isolated`, `"false"` otherwise) and validated fail-closed by `tools/mobile/validate-target.mjs` (loopback-only, rejects hosted/mixed/`sb_publishable_`/secret keys, enforces `EXPO_PUBLIC_RUN_MARKER`).
+> - Zero staging URL fallbacks exist in `apps/*/src/config.ts` (Hermes `.hbc` verified `MOBILE_ISOLATED_BUNDLE_SECRET_HITS=0`).
+> - Android CI (`52741117496`, `tools/mobile/run-ci-n25-android.sh` + `tools/mobile/seed-isolated-n25.mjs`) booted API 34 in `26.76s`, ran zero-secret host preflight (`auth=200 caps=200` for teacher/guardian/pupilA), and passed **`MAESTRO_N25_STAFF=PASS`** + **`MAESTRO_N25_FAMILY=PASS`** + **`FONT_SCALE_RESTORED=1.0`**!
+> - **Legacy `v0.1.1` compatibility & rollback:** Older `v0.1.1` `mobhw-<8hex>-<len>` homework submission keys hit `409 IDEMPOTENCY_KEY_CONFLICT` safely if content changes instead of returning a stale `North` replay (verified in `P82-01`). Rollback reference for hosted staging stays `ddf8f63c-c2a9-4476-b3c8-68de68e73cdb` (Worker) and `.staging` `v0.1.1` APKs (`52681681119`).
+> - **Open `v0.1.3` item:** Live mid-Activity `font_scale` `1.0→1.3/1.5` STILL clips text on RN `0.81.5` Fabric across **both** physical `iQOO I2011` (Android 13 / FuntouchOS 13) and stock Android 14 (API 34), even with `fontScale` removed from `configChanges` (`0x000007b0`). Cold launch at `1.3x` is crisp on both. Fix requires RN upgrade / native Fabric fontScale patch (never cap accessibility scaling or force restart).
+> - **iOS deferred by owner (2026-12-30):** `ios-simulator-builds` in `.github/workflows/mobile-native.yml` is now gated behind `workflow_dispatch` input `include_ios=true` so push CI focuses strictly on Android.
+
+### Reproducible Local USB-Reverse Command (Optional Physical `iQOO` Signed-In Test w/ Local Docker)
+
+```bash
+# Requires Docker + Supabase CLI (Linux/macOS/WSL2) — NEVER point at hosted pbabwsihoffmlujgykdp!
+supabase start -x studio,imgproxy,vector,logflare && supabase db reset --no-seed
+node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-bootstrap.sql
+psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f /tmp/skp-bootstrap.sql
+# Build/start local Next.js on 127.0.0.1:3000, seed with tools/mobile/seed-isolated-n25.mjs, then:
+adb reverse tcp:3000 tcp:3000 && adb reverse tcp:54321 tcp:54321
+bash tools/mobile/run-ci-n25-android.sh  # installs .isolated ONLY, restores font_scale=1.0 & removes reverse on EXIT
+```
 
 ## 1. Products & Provisional Staging Identifiers
 
