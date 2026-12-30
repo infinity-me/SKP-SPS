@@ -25,8 +25,11 @@ appId: in.skpsps.staff.isolated
 - tapOn:
     id: "staff-tab-work"
 - extendedWaitUntil:
-    visible:
-      id: "staff-att-0-absent"
+    visible: "Class N25-6 - A"
+    timeout: 20000
+- tapOn: "Class N25-6 - A"
+- extendedWaitUntil:
+    visible: "1. आरोही विद्यार्थी N25"
     timeout: 20000
 - tapOn:
     id: "staff-att-0-absent"
@@ -47,10 +50,15 @@ appId: in.skpsps.staff.isolated
     visible: ".*Attendance finalised online.*"
     timeout: 20000
 - scrollUntilVisible:
+    element: "Class N25-6 - A · Geography N25"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Class N25-6 - A · Geography N25"
+- scrollUntilVisible:
     element:
       id: "staff-hw-title"
     direction: DOWN
-    timeout: 20000
+    timeout: 15000
 - tapOn:
     id: "staff-hw-title"
 - inputText: "Compass N25"
