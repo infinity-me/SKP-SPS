@@ -1,8 +1,12 @@
-# SKP School OS 2.0 — Phase 8 Backend Staging Rollout Proposal (UNAPPLIED)
+# SKP School OS 2.0 — Phase 8 Backend Staging Rollout Proposal (**APPLIED TO STAGING 2026-12-30**)
 
-**Status:** **`CORRECTED & REHEARSED IN ISOLATED CI — AWAITING OWNER APPROVAL (ZERO HOSTED MUTATIONS)`**
-**Exact Final Deployment Candidate SHA:** **`c925617101544b2ef7b80b925582583e02850918`** (`phase8/family-staff-mobile`)
-**Mobile APK Reference (Unchanged):** `v0.1.4` isolated APKs remain pinned to **`23ef94dae2bd4eee903f7dfc865a33141c08cafc`** (CI run `52771931279`); zero mobile files changed between `23ef94d` and `c925617`.
+**Status:** **`APPLIED & NON-WRITING REMOTE VERIFIED ON STAGING — 2026-12-30`** *(Authenticated AAL2 `server-status 5/5` awaits owner browser check)*
+**Approved Deployment Candidate SHA:** **`c925617101544b2ef7b80b925582583e02850918`** (`phase8/family-staff-mobile`)
+**Applied Hosted Migration:** **`20261230163739` (`phase8_homework_idempotency_and_d15`)** on `pbabwsihoffmlujgykdp` (`40 → 41` entries, `sha256: daa6025bd954e87b2aeb0347e26e1baa34100da53dc00da05b95a66c44d8d638`)
+**Deployed Cloudflare Worker:** `skp-school-os-staging` Deployment **`7cbbac1a-1929-4296-9042-70a2b963d6ec`** / Version **`f8670956-cfe4-478b-82d4-f865aee31567`** (`2026-12-30T16:39:24.230255Z`, `72 ms` startup, `6256.32 KiB` / `1731.56 KiB` gzip, `SUPABASE_SECRET_KEY` `secret_text` intact, `domains: []`, `ENABLE_LIVE_FINANCE` OFF, `ENABLE_EXTERNAL_DELIVERY=false`)
+**Mobile APK Reference (Unchanged):** `v0.1.4` isolated APKs remain pinned to **`23ef94dae2bd4eee903f7dfc865a33141c08cafc`** (CI run `52771931279`); `.staging` `v0.1.1` apps remain untouched.
+
+> **Execution Outcome (2026-12-30):** Preflight clean (`207/207` RLS ON, `40` entries, `new_cols=[]`, `new_fns=[]`, `dup_idem_keys=[]`, `archive_mode=on` `205` archived / `0` failed; Dashboard retention toggle not exposed to project-scoped MCP), `build:vinext` + `cf deploy --dry-run --prebuilt` passed (`CLIENT_ASSET_SECRET_HITS=0`), `000029` applied once with `0` advisor regressions and `207/207` tables + `65/65` RPCs hosted type parity, Worker deployed without `--force`, **`193/193`** Phase 7 checks + **`7/7`** Phase 8 remote guards + `FINANCE_LIVE_DISABLED` `403` + `SCHEDULER_DISABLED` `503` all passed. **Authenticated AAL2 `GET /api/v1/admin/server-status` (`5/5`): `NOT EXECUTED` (requires owner MFA session). Do NOT auto-rollback to `a6799908` (`oldReplayLeakedUnreleasedNote=true`).**
 
 **Documented Hosted Staging Baseline (recheck live via Section 4 before executing):**
 - Supabase project: `skpsps` (`pbabwsihoffmlujgykdp`, `eu-west-1`, Postgres `17.12`), `40` migration history entries through `000028` (`207/207` public tables RLS ON, `hr_enabled=true`, `transport_enabled=true`, remaining 11 dept flags OFF, `students=0`, `auth_users=1`).

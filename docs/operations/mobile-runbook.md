@@ -1,6 +1,6 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`v0.1.4` isolated candidate **`23ef94d`**; **hosted staging UNCHANGED** on `acd7e19` / `000028` / Worker `a6799908-f39c-4ddb-9fdc-79c079224287` / `.staging` `v0.1.1`)
+**Last Updated:** 2026-12-30 · **Branch:** `phase8/family-staff-mobile` (`v0.1.4` isolated mobile candidate **`23ef94d`**; **hosted staging updated to `c925617` / `000029` `20261230163739` / Worker `f8670956-cfe4-478b-82d4-f865aee31567`**, `.staging` `v0.1.1` APKs **UNCHANGED**)
 
 > **Phase 8 `v0.1.4` Isolated Final Candidate (`23ef94d`, `versionCode: 5`, Paper + Activity Recreate):**
 > - Isolated binaries (`in.skpsps.family.isolated` / `skpfamilyiso://`, `in.skpsps.staff.isolated` / `skpstaffiso://`, `version: 0.1.4`, `versionCode: 5`, `buildNumber: "5"`, **`newArchEnabled: false` Paper + `removeFontScale: true`**) genuinely enlarge ALL mounted RN text **live `1.0 → 1.3 → 1.5 → 1.0`** without clipping or session/role/MFA loss on stock API 34 (`52771931279`), add shared **`SkpTextInput`** (`placeholderTextColor={SKP_COLORS.muted}`, multiline Help expanding cleanly), and apply `insets.bottom` clearance on both `LoginScreen.tsx` screens.
