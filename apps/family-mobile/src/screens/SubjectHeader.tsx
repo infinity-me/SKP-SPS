@@ -42,7 +42,7 @@ export function SubjectHeader() {
               <PrimaryButton
                 key={ch.studentId}
                 testID={`family-child-chip-${idx}`}
-                tone={selectedStudentId === ch.studentId ? "gold" : "ghost"}
+                tone={selectedStudentId === ch.studentId ? "gold" : "inverse"}
                 title={ch.fullName}
                 onPress={() => selectStudent(ch.studentId)}
               />

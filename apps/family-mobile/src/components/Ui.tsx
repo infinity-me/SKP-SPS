@@ -32,7 +32,7 @@ export function PrimaryButton({
   title: string;
   onPress: () => void;
   disabled?: boolean;
-  tone?: "navy" | "gold" | "danger" | "ghost";
+  tone?: "navy" | "gold" | "danger" | "ghost" | "inverse";
   testID?: string;
   accessibilityLabel?: string;
 }) {
@@ -42,7 +42,7 @@ export function PrimaryButton({
       ? SKP_COLORS.gold
       : tone === "danger"
         ? SKP_COLORS.dangerText
-        : tone === "ghost"
+        : tone === "ghost" || tone === "inverse"
           ? "transparent"
           : SKP_COLORS.navy;
   const fg = tone === "gold" ? SKP_COLORS.navyDark : tone === "ghost" ? SKP_COLORS.navy : "#FFFFFF";
@@ -56,7 +56,11 @@ export function PrimaryButton({
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: bg, opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
-        tone === "ghost" ? { borderWidth: 1, borderColor: SKP_COLORS.border } : null,
+        tone === "ghost"
+          ? { borderWidth: 1, borderColor: SKP_COLORS.border }
+          : tone === "inverse"
+            ? { borderWidth: 1, borderColor: "rgba(255,255,255,0.6)" }
+            : null,
       ]}
     >
       <Text key={fsKey} allowFontScaling style={[styles.buttonText, { color: fg }]}>{title}</Text>
