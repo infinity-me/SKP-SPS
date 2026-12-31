@@ -10,7 +10,7 @@ const apiBaseUrl = isIsolated
 const config: ExpoConfig = {
   name: isIsolated ? "SKP Family (Isolated)" : isStaging ? "SKP Family (Staging)" : "SKP Family",
   slug: "skp-family-mobile",
-  version: "0.1.9",
+  version: "0.1.10",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
@@ -27,7 +27,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    buildNumber: "10",
+    buildNumber: "11",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSFaceIDUsageDescription: "Optional local convenience unlock only; server roles and MFA remain enforced.",
@@ -38,7 +38,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: isIsolated ? "in.skpsps.family.isolated" : isStaging ? "in.skpsps.family.staging" : "in.skpsps.family",
-    versionCode: 10,
+    versionCode: 11,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#183451",

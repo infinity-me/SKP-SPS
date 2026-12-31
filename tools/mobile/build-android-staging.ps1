@@ -53,10 +53,10 @@ foreach ($app in @("family-mobile", "staff-mobile")) {
 node -e "const fs=require('fs'),path=require('path'); const bad=[/SUPABASE_SECRET/i,/service_role/i,/sb_secret_/,/GROQ_API_KEY/i,/GEMINI_API_KEY/i,/GOOGLE_CLIENT_SECRET/i,/NEXTAUTH_SECRET/i,/127\.0\.0\.1:3000/,/10\.0\.2\.2:3000/,/localhost:5000/]; let hits=0; for(const root of ['apps/family-mobile/dist-android','apps/staff-mobile/dist-android']){const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name); if(e.isDirectory()) walk(p); else if(/\.(hbc|js|json)$/.test(e.name)){const c=fs.readFileSync(p,'latin1'); for(const r of bad){if(r.test(c)){console.log('HIT',r,p); hits++;}}}}}; walk(root);} console.log('MOBILE_STAGING_BUNDLE_SECRET_HITS='+hits); if(hits>0) process.exit(1);"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 3. Prebuild, enforce manifest security & permission allowlist, assemble v0.1.9 (versionCode 10) staging APKs
+# 3. Prebuild, enforce manifest security & permission allowlist, assemble v0.1.10 (versionCode 11) staging APKs
 $forbiddenPerms = @("SYSTEM_ALERT_WINDOW","READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE","ACCESS_FINE_LOCATION","ACCESS_COARSE_LOCATION","ACCESS_BACKGROUND_LOCATION","READ_CONTACTS","READ_MEDIA_IMAGES","READ_MEDIA_VIDEO")
-$expectedVersion = "0.1.9"
-$expectedVc = "10"
+$expectedVersion = "0.1.10"
+$expectedVc = "11"
 $provenance = @()
 
 foreach ($app in @("family-mobile", "staff-mobile")) {

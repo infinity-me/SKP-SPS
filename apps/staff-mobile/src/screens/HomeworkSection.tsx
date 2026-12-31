@@ -57,14 +57,16 @@ export function HomeworkSection() {
   const [scoreById, setScoreById] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [subNoticeById, setSubNoticeById] = useState<Record<string, { tone: "success" | "error"; text: string }>>({});
   const [busy, setBusy] = useState(false);
 
   const canManage = hasPerm("learning.manage");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (clearSubNotices = false) => {
     if (!canManage) return;
     setLoading(true);
     setErr(null);
+    if (clearSubNotices) setSubNoticeById({});
     const r = await api.request<{
       teachingOptions?: TeachingOption[];
       assignments?: StaffAssignment[];
@@ -153,18 +155,29 @@ export function HomeworkSection() {
   const reviewSub = async (sub: StaffSubmission, status: "returned" | "reviewed", releaseNow: boolean) => {
     const feedback = (feedbackById[sub.id] ?? sub.feedback ?? "").trim();
     if (!feedback) {
-      setErr(tr(locale, "Write feedback before returning or reviewing.", "प्रतिक्रिया लिखें।"));
+      setSubNoticeById((p) => ({
+        ...p,
+        [sub.id]: { tone: "error", text: tr(locale, "Write feedback before returning or reviewing.", "प्रतिक्रिया लिखें।") },
+      }));
       return;
     }
     const rawScore = (scoreById[sub.id] ?? "").trim();
     const score = rawScore ? Number(rawScore) : null;
     if (score !== null && (!Number.isFinite(score) || score < 0)) {
-      setErr(tr(locale, "Score must be a valid number.", "अंक सही संख्या होनी चाहिए।"));
+      setSubNoticeById((p) => ({
+        ...p,
+        [sub.id]: { tone: "error", text: tr(locale, "Score must be a valid number.", "अंक सही संख्या होनी चाहिए।") },
+      }));
       return;
     }
     setBusy(true);
     setErr(null);
     setMsg(null);
+    setSubNoticeById((p) => {
+      const next = { ...p };
+      delete next[sub.id];
+      return next;
+    });
     try {
       const r = await api.request("/api/v1/learning", {
         method: "POST",
@@ -177,14 +190,19 @@ export function HomeworkSection() {
           releaseNow,
         },
       });
-      if (!r.ok) setErr(r.message);
-      else {
-        setMsg(
-          releaseNow
-            ? tr(locale, `Submission Rev ${sub.revision_no} ${status} & feedback released.`, `संस्करण ${sub.revision_no} की प्रतिक्रिया जारी की गई।`)
-            : tr(locale, `Private review note saved (not released to family yet).`, "निजी टिप्पणी सहेजी गई (अभी परिवार को नहीं दिखेगी)।")
-        );
-        await load();
+      if (!r.ok) {
+        setSubNoticeById((p) => ({ ...p, [sub.id]: { tone: "error", text: r.message } }));
+      } else {
+        setSubNoticeById((p) => ({
+          ...p,
+          [sub.id]: {
+            tone: "success",
+            text: releaseNow
+              ? tr(locale, `Submission Rev ${sub.revision_no} ${status} & feedback released.`, `संस्करण ${sub.revision_no} की प्रतिक्रिया जारी की गई।`)
+              : tr(locale, `Private review note saved (not released to family yet).`, "निजी टिप्पणी सहेजी गई (अभी परिवार को नहीं दिखेगी)।"),
+          },
+        }));
+        await load(false);
       }
     } finally {
       setBusy(false);
@@ -202,7 +220,7 @@ export function HomeworkSection() {
     <Card>
       <View style={uiStyles.row}>
         <SectionTitle>{tr(locale, "Homework & Review", "गृहकार्य व समीक्षा")}</SectionTitle>
-        <PrimaryButton testID="staff-hw-refresh" tone="ghost" title={tr(locale, "Refresh", "ताज़ा")} onPress={() => void load()} />
+        <PrimaryButton testID="staff-hw-refresh" tone="ghost" title={tr(locale, "Refresh", "ताज़ा")} onPress={() => void load(true)} />
       </View>
       {msg && <Banner tone="success" text={msg} />}
       {err && <Banner tone="error" text={err} />}
@@ -302,6 +320,9 @@ export function HomeworkSection() {
                   keyboardType="numeric"
                   placeholder={tr(locale, "Optional score", "वैकल्पिक अंक")}
                 />
+                {subNoticeById[sub.id] && (
+                  <Banner tone={subNoticeById[sub.id].tone} text={subNoticeById[sub.id].text} />
+                )}
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                   <PrimaryButton
                     testID={`staff-hw-return-${asgIdx}-${subIdx}-rev-${sub.revision_no}`}

@@ -59,6 +59,8 @@ export function WorkTab() {
   const [libMsg, setLibMsg] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [attNotice, setAttNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [queueNotice, setQueueNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const sectionGenRef = useRef(0);
   const pendingResumeRef = useRef<OfflineAttendanceDraft | null>(null);
 
@@ -156,6 +158,7 @@ export function WorkTab() {
     if (!sectionId || !caps?.schoolId || !caps.profileId || !draftQueue) return;
     setErr(null);
     setMsg(null);
+    setAttNotice(null);
     let sess = sessionInfo;
     let rev = activeDraftRosterRev || rosterRev;
     let baseVer = activeDraftBaseVersion ?? sess?.version;
@@ -165,11 +168,12 @@ export function WorkTab() {
         body: { action: "open_session", sectionId, sessionDate: activeDate, attendanceMode: "daily" },
       });
       if (!op.ok) {
-        setErr(
-          op.status === 0
+        setAttNotice({
+          tone: "error",
+          text: op.status === 0
             ? tr(locale, "Offline with no previously opened session — open this class once online before saving offline. Your selected marks remain on screen.", "ऑफ़लाइन मोड में बिना खुले सत्र के ड्राफ्ट सहेजा नहीं जा सकता। पहले कक्षा ऑनलाइन खोलें। आपके चयन सुरक्षित हैं।")
-            : op.message
-        );
+            : op.message,
+        });
         return;
       }
       sess = op.data.session;
@@ -206,7 +210,7 @@ export function WorkTab() {
     try {
       await draftQueue.upsert(draftObj);
     } catch {
-      setErr(tr(locale, "Could not save draft to device storage. Keep this screen open and retry.", "डिवाइस स्टोरेज में ड्राफ्ट सहेजा नहीं जा सका।"));
+      setAttNotice({ tone: "error", text: tr(locale, "Could not save draft to device storage. Keep this screen open and retry.", "डिवाइस स्टोरेज में ड्राफ्ट सहेजा नहीं जा सका।") });
       return;
     }
     const synced = await draftQueue.syncDraft(api, opId);
@@ -216,19 +220,19 @@ export function WorkTab() {
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
       setActiveDraftNames({});
-      setMsg(tr(locale, `Draft attendance saved safely to server (v${synced.baseVersion}).`, `ड्राफ्ट उपस्थिति सर्वर पर सहेजी गई (v${synced.baseVersion})।`));
+      setAttNotice({ tone: "success", text: tr(locale, `Draft attendance saved safely to server (v${synced.baseVersion}).`, `ड्राफ्ट उपस्थिति सर्वर पर सहेजी गई (v${synced.baseVersion})।`) });
       await loadSection(sectionId, activeDate, null);
     } else if (synced?.state === "conflict") {
-      setErr(tr(locale, "Conflict detected — another edit or roster change occurred. Review differences below before saving.", "टकराव मिला — नीचे अंतर देखें।"));
+      setAttNotice({ tone: "error", text: tr(locale, "Conflict detected — another edit or roster change occurred. Review differences below before saving.", "टकराव मिला — नीचे अंतर देखें।") });
     } else if (synced?.state === "cancelled") {
-      setErr(synced.lastErrorMessage || tr(locale, "Assignment revoked or denied — draft cannot sync.", "असाइनमेंट समाप्त या अस्वीकृत।"));
+      setAttNotice({ tone: "error", text: synced.lastErrorMessage || tr(locale, "Assignment revoked or denied — draft cannot sync.", "असाइनमेंट समाप्त या अस्वीकृत।") });
     } else if (synced?.state === "validation_failed") {
-      setErr(synced.lastErrorMessage || tr(locale, "Draft rejected by validation — review marks.", "ड्राफ्ट अमान्य है।"));
+      setAttNotice({ tone: "error", text: synced.lastErrorMessage || tr(locale, "Draft rejected by validation — review marks.", "ड्राफ्ट अमान्य है।") });
     } else if (synced?.state === "expired") {
-      setErr(tr(locale, "Draft expired before syncing. Refresh the register online.", "ड्राफ्ट की समय-सीमा समाप्त।"));
+      setAttNotice({ tone: "error", text: tr(locale, "Draft expired before syncing. Refresh the register online.", "ड्राफ्ट की समय-सीमा समाप्त।") });
     } else {
       setActiveDraftOpId(opId);
-      setMsg(tr(locale, "No connection — draft kept safely on device (UNSENT). Retry when online.", "कनेक्शन नहीं है — ड्राफ्ट डिवाइस पर सुरक्षित है।"));
+      setAttNotice({ tone: "success", text: tr(locale, "No connection — draft kept safely on device (UNSENT). Retry when online.", "कनेक्शन नहीं है — ड्राफ्ट डिवाइस पर सुरक्षित है।") });
     }
   };
 
@@ -236,6 +240,7 @@ export function WorkTab() {
     if (!draftQueue) return;
     setErr(null);
     setMsg(null);
+    setQueueNotice(null);
     const synced = await draftQueue.syncDraft(api, d.operationId);
     await loadDrafts();
     if (synced?.state === "committed") {
@@ -243,19 +248,19 @@ export function WorkTab() {
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
       setActiveDraftNames({});
-      setMsg(tr(locale, "Queued draft synced once safely.", "कतारबद्ध ड्राफ्ट सुरक्षित सिंक हुआ।"));
+      setQueueNotice({ tone: "success", text: tr(locale, "Queued draft synced once safely.", "कतारबद्ध ड्राफ्ट सुरक्षित सिंक हुआ।") });
       if (d.sectionId === sectionId && d.sessionDate === activeDate) {
         await loadSection(sectionId, activeDate, null);
       }
     } else if (synced?.lastErrorMessage) {
-      setErr(synced.lastErrorMessage);
+      setQueueNotice({ tone: "error", text: synced.lastErrorMessage });
     }
   };
 
   const resumeDraft = (d: OfflineAttendanceDraft) => {
     const check = validateResumeDraft(d, { actorProfileId: caps?.profileId, schoolId: caps?.schoolId });
     if (!check.ok) {
-      setErr(check.message);
+      setQueueNotice({ tone: "error", text: check.message });
       return;
     }
     setErr(null);
@@ -267,7 +272,7 @@ export function WorkTab() {
     setActiveDraftNames(d.rosterNames ?? {});
     setSessionInfo({ id: d.sessionId, state: "draft", version: d.baseVersion });
     setRosterRev(d.rosterRevision);
-    setMsg(tr(locale, `Resumed draft for ${d.sectionLabel || d.sessionDate} (${Object.keys(d.entries).length} marks, v${d.baseVersion}). Review before saving.`, "ड्राफ्ट लोड हुआ। सहेजने से पहले जाँचें।"));
+    setQueueNotice({ tone: "success", text: tr(locale, `Resumed draft for ${d.sectionLabel || d.sessionDate} (${Object.keys(d.entries).length} marks, v${d.baseVersion}). Review before saving.`, "ड्राफ्ट लोड हुआ। सहेजने से पहले जाँचें।") });
     if (d.sectionId === sectionId && d.sessionDate === activeDate) {
       pendingResumeRef.current = null;
       void loadSection(d.sectionId, d.sessionDate, d);
@@ -279,6 +284,7 @@ export function WorkTab() {
 
   const discardDraft = async (operationId: string) => {
     if (!draftQueue) return;
+    setQueueNotice(null);
     await draftQueue.remove(operationId);
     if (activeDraftOpId === operationId) {
       setActiveDraftOpId(null);
@@ -291,9 +297,10 @@ export function WorkTab() {
 
   const finaliseOnline = async () => {
     if (!sessionInfo || !rosterRev || !caps?.schoolId || !finaliseOpStore) return;
+    setAttNotice(null);
     const entries = roster.filter((r) => marks[r.id]).map((r) => ({ enrolmentId: r.id, status: marks[r.id] }));
     if (entries.length < roster.length) {
-      setErr(tr(locale, "Mark every pupil before finalising. Untouched rows are never auto-marked absent.", "अंतिम करने से पहले हर छात्र को चिह्नित करें।"));
+      setAttNotice({ tone: "error", text: tr(locale, "Mark every pupil before finalising. Untouched rows are never auto-marked absent.", "अंतिम करने से पहले हर छात्र को चिह्नित करें।") });
       return;
     }
     const opId = await finaliseOpStore.getOrCreate({
@@ -315,11 +322,11 @@ export function WorkTab() {
       },
     });
     if (!r.ok) {
-      setErr(r.message);
+      setAttNotice({ tone: "error", text: r.message });
       return;
     }
     await finaliseOpStore.clear(sessionInfo.id);
-    setMsg(tr(locale, `Attendance finalised online (v${r.data.version ?? sessionInfo.version + 1}). Server confirmed alert dispatch state.`, "उपस्थिति ऑनलाइन अंतिम की गई।"));
+    setAttNotice({ tone: "success", text: tr(locale, `Attendance finalised online (v${r.data.version ?? sessionInfo.version + 1}). Server confirmed alert dispatch state.`, "उपस्थिति ऑनलाइन अंतिम की गई।") });
     await loadSection(sectionId, activeDate, null);
   };
 
@@ -416,6 +423,7 @@ export function WorkTab() {
           ))}
           {roster.length > 0 && (
             <View style={{ gap: 8, marginTop: 8 }}>
+              {attNotice && <Banner tone={attNotice.tone} text={attNotice.text} />}
               <PrimaryButton testID="staff-att-save-draft" title={tr(locale, "Save draft (offline-safe)", "ड्राफ्ट सहेजें")} onPress={() => void saveDraftOrQueue()} />
               <PrimaryButton testID="staff-att-finalise" tone="success" title={tr(locale, "Finalise online only", "ऑनलाइन अंतिम करें")} onPress={() => void finaliseOnline()} />
             </View>
@@ -426,6 +434,7 @@ export function WorkTab() {
       {savedDrafts.length > 0 && (
         <Card>
           <SectionTitle>{tr(locale, "Local Draft Queue", "स्थानीय ड्राफ्ट कतार")}</SectionTitle>
+          {queueNotice && <Banner tone={queueNotice.tone} text={queueNotice.text} />}
           {savedDrafts.map((d, draftIdx) => {
             const diffs = d.state === "conflict" && d.conflictDetail?.serverEntries
               ? diffAttendanceDraftConflict(d.entries, d.conflictDetail.serverEntries)
