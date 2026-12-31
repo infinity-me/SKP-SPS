@@ -4,27 +4,26 @@ Use these instructions alongside [`phase8-hr-transport-acceptance.md`](phase8-hr
 
 ## 1. Local Isolated Review Launcher (`tools/review/run-school-review.ps1`)
 
-**Windows Host Prerequisite Check (verified 2026-12-31):** `node=OK`, `npm=OK`, `gpg=OK`, `openssl=OK`; **`docker=MISSING`, `supabase=MISSING`, `psql=MISSING`**. Until those three tools are installed locally, reviewers cannot host `127.0.0.1:3000` on this laptop — the identical fixture and prerequisite assertions run automatically inside isolated GitHub Actions (`supabase-integration.yml`).
+**Windows Host Prerequisite Check (verified 2026-12-31):** `pwsh=7.6.11`, `node=v24.22.3`, `npm=11.12.1`, `gpg=OK`, `openssl=OK`, `adb=OK`; **`docker=MISSING`, `supabase=MISSING`, `psql=MISSING`, `pg_dump=MISSING`, `pg_restore=MISSING`, `maestro=MISSING`**. Unit/negative tests (`tools/review/tests/run-school-review.test.mjs`) **`8/8 PASS`** (non-loopback refusal, repo/OneDrive refusal, Docker engine-not-running detection, busy port conflict, ownership-manifest cleanup safety, idempotent cleanup, mid-start rollback, and failed bootstrap/missing-role rollback).
 
+**Exact Windows install commands for missing tools (user-approved; run only when ready):**
 ```powershell
-# 1. Check local prerequisites (refuses hosted URLs!)
-.\tools\review\run-school-review.ps1 -Mode Preflight
+winget install --id Docker.DockerDesktop -e
+winget install --id PostgreSQL.PostgreSQL.17 -e   # adds psql, pg_dump, pg_restore (17.x) to PATH
+winget install --id Supabase.CLI -e
+```
+*(After installing Docker Desktop, launch it once and wait until `docker info` succeeds before running `-Mode Start`.)*
 
-# 2. When Docker + Supabase CLI + psql are installed, start & seed ALL reviewer roles:
-#    hr (MFA), transport_manager (MFA), driver, ordinary teacher, dual-role employee+guardian,
-#    guardian, two eligible students (00R...1/2), approved applicant, cap-1 route/trip, 2 reports (86%->80%)
-.\tools\review\run-school-review.ps1 -Mode Start
-
-# 3. Private sign-in credentials are written ONLY to gitignored artifacts/review-local/skp-review-credentials.json
-#    (NEVER printed to terminal or shared in chat/email). Start the loopback web app in another shell:
-cd frontend
-$env:NEXT_PUBLIC_APP_ORIGIN="http://127.0.0.1:3000"
-$env:ENABLE_EXTERNAL_DELIVERY="false"
-$env:ENABLE_LIVE_FINANCE="false"
-npx next dev -H 127.0.0.1 -p 3000
-
-# 4. Wipe everything cleanly when finished:
-.\tools\review\run-school-review.ps1 -Mode Cleanup
+**Single copyable sequence (same `-RunMarker`, disposable project outside OneDrive, explicit local child web env overriding `frontend/.env.local`):**
+```powershell
+$m = "rev_20261231_s1"
+.\tools\review\run-school-review.ps1 -Mode Preflight -RunMarker $m
+.\tools\review\run-school-review.ps1 -Mode Start     -RunMarker $m   # starts local stack + --emit-sql + psql ON_ERROR_STOP=1 + seeds + child Next.js on http://127.0.0.1:3000
+.\tools\review\run-school-review.ps1 -Mode Status    -RunMarker $m
+# Private sign-in credentials saved (ACL-locked to current user) at:
+#   %LOCALAPPDATA%\SKP-School-Review\$m\skp-review-credentials.json
+# Cleanup ONLY this run's owned PID, disposable Supabase project, and temp directory:
+.\tools\review\run-school-review.ps1 -Mode Cleanup   -RunMarker $m
 ```
 
 ## 2. HR Reviewer (`hr_enabled = true`, `/staff/hr`)

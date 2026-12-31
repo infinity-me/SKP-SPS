@@ -32,45 +32,69 @@ Choose **one** clean path — never load full schema DDL twice and never blindly
 ## 3. Private Windows Operator Guide (Owner-Run Only — Never in CI)
 
 > **Storage rule:** Run inside a private encrypted directory **outside** this Git repo and **outside** OneDrive/synced Desktop folders (e.g., BitLocker/external drive `E:\skp-vault\`). Never pass database URLs, passwords, or passphrases in command arguments, chat, tickets, or CI artifacts.
+>
+> **Important:** Do **NOT** use an inline `postgresql://postgres:<ref>.supabase.co:5432/...` URI — copy the **exact** direct or session-pooler host, port, database, and user from the **Supabase Dashboard → Connect** panel privately into separate libpq environment variables or a protected `pg_service.conf` file with `sslmode=require` (see [PostgreSQL 17 connection parameters](https://www.postgresql.org/docs/17/libpq-connect.html)).
 
 **Tool availability on Windows host (checked 2026-12-31):**
-- Installed: `gpg` (`C:\Program Files\Git\usr\bin\gpg.exe`), `openssl`, `node`, `npm`, `pwsh`, `bash`.
-- Missing: `docker`, `supabase`, `psql`, `pg_dump`, `pg_restore` (install PostgreSQL 17 client tools + Docker Desktop + Supabase CLI before running the hosted capture & offline restore locally).
+- Installed: `gpg` (`C:\Program Files\Git\usr\bin\gpg.exe`), `openssl`, `node`, `npm`, `pwsh` (`7.6.11`), `bash`, `adb`.
+- Missing: `docker`, `supabase`, `psql`, `pg_dump`, `pg_restore`, `maestro` (install PostgreSQL **17** client tools + Docker Desktop + Supabase CLI before running a hosted capture or local restore).
+
+**Tested operator utility:** [`tools/backup/skp-backup-operator.ps1`](../../tools/backup/skp-backup-operator.ps1) (defaults strictly to `SyntheticCapture`; refuses hosted restores, refuses output inside Git/OneDrive/Desktop, refuses failed Storage listings and missing objects, requires explicit `-ConfirmHostedRead` for any hosted read, and has NO `-Password` parameter).
 
 ```powershell
-# 1. Transient env var ONLY (never saved in shell history or repo files!)
-$env:PGPASSWORD = Read-Host "Enter Supabase DB password" -MaskInput
-$env:DIRECT_DB_URL = "postgresql://postgres:<project-ref>.supabase.co:5432/postgres?sslmode=require"
+# 0. Check Windows prerequisites (synthetic mode works even before PG17 is installed!)
+.\tools\backup\skp-backup-operator.ps1 -Mode Preflight
+.\tools\backup\skp-backup-operator.ps1 -Mode SyntheticCapture   # default mode
 
-# 2. Export logical archive preserving GRANT/REVOKE (no --no-privileges!)
-pg_dump "$env:DIRECT_DB_URL" --no-password --format=custom --no-owner `
-  --schema=public --schema=app_private -f skp-app-YYYYMMDD.dump
+# 1. Protected pg_service.conf (saved ONLY inside encrypted vault, e.g. E:\skp-vault\pg_service.conf):
+#    [skp_staging_ro]
+#    host=<exact-host-from-dashboard-connect-panel>
+#    port=<exact-port-from-dashboard-connect-panel>
+#    dbname=postgres
+#    user=<exact-user-from-dashboard-connect-panel>
+#    sslmode=require
+#    channel_binding=prefer
 
-# 2b. Filter ONLY managed supabase_admin DEFAULT ACL entries (keeps 100% of object ACLs!)
-pg_restore --list skp-app-YYYYMMDD.dump | awk '
+# 2. Transient session-only env vars (NEVER saved to disk, shell history, or repo files!)
+$env:PGSERVICEFILE = "E:\skp-vault\pg_service.conf"
+$env:PGSERVICE     = "skp_staging_ro"
+$env:PGPASSWORD    = Read-Host "Enter Supabase DB password" -MaskInput
+
+# 3. Verify PG17 tools, TLS & target identity, then export logical archive preserving object GRANT/REVOKE
+pg_dump --no-password --format=custom --no-owner `
+  --schema=public --schema=app_private -f E:\skp-vault\skp-app-YYYYMMDD.dump
+
+# 3b. Filter ONLY managed supabase_admin DEFAULT ACL entries (keeps 100% of object ACLs!)
+pg_restore --list E:\skp-vault\skp-app-YYYYMMDD.dump | awk '
   / DEFAULT ACL / && / supabase_admin([[:space:]]|$)/ { next }
   { print }
-' > skp-restore.list
+' > E:\skp-vault\restore.list
 
-# 3. Export Storage object bytes separately + SHA-256 manifest -> storage-SHA256SUMS.txt
-# 4. Compute SHA-256 manifest for archive files
-Get-FileHash skp-app-*.dump, storage-SHA256SUMS.txt -Algorithm SHA256 | Out-File SHA256SUMS.txt
+# 4. Export Storage object bytes separately + complete bucket listing (listedComplete=true required!)
+#    + buckets.json + migrations.json + config-inventory.json (names/types only, ZERO secret values)
+#    + storage-SHA256SUMS.txt + SHA256SUMS.txt
 
-# 5. Encrypt symmetrically with AES-256 via stdin FD 0 (prompted safely — never argv!)
+# 5. Bundle & encrypt symmetrically with AES-256 via stdin FD 0 (prompted safely — never argv!)
+tar -czf E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz -C E:\skp-vault\bundle .
 & "C:\Program Files\Git\usr\bin\gpg.exe" --symmetric --cipher-algo AES256 `
-  -o skp-backup-YYYYMMDD.dump.gpg skp-app-YYYYMMDD.dump
+  -o E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz
 
-# 6. Delete plaintext immediately after verifying decrypted SHA-256 in a SEPARATE disposable local DB!
-Remove-Item -Force skp-app-YYYYMMDD.dump
-Remove-Item Env:\PGPASSWORD, Env:\DIRECT_DB_URL
+# 6. Verify encrypted bundle & test restore into a SEPARATE disposable local Postgres 17 DB
+.\tools\backup\skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg
+.\tools\backup\skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_test -ArchivePath E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg
+
+# 7. Delete ALL plaintext immediately after verifying decrypted checksums & effective-grants audit!
+Remove-Item -Force E:\skp-vault\skp-app-*.dump, E:\skp-vault\skp-bundle-*.tar.gz
+Remove-Item Env:\PGPASSWORD, Env:\PGSERVICE, Env:\PGSERVICEFILE
 ```
 
-**Minimal evidence to record after an owner capture (zero secrets/PII):** date (UTC), target project ref, migration head, archive byte size, SHA-256 prefix (8 chars), Storage object count, restore target DB type, observed restore duration, effective-grants audit result, and `PASS`/`FAIL`.
+**Minimal status-only receipt to record after an owner capture (zero secrets/PII):** date (UTC), mode, target project ref, migration head, archive byte size, SHA-256 prefix (8 chars), Storage object count, `listedComplete`, restore target DB kind, observed duration, `skp-effective-grants-check.sql` result, and `PASS`/`FAIL`.
 
 ## 4. Rehearsal Evidence Status & Proposed Targets
 
 | Drill / Artifact | Status | Details |
 | --- | --- | --- |
+| **Windows `skp-backup-operator.ps1` synthetic suite** (`tools/backup/tests/skp-backup-operator.test.mjs`) | **`PASS` (local)** | **`6/6 PASS`** (`SyntheticCapture` AES-256 FD 0 + `listedComplete=true` + `objectAclKept>=1` + corrupt/wrong-key rejected + failed listing refused + missing Storage object refused + `HostedRead` without `-ConfirmHostedRead` refused + `IsolatedRestore` hosted target refused + Git/OneDrive dir refused) |
 | **Synthetic `gpg` AES-256 encrypted drill** (`tools/backup/verify-local-backup-drill.mjs`) | **`PASS` (local)** | `encrypted=4 restored=4 checksumsVerified=3 corruptRejected=true wrongKeyRejected=true wrongTargetRefused=true durationMs=1861` (2026-12-31) |
 | **Synthetic Postgres `T15` + effective grants audit** (`supabase-integration.yml` [`52979605409`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605409)) | **`PASS` (CI)** | `pg_dump --no-owner` → `pg_restore --list` filter (`T15_DEFAULT_ACL_FILTERED=3`, **`T15_OBJECT_ACL_KEPT=331`**) → `pg_restore --no-owner --exit-on-error --use-list=...` → `tools/backup/skp-effective-grants-check.sql` **`EFFECTIVE_GRANTS_AUDIT_PASS`** on source & restored (`login_identifiers=OK`, `app_private_tables=5`, `p8_rpcs=11`, `rls_all_public=OK`, `anon_writes=0`), **`BACKUP_DRILL_PASS`** (`1968 ms`) + Storage SHA-256 roundtrip (`8f986866...8615`) |
 | **Actual hosted `pbabwsihoffmlujgykdp` export + restore** | **`NOT RUN` (owner prerequisite)** | Free plan has no managed backups; Windows host lacks `pg_dump`/`pg_restore`/`docker`/`supabase`. Mandatory before `000031+`, real student onboarding, live finance, or production. |

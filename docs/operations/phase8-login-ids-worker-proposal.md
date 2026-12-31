@@ -1,8 +1,9 @@
-# SKP School OS 2.0 — Gate C Proposal: Hardened Login IDs Worker Update (**NOT DEPLOYED**)
+# SKP School OS 2.0 — Gate C Proposal: Hardened Login IDs Worker Update (**DEPLOYED TO STAGING**)
 
-**Status:** **`CORRECTED, CI-VERIFIED, NOT DEPLOYED — SEPARATE OWNER APPROVAL REQUIRED`**
-**Current Live Worker (Compatibility Baseline):** `skp-school-os-staging` Version **`7498ed98-aee7-4b37-a6af-403504e50114`** (SHA **`3dd42ac37cb6d5da51dede242d697cbcda54d327`**, migration `20261231092958` `phase8_school_id_login`)
-**Corrected Gate C Implementation Candidate SHA:** **`32d54c681cc0122be9d030d680bf57dd6a410427`** (branch `phase8/family-staff-mobile`; CI [`52979605419`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605419) **`SUCCESS`** + [`52979605409`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605409) **`SUCCESS`**, plus Mobile Native [`52978380051`](https://github.com/infinity-me/SKP-SPS/actions/runs/52978380051) on `9fb7906` **`SUCCESS`** — zero app diffs vs `32d54c6`)
+**Status:** **`DEPLOYED TO STAGING — OWNER 4 CHECKS PENDING`** (no hosted migration; `225/225` remote non-writing checks `PASS`)
+**Deployed Gate C Version:** `skp-school-os-staging` Version **`8aec5d9e-b6ca-4e29-a188-fb4169921f03`** (Deployment **`41dea36f-5fc0-4bfc-b726-bb0ff837d9c0`**, `2026-12-31T15:01:41.584675Z`, `42 ms` startup, `257` assets, `6364.70 KiB` / `1756.53 KiB` gzip, `GATE_C_ASSET_FILES=207 GATE_C_BAD_HITS=0`, `GATE_C_LIVE_CHUNKS=17 BAD_HITS=0`, `SUPABASE_SECRET_KEY` `secret_text` preserved, `domains: []`)
+**Immediately Preceding Safe Rollback Baseline:** **`7498ed98-aee7-4b37-a6af-403504e50114`** (SHA **`3dd42ac37cb6d5da51dede242d697cbcda54d327`**, migration `20261231092958` `phase8_school_id_login`; owner `4/4 PASS` belongs strictly to `7498ed98`)
+**Deployed Gate C Implementation Source SHA:** **`32d54c681cc0122be9d030d680bf57dd6a410427`** (clean detached worktree; CI [`52979605419`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605419) **`SUCCESS`** + [`52979605409`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605409) **`SUCCESS`**, plus Mobile Native [`52978380051`](https://github.com/infinity-me/SKP-SPS/actions/runs/52978380051) on `9fb7906` **`SUCCESS`** — zero app/mobile diffs vs `32d54c6`)
 
 ## 1. Exact File-Level Diff vs Live `3dd42ac`
 
