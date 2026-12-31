@@ -384,15 +384,26 @@ if ($Mode -eq "CaptureBundle") {
 
   try {
     $pgCommon = Build-PgArgs -DbHost $SourceDbHost -DbPort $SourceDbPort -DbName $SourceDbName -DbUser $SourceDbUser -ServiceFile $PgServiceFile -ServiceName $PgServiceName
-    # Confirm connected database identity & migration head before dumping!
-    $idSql = "SELECT current_database() || '|' || (SELECT count(*) FROM supabase_migrations.schema_migrations) || '|' || COALESCE((SELECT max(version) FROM supabase_migrations.schema_migrations), 'none');"
+    # Confirm connected database identity & migration head before dumping (fail closed on unexpected DB!).
+    $idSql = "SELECT current_database() || '|' || COALESCE((SELECT count(*) FROM public.schools),0) || '|' || COALESCE((SELECT count(*) FROM public.roles),0) || '|' || CASE WHEN to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN (SELECT count(*)::text || '|' || COALESCE(max(version),'none') FROM supabase_migrations.schema_migrations) ELSE '0|absent' END;"
     $idRaw = (@(& $pgTools["psql"].Path @pgCommon "-t" "-A" "-v" "ON_ERROR_STOP=1" "-c" $idSql 2>&1))
-    if ($LASTEXITCODE -ne 0) { throw "CAPTURE_FAIL: Source DB identity check failed." }
+    $idRc = $LASTEXITCODE
+    if ($idRc -ne 0) {
+      $safeErr = ((@($idRaw) -join " ") -replace 'password[^ ]*', 'password=***').Substring(0, [Math]::Min(240, (@($idRaw) -join " ").Length))
+      throw "CAPTURE_FAIL: Source DB identity check failed (exit $idRc): $safeErr"
+    }
     $parts = ((@($idRaw) -join "").Trim()) -split '\|'
-    if ($parts.Length -lt 3) { throw "CAPTURE_FAIL: Unexpected source DB identity response." }
-    $migCount = [int]$parts[1]
-    $migHead = $parts[2]
-    if ($migCount -lt 1) { throw "CAPTURE_FAIL: Source database has zero supabase_migrations entries (unexpected source!)." }
+    if ($parts.Length -lt 5) { throw "CAPTURE_FAIL: Unexpected source DB identity response." }
+    $schoolCount = [int]$parts[1]
+    $roleCount = [int]$parts[2]
+    $migCount = [int]$parts[3]
+    $migHead = $parts[4]
+    if ($schoolCount -lt 1 -or $roleCount -lt 24) {
+      throw "CAPTURE_FAIL: Unexpected source schema (schools=$schoolCount roles=$roleCount); refusing capture."
+    }
+    if ($SourceMode -eq "HostedReadOnly" -and $migCount -lt 1) {
+      throw "CAPTURE_FAIL: Hosted source has zero supabase_migrations entries (unexpected source!)."
+    }
 
     # 1. Real pg_dump into ONE bundle root (preserves object GRANT/REVOKE; omits --no-privileges!)
     $dumpPath = Join-Path $bundleDir "app.dump"
