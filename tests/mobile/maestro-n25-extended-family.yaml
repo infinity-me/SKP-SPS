@@ -56,9 +56,12 @@ appId: in.skpsps.family.isolated
     timeout: 15000
 - tapOn:
     id: "quiz-submit-0"
-- extendedWaitUntil:
-    visible: ".*Attempt 1.*"
-    timeout: 20000
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: ".*Attempt 1.*"
+    direction: DOWN
+    timeout: 25000
+- assertVisible: ".*Attempt 1.*"
 # N09 delayed solution must remain hidden after submitting!
 - assertNotVisible: ".*180 degrees opposite North.*"
 # N12 Leave Request submit & N14 Transport route visibility on Tasks tab

@@ -1,9 +1,18 @@
 # SKP School OS 2.0 — Phase 8 Mobile Artifact Table, `N01`–`N26` Matrix & Rollout Evidence
 
-**Final `v0.1.5` + `000030` Implementation SHA (Branch / Isolated Only):** **`3dd42ac37cb6d5da51dede242d697cbcda54d327`** · **Branch:** `phase8/family-staff-mobile`
-**Hosted Staging (UNTOUCHED — `000029` / `c925617`):** Supabase `pbabwsihoffmlujgykdp` (**Free plan — NO managed daily backups/PITR**, `41` migration entries through **`000029` `20261230163739`**, `207/207` RLS ON, `hr_enabled=true`, `transport_enabled=true`, 11 dept flags OFF, `students=0`, `auth_users=1`, `audit_events=35`) · Cloudflare Worker `skp-school-os-staging` Version **`f8670956-cfe4-478b-82d4-f865aee31567`** (`c925617`, `193/193` Phase 7 + `21/21` `verify-phase8-remote-guards.mjs` PASS + **owner AAL2 `server-status 5/5` `PASS`** `2026-12-30T16:48:13.089Z` `eb1b193b-1d23-4c0a-91ea-d878ab99e9ba`; `SUPABASE_SECRET_KEY` `secret_text` intact, `domains: []`; **do NOT auto-rollback to `a6799908`**). Proposed `000030` rollout: [`phase8-000030-staging-proposal.md`](phase8-000030-staging-proposal.md). **STOPPED BEFORE HOSTED `000030`, `.staging` `v0.1.5` PROMOTION & PHASE 9.**
+**Approved Backend SHA (Dry-Ran Locally, NOT Deployed):** **`3dd42ac37cb6d5da51dede242d697cbcda54d327`** · **Latest Isolated Mobile (`v0.1.6`, `versionCode: 7`):** `49452c2` / `df7ca18` (+ Maestro scroll fix) · **Branch:** `phase8/family-staff-mobile`
+**Hosted Staging (UNTOUCHED — `000029` / `c925617`):** Supabase `pbabwsihoffmlujgykdp` (**Free plan — backup gate open**, `41` entries, `207/207` RLS ON, `students=0`, `storage_objects=0`, `auth_users=1`, `verified_mfa_factors=1`, `hr_enabled=true`, `transport_enabled=true`, 14 flags OFF) · Worker `f8670956-cfe4-478b-82d4-f865aee31567` (`SUPABASE_SECRET_KEY` `secret_text`, `domains: []`, owner AAL2 `server-status 5/5` `PASS`). **STOPPED AT SECTION 4 BACKUP/RECOVERY GATE BEFORE HOSTED `000030`, WORKER `3dd42ac`, `.staging` APKS, & PHASE 9.**
 
-## 1. CI Verification Summary (`3dd42ac` — All 3 Workflows Same Exact SHA)
+## 0. Physical `iQOO I2011` (`ANDROID=13`, `TARGET_HASH=8e13c698`) Verification — 2026-12-31
+
+| Build | Installed (`vc`) | Cold Starts (No Metro) | Interactive / Visual Results | Crash Log | `font_scale` Restore | `.staging` `v0.1.1` |
+| --- | --- | --- | --- | :---: | --- | :---: |
+| **`v0.1.5` (`3dd42ac` / `52816198256`)** | `vc=6` (`f06f68b6...deed` / `8e8c7af2...37de`) | Family: **`687 / 806 / 735 ms`** · Staff: **`623 / 646 / 540 ms`** (`@1.0/@1.3/@1.5`) | Live `1.0→1.3→1.5→1.0` & cold `1.3`/`1.5` clean; Hindi Devanagari crisp; FuntouchOS 13 placeholders visible; Student **`000123`** + keyboard + scroll verified; Guardian Email form verified; Staff hyphen/leading-zero **`TH-0042`** confirmed (`adb input text` dropped 1 rapid keystroke) | `0` | **`font_scale=1.0` (`present=true`)** | **UNTOUCHED (`vc=2`)** |
+| **`v0.1.6` (`49452c2` / `52927961377`)** | **`vc=7` (`1debca84...717` / `2e12ec74...862`)** | Family: **`1017 ms`** · Staff: **`663 ms`** (`@1.0`) | **`Today` tab descender clipping FIXED** (visually verified on `staff-live-15.png` & `staff-cold-15.png` @ `1.5x` with `MFA: aal2` kept); `family-sign-out-all` added | `0` | **`font_scale=1.0` (`present=true`)** | **UNTOUCHED (`vc=2`)** |
+
+*(Note: Accidental notification-shade capture from initial `v0.1.5` tap test was deleted immediately and excluded from artifacts.)*
+
+## 1. CI Verification Summary (`3dd42ac` Backend + `49452c2`/`df7ca18` Mobile `v0.1.6`)
 
 | Workflow | Run | Commit | Result | Key Evidence |
 | --- | --- | --- | --- | --- |

@@ -1,6 +1,13 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.5` isolated mobile + School-ID backend SHA **`3dd42ac`**; **hosted staging remains `c925617` / `000029` `20261230163739` / Worker `f8670956-cfe4-478b-82d4-f865aee31567`**, `.staging` `v0.1.1` APKs **HELD & UNCHANGED**)
+**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.6` isolated mobile **`49452c2`/`df7ca18`**; **approved backend SHA remains `3dd42ac37cb6d5da51dede242d697cbcda54d327`**; **hosted staging remains `c925617` / `000029` / Worker `f8670956-cfe4-478b-82d4-f865aee31567`**, `.staging` `v0.1.1` APKs **HELD & UNTOUCHED**)
+
+> **Phase 8 `v0.1.6` Isolated Candidate (`versionCode: 7`, `buildNumber: "7"`, Tab-Bar Clearance + `font_scale` Key-Presence Fix):**
+> - Fixed Staff **`Today`** tab descender clipping at `1.5x` via `useSafeAreaInsets()` + `tabBarStyle: { minHeight: 58 + Math.max(insets.bottom, 6), height: "auto", paddingTop: 6, paddingBottom: Math.max(insets.bottom, 8) }` and `lineHeight: 18` (visually verified on `artifacts/ci-52927961377/screenshots/staff-live-15.png` & `staff-cold-15.png`).
+> - Added missing `family-sign-out-all` (`signOut("global")`) button in Family `MoreTab`.
+> - Fixed `font_scale` restoration in **both** `run-android-isolated-usb.ps1` and `run-ci-n25-android.sh` to distinguish **absent** key vs explicit **`1.0`** via `settings list system`, and **never** write literal `"null"`. Verified on API 34 (`ORIG_FONT_SCALE_PRESENT=false` → `FONT_SCALE_RESTORED_UNSET=true (effective=null)`) and physical `iQOO I2011` (`ORIG_FONT_SCALE_PRESENT=true VALUE=1.0` → `font_scale=1.0`).
+> - `run-android-isolated-usb.ps1` now auto-resolves newest `artifacts/android-isolated/` or `artifacts/ci-*` APKs when explicit `-FamilyApk`/`-StaffApk`/`-ExpectedManifest` are omitted (`-ApkDir` is NOT supported).
+> - Note: `.github/workflows/mobile-native.yml` does **not** exist on `main` (`HTTP 404`), so `workflow_dispatch` is unavailable until merged; future authorized staging builds use `tools/mobile/build-android-staging.ps1` + `tools/mobile/install-android-staging-usb.ps1`.
 
 > **Phase 8 `v0.1.5` Isolated Candidate (`3dd42ac`, `versionCode: 6`, `buildNumber: "6"`, School-ID Auth + Native Flows):**
 > - Builds cleanly on `expo-document-picker@14.0.8` + `expo-sharing@14.0.8` (`N08` file picker/replace/remove/retry/zero-blob SecureStore, `N09` quiz, `N10` report PDF, `N12` leave/consent/PTM, `N14` library/transport/clubs/cert PDF, `N20` trips GPS-off/early-close `409`, `N22` devices/push opt-in), Family entry choice (Student Reg No vs Guardian Email) + Staff direct Teacher ID login, and `tabBarLabelStyle: { lineHeight: 16, paddingBottom: 2 }` (`"Today"` descender clearance).
@@ -20,17 +27,25 @@
 
 ### Reproducible Windows USB Commands (`tools/mobile/run-android-isolated-usb.ps1`)
 
-Download `skp-android-isolated-v0.1.5` (`18270421354`) from CI (`52816198256`) into `artifacts/ci-52816198256/` (or `artifacts/android-isolated/`), including `SHA256SUMS.txt` (keep `v0.1.4` at `artifacts/ci-52771931279/` untouched):
+Download `skp-android-isolated-v0.1.6` (or `v0.1.5` from `52816198256`) into `artifacts/android-isolated/` (or `artifacts/ci-<run_id>/`), including `SHA256SUMS.txt`. *(Note: `-ApkDir` is **not** a parameter of `run-android-isolated-usb.ps1`; omit paths to auto-resolve the newest verified folder, or pass `-FamilyApk`, `-StaffApk`, and `-ExpectedManifest` explicitly!)*
 
 ```powershell
 # 1. Read-only verification (exits BEFORE any modifying block — zero device mutations)
-.\tools\mobile\run-android-isolated-usb.ps1 -Mode DryRun -ExpectedVersionCode 6 -ApkDir "artifacts\ci-52816198256"
+#    Explicit paths (recommended when testing a pinned CI run):
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode DryRun `
+  -FamilyApk "artifacts/ci-52816198256/skp-family-mobile-isolated-v0.1.5.apk" `
+  -StaffApk "artifacts/ci-52816198256/skp-staff-mobile-isolated-v0.1.5.apk" `
+  -ExpectedManifest "artifacts/ci-52816198256/SHA256SUMS.txt" `
+  -ExpectedVersionCode 6
 
-# 2. Install .isolated v0.1.5 APKs side-by-side ONLY (.staging v0.1.1 untouched!)
-.\tools\mobile\run-android-isolated-usb.ps1 -Mode InstallOnly -ExpectedVersionCode 6 -ApkDir "artifacts\ci-52816198256"
+#    Or auto-resolve newest artifacts/android-isolated/ or artifacts/ci-* bundle:
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode DryRun -ExpectedVersionCode 7
+
+# 2. Install .isolated APKs side-by-side ONLY (.staging v0.1.1 untouched!)
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode InstallOnly -ExpectedVersionCode 7
 
 # 3. Full signed-in N25 (requires Docker + Supabase CLI + local Next.js on 127.0.0.1:3000/54321 + fixture)
-.\tools\mobile\run-android-isolated-usb.ps1 -Mode Full -ExpectedVersionCode 6 -ApkDir "artifacts\ci-52816198256" -RunMarker "local_n25_run1"
+.\tools\mobile\run-android-isolated-usb.ps1 -Mode Full -ExpectedVersionCode 7 -RunMarker "local_n25_run1"
 ```
 
 ## 1. Products & Provisional Staging Identifiers
