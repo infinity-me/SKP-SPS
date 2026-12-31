@@ -585,7 +585,7 @@ await admin.from("memberships").update({ valid_to: "2024-12-31" }).eq("school_id
 
 // Create a dedicated clerk with ONLY roles.assign (NO audit.read!) to prove ?auditOnly=1 returns 403!
 const { data: raPerm } = await admin.from("permissions").select("id").eq("code", "roles.assign").single();
-const { data: clerkRole, error: crErr } = await admin.from("roles").upsert({ code: `clerk_id_${tag.toLowerCase()}`, name: "Clerk ID Only", scope_level: "school" }, { onConflict: "code" }).select("id").single();
+const { data: clerkRole, error: crErr } = await admin.from("roles").upsert({ code: `clerk_id_${tag.toLowerCase()}`, name: "Clerk ID Only", description: "Isolated test role with roles.assign only (no audit.read)" }, { onConflict: "code" }).select("id").single();
 assert.ifError(crErr);
 assert.ifError((await admin.from("role_permissions").upsert({ role_id: clerkRole.id, permission_id: raPerm.id }, { onConflict: "role_id,permission_id" })).error);
 const clerkUser = await mkUser(schoolId, [`clerk_id_${tag.toLowerCase()}`], `P84 Clerk NoAudit ${tag}`, { enrollMfa: true });
@@ -701,8 +701,10 @@ await admin.rpc("p8_record_session_entry", {
   p_session_id: JSON.parse(Buffer.from(cVer.access_token.split(".")[1], "base64url").toString("utf8")).session_id,
   p_auth_user_id: clerkUser.userId,
   p_school_id: schoolId,
-  p_entry_mode: "admin_email",
+  p_entry_mode: "teacher_id",
 });
+const cListRes = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?limit=5`, { headers: { Authorization: `Bearer ${cVer.access_token}` } });
+assert.equal(cListRes.status, 200, `Expected 200 on list for clerk with roles.assign, got ${cListRes.status}`);
 const cAudRes = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?auditOnly=1`, { headers: { Authorization: `Bearer ${cVer.access_token}` } });
 assert.equal(cAudRes.status, 403, `Expected 403 restricted audit history for clerk without audit.read, got ${cAudRes.status}`);
 pass("S4 Office Login IDs hardened suite", ">300 search, tie-break paging, Hindi, dual-role admin 403, expired 422, race=[201,409], >100 audit & clerk 403");
