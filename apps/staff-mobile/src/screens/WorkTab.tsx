@@ -63,7 +63,18 @@ export function WorkTab() {
   const pendingResumeRef = useRef<OfflineAttendanceDraft | null>(null);
 
   const loadDrafts = useCallback(async () => {
-    if (draftQueue) setSavedDrafts(await draftQueue.list());
+    if (!draftQueue) return;
+    const raw = await draftQueue.list();
+    // Pending drafts (unsent/conflict/validation_failed/draft/syncing) always surface FIRST, newest first,
+    // so committed history never buries an unfinished offline draft!
+    const isPending = (st: OfflineAttendanceDraft["state"]) => st !== "committed" && st !== "cancelled" && st !== "expired";
+    raw.sort((a, b) => {
+      const pa = isPending(a.state) ? 0 : 1;
+      const pb = isPending(b.state) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return String(b.savedAtIso || "").localeCompare(String(a.savedAtIso || ""));
+    });
+    setSavedDrafts(raw);
   }, [draftQueue]);
 
   const loadSection = useCallback(async (secId: string, dateIso: string, resumeDraftObj?: OfflineAttendanceDraft | null) => {

@@ -624,20 +624,30 @@ assert.equal(oldSearchJson.total, 1, `Expected 1 match beyond row 300, got ${old
 assert.equal(oldSearchJson.items[0].identifier_raw, `00OLD${tag}0000`);
 
 // Test 11b: Identical timestamp pagination produces zero duplicates across pages 1 & 2!
-const p1 = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=0`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
-const p2 = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=25`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const p1R = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=0`, { headers: { Authorization: `Bearer ${aToken}` } });
+assert.equal(p1R.status, 200);
+const p1 = await p1R.json();
+const p2R = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=25`, { headers: { Authorization: `Bearer ${aToken}` } });
+assert.equal(p2R.status, 200);
+const p2 = await p2R.json();
 const p1Ids = new Set(p1.items.map((x) => x.id));
 assert.equal(p2.items.some((x) => p1Ids.has(x.id)), false, "Identical-timestamp pagination duplicated rows!");
 
 // Test 11c: Hindi Devanagari name search (`q` & `pq`)!
-const hiSearch = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?q=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const hiSearchR = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?q=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } });
+assert.equal(hiSearchR.status, 200);
+const hiSearch = await hiSearchR.json();
 assert.equal(hiSearch.total, 1);
 assert.equal(hiSearch.items[0].identifier_raw, hindiId);
-const hiProf = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const hiProfR = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } });
+const hiProf = await hiProfR.json();
+assert.equal(hiProfR.status, 200, JSON.stringify(hiProf));
 assert.equal(hiProf.profiles.some((p) => p.id === hindiUser.profileId), true);
 
 // Test 11d: Dual-role admin excluded from profilesOnly AND blocked 403 on POST assign!
-const admList = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent("P84 Admin")}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const admListR = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent("P84 Admin")}`, { headers: { Authorization: `Bearer ${aToken}` } });
+const admList = await admListR.json();
+assert.equal(admListR.status, 200, JSON.stringify(admList));
 assert.equal(admList.profiles.some((p) => p.id === adminUser.profileId), false, "Dual-role admin MUST be excluded!");
 const admAssign = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
   method: "POST",
@@ -647,7 +657,9 @@ const admAssign = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
 assert.equal(admAssign.status, 403);
 
 // Test 11e: Expired membership excluded & blocked 422 on POST assign!
-const expProf = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(`P84 Expired ${tag}`)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const expProfR = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(`P84 Expired ${tag}`)}`, { headers: { Authorization: `Bearer ${aToken}` } });
+const expProf = await expProfR.json();
+assert.equal(expProfR.status, 200, JSON.stringify(expProf));
 assert.equal(expProf.profiles.some((p) => p.id === expUser.profileId), false);
 const expAssign = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
   method: "POST",
@@ -687,7 +699,9 @@ for (let i = 0; i < 110; i++) {
   });
   assert.ifError(aeErr);
 }
-const audRes = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?auditOnly=1&aLimit=15`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const audResR = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?auditOnly=1&aLimit=15`, { headers: { Authorization: `Bearer ${aToken}` } });
+const audRes = await audResR.json();
+assert.equal(audResR.status, 200, JSON.stringify(audRes));
 assert.equal(audRes.success, true);
 assert.equal(audRes.items.some((e) => e.action === "auth.login_id_assigned"), true, "Expected Login ID assign event in auditOnly=1!");
 

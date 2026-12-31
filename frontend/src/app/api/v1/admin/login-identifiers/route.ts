@@ -137,7 +137,7 @@ async function searchEligibleProfiles(
   for (let start = 0; start < 20_000; start += pageSize) {
     const { data, error } = await adminDb
       .from("memberships")
-      .select("profile_id, valid_from, valid_to, roles!inner(code), profiles!inner(id, display_name, status)")
+      .select("profile_id, valid_from, valid_to, roles!inner(code), profiles!memberships_profile_id_fkey!inner(id, display_name, status)")
       .eq("school_id", schoolId)
       .eq("status", "active")
       .order("id", { ascending: true })

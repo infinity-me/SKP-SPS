@@ -1,4 +1,4 @@
-name: Mobile Native (Expo SDK 54 — v0.1.8 Isolated Android APKs, Full N25 + Genuine N16 Offline Summary)
+name: Mobile Native (Expo SDK 54 — v0.1.9 Isolated Android APKs, Full N25 + Genuine N16 Offline Summary)
 
 on:
   push:
@@ -134,7 +134,7 @@ jobs:
           curl -i http://127.0.0.1:3000/api/v1/health || true
           cat /tmp/next-n25.log || true
           exit 1
-      - name: Prebuild & assemble isolated v0.1.8 (versionCode 9) APKs + manifest/permission audit
+      - name: Prebuild & assemble isolated v0.1.9 (versionCode 10) APKs + manifest/permission audit
         run: |
           export EXPO_PUBLIC_APP_ENV=isolated
           export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:3000
@@ -147,7 +147,7 @@ jobs:
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building ISOLATED $APP (v0.1.8 / versionCode 9 / Paper + live fontScale) ==="
+            echo "=== Building ISOLATED $APP (v0.1.9 / versionCode 10 / Paper + live fontScale) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
             MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
             if ! grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
@@ -159,7 +159,7 @@ jobs:
               exit 1
             fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.8.apk"
+            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.9.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -196,11 +196,11 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           script: bash tools/mobile/run-ci-n25-android.sh
-      - name: Upload isolated v0.1.8 Android APKs & sanitized screenshots
+      - name: Upload isolated v0.1.9 Android APKs & sanitized screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-isolated-v0.1.8
+          name: skp-android-isolated-v0.1.9
           path: |
             artifacts/android-isolated/*.apk
             artifacts/android-isolated/SHA256SUMS.txt
@@ -231,7 +231,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Expo workspace
         run: npm ci
-      - name: Build distinct staging v0.1.8 (versionCode 9) APKs (strictly public repo Variables)
+      - name: Build distinct staging v0.1.9 (versionCode 10) APKs (strictly public repo Variables)
         env:
           EXPO_PUBLIC_APP_ENV: staging
           EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
@@ -250,7 +250,7 @@ jobs:
               exit 1
             fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-staging/skp-$APP-staging-v0.1.8.apk"
+            OUT="artifacts/android-staging/skp-$APP-staging-v0.1.9.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -262,10 +262,10 @@ jobs:
             done
           done
           sha256sum artifacts/android-staging/*.apk | tee artifacts/android-staging/SHA256SUMS.txt
-      - name: Upload distinct staging v0.1.8 Android APKs
+      - name: Upload distinct staging v0.1.9 Android APKs
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-staging-v0.1.8
+          name: skp-android-staging-v0.1.9
           path: |
             artifacts/android-staging/*.apk
             artifacts/android-staging/SHA256SUMS.txt
