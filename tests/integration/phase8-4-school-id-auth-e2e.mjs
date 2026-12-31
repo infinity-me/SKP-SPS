@@ -574,4 +574,137 @@ assert.equal(sReloginJson.entryMode, "student_id");
 assert.deepEqual(sReloginJson.activeRoles, ["student"]);
 pass("S1A office-assisted recovery token", "expired=401, race=[200,401], reuse=401, oldSession=401 AUTH_REQUIRED, entryRevoke=direct_provider/0 roles, oldPw=401, newPw=200");
 
+// 11. Section 4 Office Login IDs: >300 rows search, identical timestamps, Hindi search, dual-role admin exclusion, >100 unrelated audit events, clerk 403, expired membership, concurrent assign race!
+const bulkRows = [];
+const bulkProfiles = [];
+const fixedTs = "2026-01-15T10:00:00.000Z";
+const hindiName = `आरोही खोज ${tag}`;
+const hindiUser = await mkUser(schoolId, ["student"], hindiName);
+const expUser = await mkUser(schoolId, ["student"], `P84 Expired ${tag}`);
+await admin.from("memberships").update({ valid_to: "2024-12-31" }).eq("school_id", schoolId).eq("profile_id", expUser.profileId);
+
+// Create a dedicated clerk with ONLY roles.assign (NO audit.read!) to prove ?auditOnly=1 returns 403!
+const { data: raPerm } = await admin.from("permissions").select("id").eq("code", "roles.assign").single();
+const { data: clerkRole, error: crErr } = await admin.from("roles").upsert({ code: `clerk_id_${tag.toLowerCase()}`, name: "Clerk ID Only", scope_level: "school" }, { onConflict: "code" }).select("id").single();
+assert.ifError(crErr);
+assert.ifError((await admin.from("role_permissions").upsert({ role_id: clerkRole.id, permission_id: raPerm.id }, { onConflict: "role_id,permission_id" })).error);
+const clerkUser = await mkUser(schoolId, [`clerk_id_${tag.toLowerCase()}`], `P84 Clerk NoAudit ${tag}`, { enrollMfa: true });
+
+// Seed 310 revoked historical IDs sharing the exact same `assigned_at` timestamp (beyond the old 300-row JS cap!)
+for (let i = 0; i < 310; i++) {
+  bulkProfiles.push(`00OLD${tag}${String(i).padStart(4, "0")}`);
+}
+for (let i = 0; i < bulkProfiles.length; i += 100) {
+  const chunk = bulkProfiles.slice(i, i + 100).map((idStr) => ({
+    school_id: schoolId,
+    profile_id: stuUser.profileId,
+    category: "student",
+    identifier_raw: idStr,
+    identifier_norm: idStr.toUpperCase(),
+    source_kind: "manual_school_id",
+    has_personal_email: false,
+    status: "revoked",
+    assigned_at: fixedTs,
+  }));
+  bulkRows.push(...chunk);
+}
+assert.ifError((await admin.from("login_identifiers").insert(bulkRows)).error);
+
+// Add Hindi profile ID + dual-role admin check!
+const hindiId = `00HN${tag}`;
+await addId(schoolId, hindiUser.profileId, "student", hindiId, "manual_school_id", false);
+const { data: stuRole } = await admin.from("roles").select("id").eq("code", "student").single();
+assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: adminUser.profileId, role_id: stuRole.id, status: "active", valid_from: "2025-01-01" })).error);
+
+// Test 11a: Search beyond 300 rows finds oldest revoked ID (`00OLD...0000`)!
+const oldSearch = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?q=00OLD${tag}0000&limit=10`, { headers: { Authorization: `Bearer ${aToken}` } });
+assert.equal(oldSearch.status, 200);
+const oldSearchJson = await oldSearch.json();
+assert.equal(oldSearchJson.total, 1, `Expected 1 match beyond row 300, got ${oldSearchJson.total}`);
+assert.equal(oldSearchJson.items[0].identifier_raw, `00OLD${tag}0000`);
+
+// Test 11b: Identical timestamp pagination produces zero duplicates across pages 1 & 2!
+const p1 = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=0`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const p2 = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?status=revoked&limit=25&offset=25`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+const p1Ids = new Set(p1.items.map((x) => x.id));
+assert.equal(p2.items.some((x) => p1Ids.has(x.id)), false, "Identical-timestamp pagination duplicated rows!");
+
+// Test 11c: Hindi Devanagari name search (`q` & `pq`)!
+const hiSearch = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?q=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+assert.equal(hiSearch.total, 1);
+assert.equal(hiSearch.items[0].identifier_raw, hindiId);
+const hiProf = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(hindiName)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+assert.equal(hiProf.profiles.some((p) => p.id === hindiUser.profileId), true);
+
+// Test 11d: Dual-role admin excluded from profilesOnly AND blocked 403 on POST assign!
+const admList = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent("P84 Admin")}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+assert.equal(admList.profiles.some((p) => p.id === adminUser.profileId), false, "Dual-role admin MUST be excluded!");
+const admAssign = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: `Bearer ${aToken}` },
+  body: JSON.stringify({ action: "assign", profileId: adminUser.profileId, category: "student", identifier: `00ADM${tag}`, sourceKind: "manual_school_id" }),
+});
+assert.equal(admAssign.status, 403);
+
+// Test 11e: Expired membership excluded & blocked 422 on POST assign!
+const expProf = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?profilesOnly=1&pCategory=student&pq=${encodeURIComponent(`P84 Expired ${tag}`)}`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+assert.equal(expProf.profiles.some((p) => p.id === expUser.profileId), false);
+const expAssign = await fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: `Bearer ${aToken}` },
+  body: JSON.stringify({ action: "assign", profileId: expUser.profileId, category: "student", identifier: `00EXP${tag}`, sourceKind: "manual_school_id" }),
+});
+assert.equal(expAssign.status, 422);
+
+// Test 11f: Concurrent duplicate assign race -> [201, 409]!
+const raceUserA = await mkUser(schoolId, ["student"], `P84 RaceA ${tag}`);
+const raceUserB = await mkUser(schoolId, ["student"], `P84 RaceB ${tag}`);
+const raceId = `00RC${tag}`;
+const [asgA, asgB] = await Promise.all([
+  fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${aToken}` },
+    body: JSON.stringify({ action: "assign", profileId: raceUserA.profileId, category: "student", identifier: raceId, sourceKind: "manual_school_id" }),
+  }),
+  fetch(`${APP_URL}/api/v1/admin/login-identifiers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${aToken}` },
+    body: JSON.stringify({ action: "assign", profileId: raceUserB.profileId, category: "student", identifier: raceId, sourceKind: "manual_school_id" }),
+  }),
+]);
+assert.deepEqual([asgA.status, asgB.status].sort((a, b) => a - b), [201, 409]);
+
+// Test 11g: >100 newer unrelated audit events still leave Login ID audit visible via ?auditOnly=1!
+for (let i = 0; i < 110; i++) {
+  const { error: aeErr } = await admin.rpc("p7_write_audit_event", {
+    p_school_id: schoolId,
+    p_actor_profile_id: adminUser.profileId,
+    p_action: "p84.unrelated_event",
+    p_entity_type: "notices",
+    p_entity_id: `n-${i}`,
+    p_reason: null,
+    p_redacted_diff: {},
+  });
+  assert.ifError(aeErr);
+}
+const audRes = await (await fetch(`${APP_URL}/api/v1/admin/login-identifiers?auditOnly=1&aLimit=15`, { headers: { Authorization: `Bearer ${aToken}` } })).json();
+assert.equal(audRes.success, true);
+assert.equal(audRes.items.some((e) => e.action === "auth.login_id_assigned"), true, "Expected Login ID assign event in auditOnly=1!");
+
+// Test 11h: Clerk with roles.assign ONLY (no audit.read) gets 403 on auditOnly=1!
+const cCli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
+await cCli.auth.signInWithPassword({ email: clerkUser.email, password: clerkUser.password });
+const { data: cFacts } = await cCli.auth.mfa.listFactors();
+const { data: cCh } = await cCli.auth.mfa.challenge({ factorId: cFacts.totp[0].id });
+const { data: cVer } = await cCli.auth.mfa.verify({ factorId: cFacts.totp[0].id, challengeId: cCh.id, code: totp(clerkUser.totpSecret) });
+await admin.rpc("p8_record_session_entry", {
+  p_session_id: JSON.parse(Buffer.from(cVer.access_token.split(".")[1], "base64url").toString("utf8")).session_id,
+  p_auth_user_id: clerkUser.userId,
+  p_school_id: schoolId,
+  p_entry_mode: "admin_email",
+});
+const cAudRes = await fetch(`${APP_URL}/api/v1/admin/login-identifiers?auditOnly=1`, { headers: { Authorization: `Bearer ${cVer.access_token}` } });
+assert.equal(cAudRes.status, 403, `Expected 403 restricted audit history for clerk without audit.read, got ${cAudRes.status}`);
+pass("S4 Office Login IDs hardened suite", ">300 search, tie-break paging, Hindi, dual-role admin 403, expired 422, race=[201,409], >100 audit & clerk 403");
+
 console.log(`PHASE8_4_SCHOOL_ID_E2E_PASS: ${results.length}/${results.length}`);

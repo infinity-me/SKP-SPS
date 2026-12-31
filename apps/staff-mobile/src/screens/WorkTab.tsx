@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getIstTodayIso, tr } from "@skp/design";
 import {
   diffAttendanceDraftConflict,
+  summarizeAttendanceMarks,
   type AttendanceStatus,
   type OfflineAttendanceDraft,
   validateResumeDraft,
@@ -39,7 +40,7 @@ interface LibraryActiveLoan {
  */
 export function WorkTab() {
   const insets = useSafeAreaInsets();
-  const { locale, caps, hasPerm, api, draftQueue, finaliseOpStore } = useStaff();
+  const { locale, caps, offlineMode, hasPerm, api, draftQueue, finaliseOpStore } = useStaff();
   const [sections, setSections] = useState<Array<{ sectionId: string; label: string }>>([]);
   const [sectionId, setSectionId] = useState("");
   const [activeDate, setActiveDate] = useState(getIstTodayIso());
@@ -50,6 +51,7 @@ export function WorkTab() {
   const [activeDraftOpId, setActiveDraftOpId] = useState<string | null>(null);
   const [activeDraftBaseVersion, setActiveDraftBaseVersion] = useState<number | null>(null);
   const [activeDraftRosterRev, setActiveDraftRosterRev] = useState<string | null>(null);
+  const [activeDraftNames, setActiveDraftNames] = useState<Record<string, string>>({});
   const [savedDrafts, setSavedDrafts] = useState<OfflineAttendanceDraft[]>([]);
   const [manualBarcode, setManualBarcode] = useState("");
   const [lookupCopy, setLookupCopy] = useState<LibraryLookupCopy | null>(null);
@@ -75,6 +77,7 @@ export function WorkTab() {
       setActiveDraftOpId(null);
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
+      setActiveDraftNames({});
     }
     const qs = secId ? `?sectionId=${encodeURIComponent(secId)}&date=${encodeURIComponent(dateIso)}` : "";
     const r = await api.request<{
@@ -111,6 +114,7 @@ export function WorkTab() {
       setActiveDraftOpId(resumeDraftObj.operationId);
       setActiveDraftBaseVersion(resumeDraftObj.baseVersion);
       setActiveDraftRosterRev(resumeDraftObj.rosterRevision);
+      if (resumeDraftObj.rosterNames) setActiveDraftNames(resumeDraftObj.rosterNames);
       if (r.data.rosterRevision && r.data.rosterRevision !== resumeDraftObj.rosterRevision) {
         setErr(tr(locale, "Roster changed since this draft was saved. Review affected students before syncing.", "इस ड्राफ्ट के बाद कक्षा सूची बदल गई है।"));
       } else if (r.data.session && r.data.session.version !== resumeDraftObj.baseVersion) {
@@ -166,6 +170,10 @@ export function WorkTab() {
 
     const secLabel = sections.find((s) => s.sectionId === sectionId)?.label || "Class";
     const opId = activeDraftOpId || `mob-${sectionId.slice(0, 8)}-${activeDate}-${Date.now()}`;
+    const rosterNames: Record<string, string> = {};
+    for (const stu of roster) {
+      if (marks[stu.id] && stu.students?.full_name) rosterNames[stu.id] = stu.students.full_name;
+    }
     const draftObj: OfflineAttendanceDraft = {
       operationId: opId,
       actorProfileId: caps.profileId,
@@ -179,6 +187,7 @@ export function WorkTab() {
       baseVersion: baseVer,
       rosterRevision: rev,
       entries: { ...marks },
+      rosterNames: Object.keys(rosterNames).length > 0 ? rosterNames : activeDraftNames,
       state: "unsent",
       savedAtIso: new Date().toISOString(),
       expiresAtIso: new Date(Date.now() + 12 * 3600_000).toISOString(),
@@ -195,6 +204,7 @@ export function WorkTab() {
       setActiveDraftOpId(null);
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
+      setActiveDraftNames({});
       setMsg(tr(locale, `Draft attendance saved safely to server (v${synced.baseVersion}).`, `ड्राफ्ट उपस्थिति सर्वर पर सहेजी गई (v${synced.baseVersion})।`));
       await loadSection(sectionId, activeDate, null);
     } else if (synced?.state === "conflict") {
@@ -221,6 +231,7 @@ export function WorkTab() {
       setActiveDraftOpId(null);
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
+      setActiveDraftNames({});
       setMsg(tr(locale, "Queued draft synced once safely.", "कतारबद्ध ड्राफ्ट सुरक्षित सिंक हुआ।"));
       if (d.sectionId === sectionId && d.sessionDate === activeDate) {
         await loadSection(sectionId, activeDate, null);
@@ -242,6 +253,7 @@ export function WorkTab() {
     setActiveDraftOpId(d.operationId);
     setActiveDraftBaseVersion(d.baseVersion);
     setActiveDraftRosterRev(d.rosterRevision);
+    setActiveDraftNames(d.rosterNames ?? {});
     setSessionInfo({ id: d.sessionId, state: "draft", version: d.baseVersion });
     setRosterRev(d.rosterRevision);
     setMsg(tr(locale, `Resumed draft for ${d.sectionLabel || d.sessionDate} (${Object.keys(d.entries).length} marks, v${d.baseVersion}). Review before saving.`, "ड्राफ्ट लोड हुआ। सहेजने से पहले जाँचें।"));
@@ -261,6 +273,7 @@ export function WorkTab() {
       setActiveDraftOpId(null);
       setActiveDraftBaseVersion(null);
       setActiveDraftRosterRev(null);
+      setActiveDraftNames({});
     }
     await loadDrafts();
   };
@@ -328,6 +341,28 @@ export function WorkTab() {
       <StaffHeader />
       {err && <Banner tone="error" text={err} />}
       {msg && <Banner tone="success" text={msg} />}
+      {offlineMode && (
+        <Banner
+          tone="warning"
+          text={tr(locale, "Offline mode — showing saved local draft access only. Reconnect to refresh rosters or finalise attendance.", "ऑफ़लाइन मोड — केवल स्थानीय ड्राफ्ट उपलब्ध है। अंतिम करने के लिए इंटरनेट से जुड़ें।")}
+        />
+      )}
+      {activeDraftOpId && Object.keys(marks).length > 0 && (() => {
+        const c = summarizeAttendanceMarks(marks);
+        return (
+          <Card>
+            <SectionTitle>{tr(locale, "Protected Local Draft Summary", "सुरक्षित स्थानीय ड्राफ्ट सारांश")}</SectionTitle>
+            <Text testID="staff-draft-summary" style={uiStyles.body}>
+              {`Present: ${c.present} · Absent: ${c.absent} · Late: ${c.late} · Leave: ${c.leave}`}
+            </Text>
+            {Object.entries(marks).map(([enrId, st]) => (
+              <Text key={enrId} style={uiStyles.muted}>
+                • {activeDraftNames[enrId] || `Pupil ${enrId.slice(0, 6)}`}: {st.toUpperCase()}
+              </Text>
+            ))}
+          </Card>
+        );
+      })()}
 
       {(hasPerm("attendance.read") || hasPerm("attendance.mark")) && (
         <Card>

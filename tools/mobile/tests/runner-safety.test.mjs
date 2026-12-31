@@ -275,6 +275,17 @@ test("PowerShell runner: dry-run executes ZERO modifying commands & rejects wron
     const badHash = runPs(["-ExpectedFamilySha256", "0".repeat(64)], {}, "ps-badhash");
     assert.notEqual(badHash.res.status, 0);
     assert.match(badHash.res.stdout + badHash.res.stderr, /SHA-256 mismatch/);
+
+    // Staging builder must fail closed when aapt2.exe / apksigner.bat are missing under ANDROID_HOME!
+    const emptySdk = path.join(tmp, "empty-sdk");
+    fs.mkdirSync(emptySdk, { recursive: true });
+    const stgBuild = spawnSync(pwsh, ["-NoProfile", "-File", path.join(REPO_ROOT, "tools/mobile/build-android-staging.ps1")], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      env: { ...process.env, ANDROID_HOME: emptySdk },
+    });
+    assert.notEqual(stgBuild.status, 0);
+    assert.match(stgBuild.stdout + stgBuild.stderr, /aapt2\.exe not found/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

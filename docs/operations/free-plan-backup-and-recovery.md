@@ -67,7 +67,29 @@ Export every object from **both** public and private buckets (`public-media`, `a
 4. Re-upload sample Storage objects into the local bucket and compare SHA-256 against `storage-SHA256SUMS.txt`.
 5. Destroy the disposable container and record the date, operator, dump checksum prefix, and pass/fail result.
 
-## Current Rehearsal Gap
+## Current Rehearsal Gap & Recovery Analysis (2026-12-31)
 
+- **Waiver Expired:** The one-time Option B pre-`000030` staging waiver **expired after `20261231092958`**. Do **not** reuse it for `000031+`, production, real student onboarding, or live finance.
+- **Verified locally (synthetic `gpg` drill — 2026-12-31):** `node tools/backup/verify-local-backup-drill.mjs` passed (`BACKUP_DRILL_PASS: encrypted=4 restored=4 checksumsVerified=3 corruptRejected=true wrongKeyRejected=true wrongTargetRefused=true durationMs=3577` using `C:\Program Files\Git\usr\bin\gpg.exe` AES-256 symmetric encryption with passphrase passed on stdin FD 0, never argv).
 - **Verified in CI (synthetic only):** `supabase-integration.yml` runs `pg_dump --format=custom` → `pg_restore --exit-on-error`, checks restored catalog counts + RLS on `public.login_identifiers` & `app_private.session_auth_entries`, and verifies a synthetic Storage upload/download SHA-256 roundtrip.
-- **Not yet run on hosted staging:** Actual owner-controlled export of `pbabwsihoffmlujgykdp` and offline restore test. Upgrade to a Supabase plan with managed backups/PITR **or** complete and schedule this owner-controlled encrypted export workflow before any live student onboarding or live finance activation.
+- **Not yet run on hosted staging:** Actual owner-controlled export of `pbabwsihoffmlujgykdp` and offline restore test (Windows host currently lacks `pg_dump`, `pg_restore`, `psql`, `supabase`, and `docker`). Upgrade to a Supabase plan with managed backups/PITR **or** complete and schedule this owner-controlled encrypted export workflow before any live student onboarding or live finance activation.
+
+### Proposed Recovery Targets (For Owner Approval Before Production)
+
+| Metric | Suggested Target | Why |
+| --- | --- | --- |
+| **RPO (Max Data Loss)** | `<= 24 hours` (daily encrypted off-project export) or `<= 5 minutes` (Supabase Pro PITR) | Financial receipts and daily attendance require minimal loss window |
+| **RTO (Restore Time)** | `<= 4 hours` (application DB + Storage + re-configured Worker + Auth re-verification) | Allows same-day office continuity |
+| **Account Recovery Plan** | Re-issue Auth invite / password reset + re-enrol TOTP MFA after restoring `public` + `app_private` | Managed `auth.*` hashes and MFA secrets are excluded from logical `public`/`app_private` dumps |
+
+### Review of 4 Post-`000030` `unindexed_foreign_keys` (`INFO` Advisor Notes — No Hosted SQL Applied)
+
+| Table / Column | Lookup / Join Pattern | Recommendation |
+| --- | --- | --- |
+| `app_private.session_auth_entries(school_id)` | Used only on `ON DELETE RESTRICT` school delete/admin audit; hot path queries PK `session_id` and `idx_sess_entry_user(auth_user_id, issued_at DESC)`. | **Keep deferred** (zero hot-path benefit; add only if school-wide session reporting query appears). |
+| `app_private.id_recovery_tokens(school_id)` | Hot path queries unique `token_hash` or `idx_id_recovery_ident(login_identifier_id, expires_at DESC)`. | **Keep deferred** unless admin token-revocation dashboard filters by `school_id`. |
+| `app_private.id_recovery_tokens(profile_id)` | Helpful if revoking all pending recovery codes for a specific user on account suspension. | **Optional additive index** in a future reviewed `000031` migration (`idx_id_recovery_profile`). |
+| `app_private.id_recovery_tokens(issued_by)` | Rarely queried (`ON DELETE RESTRICT` FK only). | **Keep deferred**. |
+
+- **Existing unused indexes (`542 → 551` `INFO`):** **Do NOT drop** any index based on empty staging telemetry (`students=0`). Re-evaluate only after representative live workload telemetry.
+- **Intentional deny-by-default server-only tables (`rls_enabled_no_policy: 75 → 79` `INFO`):** Retain zero client policies on `public.login_identifiers` and all `app_private.*` tables.

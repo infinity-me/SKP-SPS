@@ -6,8 +6,8 @@ export MAESTRO_CLI_NO_ANALYTICS=1
 
 MODE="full"
 EXPLICIT_SERIAL="${ANDROID_SERIAL:-}"
-FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.7.apk"
-STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.7.apk"
+FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.8.apk"
+STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.8.apk"
 EXPECTED_MANIFEST="artifacts/android-isolated/SHA256SUMS.txt"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c}"
 EXPECTED_VERSION_CODE=""
@@ -295,7 +295,7 @@ for (const key of ["teacher", "guardian", "pupilA"]) {
     process.exit(1);
   }
   const cr = await fetch(`${api}/api/v1/mobile/capabilities`, {
-    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.7" },
+    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.8" },
   });
   const cj = await cr.json().catch(() => ({}));
   console.log(`PREFLIGHT_OK ${key}: auth=${r.status} entry=${cj.authEntryMode || "-"} caps=${cr.status} role=${cj.selectedRoleCode || "-"} mfa=${cj.mfa?.currentLevel || "-"}`);

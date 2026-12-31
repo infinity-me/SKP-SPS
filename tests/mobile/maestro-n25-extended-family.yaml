@@ -108,10 +108,10 @@ appId: in.skpsps.family.isolated
     visible: ".*Medical checkup N12.*"
     timeout: 20000
 - scrollUntilVisible:
-    element: "Route N20 Manihari"
+    element: ".*Route N20 Manihari.*"
     direction: DOWN
     timeout: 20000
-- assertVisible: "Manihari Stop"
+- assertVisible: ".*Manihari Stop.*"
 # N23: verify Sign out all devices button is present alongside local sign-out
 - tapOn:
     id: "family-tab-more"

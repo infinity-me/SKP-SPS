@@ -4,6 +4,7 @@ import { HomeworkSubmissionQueue, ScopedSubjectCache, SkpApiClient, SkpMobileSes
 import { APP_CONFIG } from "../config";
 import { secureStoreAdapter } from "../storage";
 import { deletePendingAttachmentFile } from "../lib/pendingFiles";
+import { purgePrivatePdfCache } from "../screens/FamilyReportsSection";
 
 export interface LinkedChild {
   studentId: string;
@@ -94,6 +95,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   const resetProtectedState = useCallback(() => {
     abortRef.current?.abort();
     cache.clearAll();
+    void purgePrivatePdfCache();
     setSignedIn(false);
     setCaps(null);
     setActiveModeState(null);
@@ -192,6 +194,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
   }, [api, resetProtectedState, session]);
 
   useEffect(() => {
+    void purgePrivatePdfCache();
     void refreshIdentity();
     return () => abortRef.current?.abort();
   }, [refreshIdentity]);
@@ -214,6 +217,7 @@ export function FamilyProvider({ children }: { children: React.ReactNode }) {
     (studentId: string | null) => {
       abortRef.current?.abort();
       cache.clearAll();
+      void purgePrivatePdfCache();
       setSubjectGen(cache.nextGeneration());
       setSelectedStudentId(studentId);
       if (caps?.profileId) {

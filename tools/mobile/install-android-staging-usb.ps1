@@ -10,9 +10,9 @@ param(
   [string]$Mode = "DryRun",
   [switch]$DryRun,
   [string]$Serial = "",
-  [string]$FamilyApk = "artifacts/android/skp-family-mobile-staging-v0.1.7.apk",
-  [string]$StaffApk = "artifacts/android/skp-staff-mobile-staging-v0.1.7.apk",
-  [string]$ExpectedManifest = "artifacts/android/SHA256SUMS.txt",
+  [string]$FamilyApk = "artifacts/android-staging/skp-family-mobile-staging-v0.1.8.apk",
+  [string]$StaffApk = "artifacts/android-staging/skp-staff-mobile-staging-v0.1.8.apk",
+  [string]$ExpectedManifest = "artifacts/android-staging/SHA256SUMS.txt",
   [string]$ExpectedFamilySha256 = "",
   [string]$ExpectedStaffSha256 = "",
   [string]$ToolsDir = ""

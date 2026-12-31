@@ -6,6 +6,8 @@
  * request cancellation, and conflict logic runs in Node unit tests too!
  */
 
+export * from "./offline-caps.ts";
+
 export interface KeyValueStore {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
@@ -612,6 +614,8 @@ export interface OfflineAttendanceDraft {
   baseVersion: number;
   rosterRevision: string;
   entries: Record<string, AttendanceStatus>;
+  /** Optional display-only names for pupils marked in this draft; wiped automatically when draft is removed/signed out. */
+  rosterNames?: Record<string, string>;
   state: DraftSyncState;
   savedAtIso: string;
   expiresAtIso: string;

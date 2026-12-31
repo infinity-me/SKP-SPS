@@ -1,6 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type AppLocale, SCHOOL_IDENTITY_DEFAULT } from "@skp/design";
-import { AttendanceDraftQueue, FinaliseOperationStore, SkpApiClient, SkpMobileSession } from "@skp/mobile-core";
+import {
+  AttendanceDraftQueue,
+  FinaliseOperationStore,
+  parseCachedStaffCaps,
+  serializeCachedStaffCaps,
+  SkpApiClient,
+  SkpMobileSession,
+} from "@skp/mobile-core";
 import { APP_CONFIG } from "../config";
 import { secureStoreAdapter } from "../storage";
 
@@ -43,47 +50,10 @@ interface StaffContextValue {
 
 const StaffContext = createContext<StaffContextValue | null>(null);
 const CACHED_CAPS_KEY = "skp_stf_cached_caps_v1";
-
-/** Persists strictly non-secret UI metadata so offline force-stop relaunch keeps Local Draft Queue reachable. */
-function serializeCachedCaps(c: StaffCaps): string {
-  return JSON.stringify({
-    schoolId: c.schoolId,
-    schoolName: c.schoolName,
-    profileId: c.profileId,
-    displayName: c.displayName,
-    staffRoles: c.staffRoles,
-    selectedRoleCode: c.selectedRoleCode,
-    requiresRoleSelection: c.requiresRoleSelection,
-    permissions: c.permissions,
-    mfaRequired: c.mfaRequired,
-    featureFlags: c.featureFlags,
-  });
-}
-
-function parseCachedCaps(raw: string | null): StaffCaps | null {
-  if (!raw) return null;
-  try {
-    const p = JSON.parse(raw) as Partial<StaffCaps>;
-    if (!p || typeof p.profileId !== "string" || !Array.isArray(p.staffRoles) || !Array.isArray(p.permissions)) return null;
-    return {
-      schoolId: typeof p.schoolId === "string" ? p.schoolId : null,
-      schoolName: typeof p.schoolName === "string" ? p.schoolName : SCHOOL_IDENTITY_DEFAULT.name,
-      profileId: p.profileId,
-      displayName: typeof p.displayName === "string" ? p.displayName : "Staff Member",
-      staffRoles: p.staffRoles.filter((r): r is string => typeof r === "string"),
-      selectedRoleCode: typeof p.selectedRoleCode === "string" ? p.selectedRoleCode : null,
-      requiresRoleSelection: Boolean(p.requiresRoleSelection),
-      permissions: p.permissions.filter((perm): perm is string => typeof perm === "string"),
-      // Never treat offline cache as MFA-satisfied; privileged writes require live server check!
-      mfaLevel: null,
-      mfaRequired: Boolean(p.mfaRequired),
-      mfaSatisfied: false,
-      featureFlags: p.featureFlags && typeof p.featureFlags === "object" ? p.featureFlags : {},
-    };
-  } catch {
-    return null;
-  }
-}
+const OFFLINE_CAPS_BINDING = {
+  appEnv: APP_CONFIG.appEnv,
+  apiBaseUrl: APP_CONFIG.apiBaseUrl,
+};
 
 export function StaffProvider({ children }: { children: React.ReactNode }) {
   const session = useMemo(
@@ -149,7 +119,10 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (res.status === 0) {
-        const cached = parseCachedCaps(await secureStoreAdapter.getItem(CACHED_CAPS_KEY));
+        const cached = parseCachedStaffCaps(
+          await secureStoreAdapter.getItem(CACHED_CAPS_KEY),
+          OFFLINE_CAPS_BINDING
+        );
         if (cached && cached.profileId) {
           setCaps(cached);
           setActiveRoleState(cached.selectedRoleCode);
@@ -190,7 +163,14 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
       featureFlags: d.featureFlags ?? {},
     };
     setCaps(nextCaps);
-    await secureStoreAdapter.setItem(CACHED_CAPS_KEY, serializeCachedCaps(nextCaps)).catch(() => undefined);
+    if (nextCaps.profileId) {
+      await secureStoreAdapter
+        .setItem(
+          CACHED_CAPS_KEY,
+          serializeCachedStaffCaps({ ...nextCaps, profileId: nextCaps.profileId }, OFFLINE_CAPS_BINDING)
+        )
+        .catch(() => undefined);
+    }
     setActiveRoleState(resolvedRole);
     setSignedIn(true);
     setOfflineMode(false);

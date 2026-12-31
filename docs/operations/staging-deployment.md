@@ -12,7 +12,7 @@
   - Advisor diff: Security `rls_enabled_no_policy` `75 → 79` (`+4` intentional default-deny server-only tables); Performance `unindexed_foreign_keys` `1 → 4` (`INFO` on new `app_private` FK columns), `unused_index` `542 → 551`.
 - **Remote Non-Writing Verification on `7498ed98`:** **`193/193`** Phase 7 (`verify-preview-or-remote.mjs --phase7 --expect-live-finance-off`, cold `/api/v1/health` `2,246ms`, warm `1,057ms`/`1,549ms`), **`21/21`** `verify-phase8-remote-guards.mjs`, **`12/12`** `000030` checks (`school-id-login` cross-origin `403` / empty `422` / email rejections `422`, `school-id-recover` `422`, `admin/login-identifiers` `401 private, no-store`, `learning` malformed JSON anon **`401 private, no-store`**, `/admin/login-ids` `307`, `/auth/recover-id` `200`, `payment-instructions` `403`, `outbox/process` `503`), **`liveChunksScanned=17 liveBadHits=0`**.
 - **Rollback Reference:** Prior `f8670956-cfe4-478b-82d4-f865aee31567` (`c925617` / `000029`) restores the multi-role leak & `localhost:5000` fallback, and `a6799908` restores the unreleased-feedback leak — prefer containment + additive forward repair.
-- **Pending Owner Check:** Fresh **Admin Email + MFA** login on `7498ed98` → `GET /api/v1/admin/server-status` (`5/5`) → `/admin/login-ids` load check.
+- **Owner Private Verification on `7498ed98` (2026-12-31): `4/4 PASS`** — Admin Email + MFA `PASS`, `GET /api/v1/admin/server-status` (`5/5`) `PASS`, `/admin/login-ids` load `PASS`, Logout fresh `401` `PASS`. Gate C branch-only Login IDs Worker update proposal (NOT deployed): [`phase8-login-ids-worker-proposal.md`](phase8-login-ids-worker-proposal.md).
 
 ## Previous Deployed Version (2026-12-30 — Phase 8 Backend `000029`, Homework Integrity & D15 Atomic PO)
 

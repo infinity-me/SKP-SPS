@@ -42,7 +42,7 @@ appId: in.skpsps.staff.isolated
 - tapOn:
     id: "staff-tab-schedule"
 - extendedWaitUntil:
-    visible: "Route N20 Manihari"
+    visible: ".*Route N20 Manihari.*"
     timeout: 20000
 - assertVisible: ".*GPS location tracking is OFF.*"
 - scrollUntilVisible:

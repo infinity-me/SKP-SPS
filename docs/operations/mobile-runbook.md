@@ -1,6 +1,13 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.7` isolated mobile fixes + split genuine `N16` offline recovery Maestro flows; **live hosted staging now at `000030` (`20261231092958`) / exact backend SHA `3dd42ac` / Worker `7498ed98-aee7-4b37-a6af-403504e50114`**, `.staging` `v0.1.1` APKs **HELD** until owner confirms fresh Admin Email + MFA login on `7498ed98`)
+**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.8` / `versionCode: 9` candidate; live hosted staging **`000030` (`20261231092958`) / `3dd42ac` / Worker `7498ed98-aee7-4b37-a6af-403504e50114`**; owner private checks **`4/4 PASS`**)
+
+> **Phase 8 `v0.1.8` Release Candidate (`versionCode: 9`, `buildNumber: "9"`):**
+> - Extracted `packages/mobile-core/src/offline-caps.ts` (`appEnv`/`apiBaseUrl`/`12h` expiry binding, `mfaSatisfied: false` offline, `summarizeAttendanceMarks`).
+> - `WorkTab.tsx` now displays an explicit offline banner and `Protected Local Draft Summary` (`testID="staff-draft-summary"`) showing exact counts & saved pupil choices **while offline before reconnecting** (names wiped automatically with draft/logout).
+> - `FamilyReportsSection.tsx` adds `%PDF-` header validation, `25 MiB` cap, private `skp-private-pdfs/` cache purge (startup/close/logout/child-switch), and in-app accessible report preview modal alongside separate local viewer/share action (applied to certificate PDFs too).
+> - Fixed Maestro exact-match regex bug caught in `52938977953` / `52941797644` (`.*Route N20 Manihari.*`, `.*Manihari Stop.*`) and asserted `.*Absent: 1.*` offline inside `maestro-n25-extended-staff-n16-recover.yaml`.
+> - Hardened `tools/mobile/build-android-staging.ps1` to fail closed if `aapt2.exe` or `apksigner.bat` are missing/failing, audit final APKs, and emit `PROVENANCE.json` into a clean `artifacts/android-staging/` directory; added `tools/mobile/tests/version-consistency.test.mjs`.
 
 > **Phase 8 `v0.1.7` Isolated Candidate (`versionCode: 8`, `buildNumber: "8"`, Refresh-Preserve + Offline Force-Stop Relaunch + Genuine `N16`):**
 > - Fixed `AcademicsTab.tsx` unmount during same-user/same-child background refresh (`hasLearningRef` + `lastCtxKeyRef` + `key={quiz-${currentCtxKey}}`), keeping `FamilyQuizSection` confirmation banner & scroll position intact while still clearing strictly on account/mode/child switch.
