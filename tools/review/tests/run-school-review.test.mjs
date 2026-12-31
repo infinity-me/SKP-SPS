@@ -127,7 +127,23 @@ test("Cleanup refuses missing/mismatched ownership manifest and is idempotent wh
   }
 });
 
-test("Start refuses hosted/non-loopback LOCAL_DB_URL and rolls back failed mid-start cleanly", () => {
+async function getFreePorts(count) {
+  const servers = [];
+  const ports = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      const s = net.createServer();
+      await new Promise((res) => s.listen(0, "127.0.0.1", res));
+      servers.push(s);
+      ports.push(s.address().port);
+    }
+  } finally {
+    await Promise.all(servers.map((s) => new Promise((res) => s.close(res))));
+  }
+  return ports;
+}
+
+test("Start refuses hosted/non-loopback LOCAL_DB_URL and rolls back failed mid-start cleanly", async () => {
   const rDb = runPs(["-Mode", "Preflight", "-SkipAdbCheck"], {
     LOCAL_DB_URL: "postgresql://postgres:x@db.pbabwsihoffmlujgykdp.supabase.co:5432/postgres",
   });
@@ -135,13 +151,14 @@ test("Start refuses hosted/non-loopback LOCAL_DB_URL and rolls back failed mid-s
   assert.match(rDb.stdout + rDb.stderr, /SAFETY_ABORT/);
 
   // Simulate supabase CLI failing midway during Start -> finally block removes partial RunDir cleanly!
+  const [webP, apiP, dbP, stuP, inbP] = await getFreePorts(5);
   const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "skp-fakebin-mid-"));
   const safeBase = fs.mkdtempSync(path.join(os.tmpdir(), "skp-revmid-"));
   try {
     writeStub(fakeBin, "docker", "@echo off\r\nif \"%1\"==\"info\" (echo 27.5.1 & exit /b 0)\r\necho docker 27.5.1\r\n", "if [ \"${1:-}\" = \"info\" ]; then echo 27.5.1; else echo 'docker 27.5.1'; fi");
     writeStub(fakeBin, "supabase", "@echo off\r\nif \"%1\"==\"--version\" (echo 3.7.0 & exit /b 0)\r\nif \"%1\"==\"stop\" exit /b 0\r\necho simulated start failure 1>&2\r\nexit /b 1\r\n", "if [ \"${1:-}\" = \"--version\" ]; then echo 3.7.0; exit 0; fi; if [ \"${1:-}\" = \"stop\" ]; then exit 0; fi; echo 'simulated start failure' >&2; exit 1");
     writeStub(fakeBin, "psql", "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n", "if [ \"${1:-}\" = \"--version\" ]; then echo 'psql 17.12'; fi; exit 0");
-    const rMid = runPs(["-Mode", "Start", "-RunMarker", "rev_midfail_1", "-BaseDir", safeBase, "-NoStartWeb", "-SkipAdbCheck"], {
+    const rMid = runPs(["-Mode", "Start", "-RunMarker", "rev_midfail_1", "-BaseDir", safeBase, "-WebPort", String(webP), "-ApiPort", String(apiP), "-DbPort", String(dbP), "-StudioPort", String(stuP), "-InbucketPort", String(inbP), "-NoStartWeb", "-SkipAdbCheck"], {
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
     });
     assert.notEqual(rMid.status, 0);
@@ -154,7 +171,8 @@ test("Start refuses hosted/non-loopback LOCAL_DB_URL and rolls back failed mid-s
   }
 });
 
-test("Start aborts on failed bootstrap / missing role count and rolls back cleanly", () => {
+test("Start aborts on failed bootstrap / missing role count and rolls back cleanly", async () => {
+  const [webP, apiP, dbP, stuP, inbP] = await getFreePorts(5);
   const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "skp-fakebin-boot-"));
   const safeBase = fs.mkdtempSync(path.join(os.tmpdir(), "skp-revboot-"));
   try {
@@ -171,7 +189,7 @@ test("Start aborts on failed bootstrap / missing role count and rolls back clean
       "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\necho %* | findstr /C:\"-t\" >nul && goto cnt\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n:cnt\r\necho 1,23,117,303,19\r\nexit /b 0\r\n",
       "if [ \"${1:-}\" = \"--version\" ]; then echo 'psql 17.12'; exit 0; fi; case \"$*\" in *-t*) echo '1,23,117,303,19';; esac; exit 0"
     );
-    const rBoot = runPs(["-Mode", "Start", "-RunMarker", "rev_badrole_1", "-BaseDir", safeBase, "-NoStartWeb", "-SkipAdbCheck"], {
+    const rBoot = runPs(["-Mode", "Start", "-RunMarker", "rev_badrole_1", "-BaseDir", safeBase, "-WebPort", String(webP), "-ApiPort", String(apiP), "-DbPort", String(dbP), "-StudioPort", String(stuP), "-InbucketPort", String(inbP), "-NoStartWeb", "-SkipAdbCheck"], {
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
     });
     assert.notEqual(rBoot.status, 0);
