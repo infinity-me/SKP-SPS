@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Hardened physical-device USB runner for SKP isolated Android APKs (NEVER touches .staging!).
 .DESCRIPTION
@@ -15,9 +15,9 @@ param(
   [string]$Mode = "InstallOnly",
   [switch]$DryRun,
   [string]$Serial = "",
-  [string]$FamilyApk = "artifacts/android-isolated/skp-family-mobile-isolated-v0.1.5.apk",
-  [string]$StaffApk = "artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.5.apk",
-  [string]$ExpectedManifest = "artifacts/android-isolated/SHA256SUMS.txt",
+  [string]$FamilyApk = "",
+  [string]$StaffApk = "",
+  [string]$ExpectedManifest = "",
   [string]$ExpectedFamilySha256 = "",
   [string]$ExpectedStaffSha256 = "",
   [string]$ExpectedCertSha256 = "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
@@ -87,6 +87,28 @@ function Read-ManifestHash {
   return ""
 }
 
+# ── 0. Auto-resolve isolated APK paths if caller omitted them ────────────────
+if (-not $FamilyApk -or -not $StaffApk -or -not $ExpectedManifest) {
+  $searchDirs = @("artifacts/android-isolated")
+  if (Test-Path "artifacts") {
+    $ciDirs = Get-ChildItem "artifacts" -Directory -Filter "ci-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+    foreach ($d in $ciDirs) { $searchDirs += $d.FullName }
+  }
+  foreach ($dir in $searchDirs) {
+    if (-not (Test-Path $dir)) { continue }
+    $famCand = Get-ChildItem $dir -File -Filter "skp-family-mobile-isolated-v*.apk" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    $stfCand = Get-ChildItem $dir -File -Filter "skp-staff-mobile-isolated-v*.apk" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    $sumCand = Join-Path $dir "SHA256SUMS.txt"
+    if ($famCand -and $stfCand -and (Test-Path $sumCand)) {
+      if (-not $FamilyApk) { $FamilyApk = $famCand.FullName }
+      if (-not $StaffApk) { $StaffApk = $stfCand.FullName }
+      if (-not $ExpectedManifest) { $ExpectedManifest = $sumCand }
+      Write-Output "AUTO_RESOLVED_ARTIFACTS dir=$dir family=$($famCand.Name) staff=$($stfCand.Name)"
+      break
+    }
+  }
+}
+
 # ── 1. Read-only discovery & explicit single target (never logs raw serial!) ──
 $null = Invoke-Adb -AdbArgs @("start-server") -AllowFailure
 $devRes = Invoke-Adb -AdbArgs @("devices")
@@ -111,10 +133,38 @@ $model = (Invoke-Adb -AdbArgs @("-s", $target, "shell", "getprop", "ro.product.m
 $androidVer = (Invoke-Adb -AdbArgs @("-s", $target, "shell", "getprop", "ro.build.version.release")).Output
 Write-Output "TARGET_MODEL=$model ANDROID=$androidVer TARGET_HASH=$targetHash MODE=$Mode (raw serial withheld)"
 
-$origFs = (Invoke-Adb -AdbArgs @("-s", $target, "shell", "settings", "get", "system", "font_scale")).Output
+function Read-SystemFontScaleState {
+  param([string]$TargetSerial)
+  $listRes = Invoke-Adb -AdbArgs @("-s", $TargetSerial, "shell", "settings", "list", "system") -AllowFailure
+  $getRes = Invoke-Adb -AdbArgs @("-s", $TargetSerial, "shell", "settings", "get", "system", "font_scale") -AllowFailure
+  $present = $false
+  $rawVal = ""
+  if ($listRes.ExitCode -eq 0) {
+    foreach ($line in ($listRes.Output -split "`r?`n")) {
+      if ($line -match "^font_scale=(.*)$") {
+        $present = $true
+        $rawVal = $Matches[1].Trim()
+        break
+      }
+    }
+  } else {
+    # Fallback only if settings list is unavailable; treat literal 'null' as absent.
+    if ($getRes.ExitCode -eq 0 -and $getRes.Output -and $getRes.Output -ne "null") {
+      $present = $true
+      $rawVal = $getRes.Output.Trim()
+    }
+  }
+  $effective = if ($getRes.ExitCode -eq 0 -and $getRes.Output) { $getRes.Output.Trim() } else { "<empty>" }
+  return [PSCustomObject]@{ Present = $present; Value = $rawVal; Effective = $effective; ListOk = ($listRes.ExitCode -eq 0) }
+}
+
+$origFsState = Read-SystemFontScaleState -TargetSerial $target
+$origFsPresent = $origFsState.Present
+$origFsVal = $origFsState.Value
+$origFsEffective = $origFsState.Effective
 $revListRaw = (Invoke-Adb -AdbArgs @("-s", $target, "reverse", "--list") -AllowFailure).Output
 $existingReverse = @($revListRaw -split "`n" | Where-Object { $_.Trim() -ne "" })
-Write-Output "ORIG_FONT_SCALE=$(if ($origFs) { $origFs } else { '<empty>' })"
+Write-Output "ORIG_FONT_SCALE_PRESENT=$($origFsPresent.ToString().ToLower()) ORIG_FONT_SCALE_VALUE=$(if ($origFsPresent) { $origFsVal } else { '<unset>' }) ORIG_FONT_SCALE_EFFECTIVE=$origFsEffective"
 
 # Check pre-existing reverse tunnels read-only first (refuse conflicts before ANY mutation!)
 $portsToCreate = @()
@@ -234,19 +284,26 @@ function Restore-ChangedDeviceState {
     $null = Invoke-Adb -AdbArgs @("-s", $target, "reverse", "--remove", "tcp:$p") -AllowFailure
   }
   if ($script:changedFontScale) {
-    if ($origFs -eq "null" -or [string]::IsNullOrWhiteSpace($origFs)) {
+    if (-not $origFsPresent -or [string]::IsNullOrWhiteSpace($origFsVal) -or $origFsVal -eq "null") {
+      # Key was originally absent — delete key; NEVER write literal "null"!
       $null = Invoke-Adb -AdbArgs @("-s", $target, "shell", "settings", "delete", "system", "font_scale") -AllowFailure
+      $check = Read-SystemFontScaleState -TargetSerial $target
+      if ($check.ListOk -and -not $check.Present) {
+        Write-Output "FONT_SCALE_RESTORED_UNSET=true (effective=$($check.Effective))"
+      } else {
+        Write-Output "FONT_SCALE_RESTORE_UNVERIFIED: expected=<unset> present=$($check.Present.ToString().ToLower()) value=$($check.Value) effective=$($check.Effective). Recover manually with: adb shell settings delete system font_scale"
+      }
     } else {
-      $null = Invoke-Adb -AdbArgs @("-s", $target, "shell", "settings", "put", "system", "font_scale", $origFs) -AllowFailure
-    }
-    $check = Invoke-Adb -AdbArgs @("-s", $target, "shell", "settings", "get", "system", "font_scale") -AllowFailure
-    if ($check.ExitCode -ne 0 -or $check.Output -ne $origFs) {
-      Write-Output "FONT_SCALE_RESTORE_UNVERIFIED: expected=$origFs got=$($check.Output). Recover manually with: adb shell settings put system font_scale $(if ($origFs -and $origFs -ne 'null') { $origFs } else { '1.0' })"
-    } else {
-      Write-Output "FONT_SCALE_RESTORED=$($check.Output) (expected=$origFs)"
+      $null = Invoke-Adb -AdbArgs @("-s", $target, "shell", "settings", "put", "system", "font_scale", $origFsVal) -AllowFailure
+      $check = Read-SystemFontScaleState -TargetSerial $target
+      if ($check.Present -and $check.Value -eq $origFsVal) {
+        Write-Output "FONT_SCALE_RESTORED=$($check.Value) (present=true effective=$($check.Effective))"
+      } else {
+        Write-Output "FONT_SCALE_RESTORE_UNVERIFIED: expected=$origFsVal present=$($check.Present.ToString().ToLower()) got=$($check.Value). Recover manually with: adb shell settings put system font_scale $origFsVal"
+      }
     }
   } else {
-    Write-Output "FONT_SCALE_UNCHANGED=$origFs"
+    Write-Output "FONT_SCALE_UNCHANGED=$(if ($origFsPresent) { $origFsVal } else { '<unset>' }) (present=$($origFsPresent.ToString().ToLower()) effective=$origFsEffective)"
   }
 }
 

@@ -288,7 +288,7 @@ export function ScheduleTab() {
           {tripErr && <Banner tone="error" text={tripErr} />}
           {trips.length === 0 ? (
             <Text style={uiStyles.muted}>{tr(locale, "No assigned transport trips.", "कोई आवंटित यात्रा नहीं है।")}</Text>
-          ) : trips.map((t) => (
+          ) : trips.map((t, tIdx) => (
             <View key={t.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 6 }}>
               <View style={uiStyles.row}>
                 <Text style={[uiStyles.body, { flex: 1, fontWeight: "700" }]}>
@@ -296,19 +296,20 @@ export function ScheduleTab() {
                 </Text>
                 <Badge label={t.status} state={t.status === "closed" ? "active" : t.status === "breakdown" ? "revoked" : "pending"} />
               </View>
-              {(t.roster_snapshot ?? []).slice(0, 12).map((rider) => (
+              {(t.roster_snapshot ?? []).slice(0, 12).map((rider, rIdx) => (
                 <View key={rider.studentId} style={[uiStyles.row, { gap: 6 }]}>
                   <Text style={[uiStyles.muted, { flex: 1 }]}>{rider.name} · {rider.stop}</Text>
                   {t.status !== "closed" && (
                     <>
-                      <PrimaryButton tone="ghost" title={tr(locale, "Boarded", "चढ़े")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "boarded" }, tr(locale, "Boarding recorded.", "बोर्डिंग दर्ज हुई।"))} />
-                      <PrimaryButton tone="ghost" title={tr(locale, "Dropped", "उतरे")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "dropped" }, tr(locale, "Drop recorded.", "ड्रॉप दर्ज हुआ।"))} />
+                      <PrimaryButton testID={`staff-trip-${tIdx}-board-${rIdx}`} tone="ghost" title={tr(locale, "Boarded", "चढ़े")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "boarded" }, tr(locale, "Boarding recorded.", "बोर्डिंग दर्ज हुई।"))} />
+                      <PrimaryButton testID={`staff-trip-${tIdx}-drop-${rIdx}`} tone="ghost" title={tr(locale, "Dropped", "उतरे")} onPress={() => void tripAct({ action: "trip_event", tripId: t.id, studentId: rider.studentId, eventType: "dropped" }, tr(locale, "Drop recorded.", "ड्रॉप दर्ज हुआ।"))} />
                     </>
                   )}
                 </View>
               ))}
               {t.status !== "closed" && (
                 <PrimaryButton
+                  testID={`staff-trip-close-${tIdx}`}
                   tone="gold"
                   title={tr(locale, "Close Trip", "यात्रा समाप्त करें")}
                   onPress={() => void tripAct({ action: "close_trip", tripId: t.id }, tr(locale, "Trip closed safely.", "यात्रा सुरक्षित रूप से समाप्त हुई।"))}
@@ -454,7 +455,7 @@ export function MoreTab() {
         {devErr && <Banner tone="error" text={devErr} />}
         {devices.length === 0 ? (
           <Text style={uiStyles.muted}>{tr(locale, "No registered devices.", "कोई पंजीकृत डिवाइस नहीं है।")}</Text>
-        ) : devices.map((d) => (
+        ) : devices.map((d, dIdx) => (
           <View key={d.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
             <View style={uiStyles.row}>
               <Text style={[uiStyles.body, { flex: 1 }]}>{d.device_label} ({d.platform})</Text>
@@ -463,8 +464,8 @@ export function MoreTab() {
             <Text style={uiStyles.muted}>{tr(locale, "Last seen:", "अंतिम सक्रिय:")} {formatIstDate(d.last_seen_at)} · v{d.app_version}</Text>
             {!d.revoked_at && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                <PrimaryButton tone="ghost" title={d.push_opt_in ? tr(locale, "Turn off opt-in", "पुश बंद रखें") : tr(locale, "Opt in (disabled)", "पुश चुनें (बंद)")} onPress={() => void togglePushOptIn(d)} />
-                <PrimaryButton tone="ghost" title={tr(locale, "Remove device", "डिवाइस हटाएँ")} onPress={() => void removeDevice(d.id)} />
+                <PrimaryButton testID={`staff-dev-toggle-${dIdx}`} tone="ghost" title={d.push_opt_in ? tr(locale, "Turn off opt-in", "पुश बंद रखें") : tr(locale, "Opt in (disabled)", "पुश चुनें (बंद)")} onPress={() => void togglePushOptIn(d)} />
+                <PrimaryButton testID={`staff-dev-remove-${dIdx}`} tone="ghost" title={tr(locale, "Remove device", "डिवाइस हटाएँ")} onPress={() => void removeDevice(d.id)} />
               </View>
             )}
           </View>

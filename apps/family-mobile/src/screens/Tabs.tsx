@@ -492,7 +492,7 @@ export function MoreTab() {
         <Text style={uiStyles.muted}>{tr(locale, "Push delivery is disabled. Removing a device clears push registration only; Sign out all devices revokes active sessions.", "पुश बंद है। सभी डिवाइस से साइन आउट करने से सक्रिय सत्र समाप्त होते हैं।")}</Text>
         {devices.length === 0 ? (
           <Text style={uiStyles.muted}>{tr(locale, "No registered push devices.", "कोई पंजीकृत डिवाइस नहीं है।")}</Text>
-        ) : devices.map((d) => (
+        ) : devices.map((d, dIdx) => (
           <View key={d.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#E8EEF5", gap: 4 }}>
             <View style={uiStyles.row}>
               <Text style={[uiStyles.body, { flex: 1 }]}>{d.device_label} ({d.platform})</Text>
@@ -500,12 +500,13 @@ export function MoreTab() {
             </View>
             <Text style={uiStyles.muted}>{tr(locale, "Last seen:", "अंतिम सक्रिय:")} {formatIstDate(d.last_seen_at)} · v{d.app_version}</Text>
             {!d.revoked_at && (
-              <PrimaryButton tone="ghost" title={tr(locale, "Remove device", "डिवाइस हटाएँ")} onPress={() => void removeDevice(d.id)} />
+              <PrimaryButton testID={`family-dev-remove-${dIdx}`} tone="ghost" title={tr(locale, "Remove device", "डिवाइस हटाएँ")} onPress={() => void removeDevice(d.id)} />
             )}
           </View>
         ))}
         <PrimaryButton tone="ghost" title={tr(locale, "Clear local cache", "स्थानीय कैश साफ करें")} onPress={() => { clearLocalCache(); setMsg(tr(locale, "Local cache cleared.", "कैश साफ कर दिया गया।")); }} />
         <PrimaryButton testID="family-sign-out" tone="danger" title={tr(locale, "Sign out securely", "सुरक्षित साइन आउट")} onPress={() => void signOut("local")} />
+        <PrimaryButton testID="family-sign-out-all" tone="ghost" title={tr(locale, "Sign out all devices", "सभी डिवाइस से साइन आउट")} onPress={() => void signOut("global")} />
       </Card>
     </ScrollView>
   );

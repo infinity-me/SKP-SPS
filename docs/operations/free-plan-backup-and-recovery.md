@@ -47,6 +47,11 @@ Export every object from **both** public and private buckets (`public-media`, `a
 ### 4. Encryption, Storage & Retention
 
 - Encrypt the export bundle (`skp-roles-*.sql`, `skp-app-*.dump`, `storage/`, manifests) using `age` or `gpg` with an owner-held key stored separately from the archive.
+- **Note for Windows build host (checked 2026-12-31):** `gpg` is already installed (`C:\Program Files\Git\usr\bin\gpg.exe`), and `openssl` is installed; `pg_dump`, `pg_restore`, `psql`, `supabase`, and `docker` are **not** installed locally. To encrypt an export tarball privately on Windows using symmetric AES-256:
+  ```powershell
+  # Run OUTSIDE this repo and OUTSIDE OneDrive/synced Desktop!
+  & "C:\Program Files\Git\usr\bin\gpg.exe" --symmetric --cipher-algo AES256 -o skp-backup-$(Get-Date -UFormat %Y%m%d).tar.gz.gpg skp-backup.tar.gz
+  ```
 - Store encrypted archives outside this repository and outside synced Desktop/OneDrive folders (e.g., offline encrypted drive + separate private cloud vault).
 - Suggested retention before production onboarding: daily exports (14 days), weekly (8 weeks), monthly (12 months). Verify zero stale plaintext copies remain after encryption.
 

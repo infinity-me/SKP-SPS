@@ -1,0 +1,122 @@
+appId: in.skpsps.family.isolated
+---
+# SKP School OS 2.0 — Extended Native Family Checks (N09, N12, N14, N23 sign-out-all)
+# Runs AFTER N25 core stages pass. Preserves state (`clearState: false`).
+- launchApp:
+    appId: in.skpsps.family.isolated
+    clearState: false
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out-all"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: "family-sign-out-all"
+- tapOn:
+    id: "family-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "family-entry-student"
+    timeout: 15000
+# Sign in as Pupil A via Registration Number (N09 Quiz + delayed solutions hidden)
+- tapOn:
+    id: "family-entry-student"
+- waitForAnimationToEnd
+- tapOn:
+    id: "family-login-regno"
+- inputText: ${PUPIL_REG_NO}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "family-login-password"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "family-login-password"
+- inputText: ${PUPIL_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "family-login-submit"
+- extendedWaitUntil:
+    visible: "STUDENT MODE · ISOLATED"
+    timeout: 30000
+- tapOn:
+    id: "family-tab-academics"
+- extendedWaitUntil:
+    visible: "Assignments & Feedback"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Quiz N09 Directions"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ".*hidden until teacher release.*"
+- scrollUntilVisible:
+    element:
+      id: "quiz-0-q-0-opt-South"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "quiz-0-q-0-opt-South"
+- scrollUntilVisible:
+    element:
+      id: "quiz-submit-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "quiz-submit-0"
+- extendedWaitUntil:
+    visible: ".*Attempt 1.*"
+    timeout: 20000
+# N09 delayed solution must remain hidden after submitting!
+- assertNotVisible: ".*180 degrees opposite North.*"
+# N12 Leave Request submit & N14 Transport route visibility on Tasks tab
+- tapOn:
+    id: "family-tab-tasks"
+- extendedWaitUntil:
+    visible: "Student Leave Requests"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "leave-start"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "leave-start"
+- inputText: ${TODAY_IST}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "leave-end"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "leave-end"
+- inputText: ${TODAY_IST}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "leave-reason"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "leave-reason"
+- inputText: "Medical checkup N12"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "leave-submit"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "leave-submit"
+- extendedWaitUntil:
+    visible: ".*Medical checkup N12.*"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Route N20 Manihari"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "Manihari Stop"

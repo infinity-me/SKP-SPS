@@ -426,7 +426,7 @@ export function WorkTab() {
             onChangeText={setManualBarcode}
             placeholder="000901"
           />
-          <PrimaryButton title={tr(locale, "Lookup copy", "पुस्तक खोजें")} onPress={() => void lookupBarcode()} />
+          <PrimaryButton testID="staff-lib-lookup" title={tr(locale, "Lookup copy", "पुस्तक खोजें")} onPress={() => void lookupBarcode()} />
           {libMsg && <Banner tone="info" text={libMsg} />}
           {lookupCopy && (
             <View style={{ gap: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: "#E8EEF5" }}>

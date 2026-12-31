@@ -6,8 +6,8 @@ export MAESTRO_CLI_NO_ANALYTICS=1
 
 MODE="full"
 EXPLICIT_SERIAL="${ANDROID_SERIAL:-}"
-FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.5.apk"
-STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.5.apk"
+FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.6.apk"
+STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.6.apk"
 EXPECTED_MANIFEST="artifacts/android-isolated/SHA256SUMS.txt"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c}"
 EXPECTED_VERSION_CODE=""
@@ -63,9 +63,33 @@ echo "TARGET_MODEL=$TARGET_MODEL TARGET_HASH=$TARGET_HASH MODE=$MODE (raw serial
 
 adb_t() { adb -s "$TARGET_SERIAL" "$@"; }
 
-ORIG_FS="$(adb_t shell settings get system font_scale 2>/dev/null | tr -d '\r' || echo "")"
+read_fs_state() {
+  local LIST_OUT="" LIST_OK=0 GET_OUT=""
+  if LIST_OUT="$(adb_t shell settings list system 2>/dev/null | tr -d '\r')"; then LIST_OK=1; fi
+  GET_OUT="$(adb_t shell settings get system font_scale 2>/dev/null | tr -d '\r' || echo "")"
+  FS_PRESENT=0
+  FS_VAL=""
+  FS_LIST_OK="$LIST_OK"
+  FS_EFF="${GET_OUT:-<empty>}"
+  if [ "$LIST_OK" -eq 1 ]; then
+    local MATCH
+    MATCH="$(printf '%s\n' "$LIST_OUT" | sed -n 's/^font_scale=//p' | sed -n '1p')"
+    if printf '%s\n' "$LIST_OUT" | grep -q '^font_scale='; then
+      FS_PRESENT=1
+      FS_VAL="$MATCH"
+    fi
+  elif [ -n "$GET_OUT" ] && [ "$GET_OUT" != "null" ]; then
+    FS_PRESENT=1
+    FS_VAL="$GET_OUT"
+  fi
+}
+
+read_fs_state
+ORIG_FS_PRESENT="$FS_PRESENT"
+ORIG_FS_VAL="$FS_VAL"
+ORIG_FS_EFF="$FS_EFF"
 ORIG_REV="$(adb_t reverse --list 2>/dev/null | tr -d '\r' || true)"
-echo "ORIG_FONT_SCALE=${ORIG_FS:-<empty>}"
+echo "ORIG_FONT_SCALE_PRESENT=$([ "$ORIG_FS_PRESENT" -eq 1 ] && echo true || echo false) ORIG_FONT_SCALE_VALUE=$([ "$ORIG_FS_PRESENT" -eq 1 ] && echo "$ORIG_FS_VAL" || echo '<unset>') ORIG_FONT_SCALE_EFFECTIVE=$ORIG_FS_EFF"
 
 PORTS_TO_CREATE=()
 if [ "$MODE" = "dry-run" ] || [ "$MODE" = "preflight" ] || [ "$MODE" = "full" ]; then
@@ -188,26 +212,38 @@ restore_device() {
     [ -n "$P" ] && adb_t reverse --remove "tcp:$P" >/dev/null 2>&1 || true
   done
   if [ "$CHANGED_FS" -eq 1 ]; then
-    if [ "$ORIG_FS" = "null" ] || [ -z "$ORIG_FS" ]; then
+    if [ "$ORIG_FS_PRESENT" -eq 0 ] || [ -z "$ORIG_FS_VAL" ] || [ "$ORIG_FS_VAL" = "null" ]; then
+      # Key was originally absent — delete it; NEVER write literal "null"!
       adb_t shell settings delete system font_scale >/dev/null 2>&1 || true
+      sleep 1
+      read_fs_state
+      if [ "$FS_LIST_OK" -eq 1 ] && [ "$FS_PRESENT" -eq 0 ]; then
+        echo "FONT_SCALE_RESTORED_UNSET=true (effective=$FS_EFF)"
+      else
+        echo "FONT_SCALE_RESTORE_UNVERIFIED: expected=<unset> present=$([ "$FS_PRESENT" -eq 1 ] && echo true || echo false) value=${FS_VAL:-<empty>} effective=$FS_EFF. Recover manually with: adb shell settings delete system font_scale"
+      fi
     else
-      adb_t shell settings put system font_scale "$ORIG_FS" >/dev/null 2>&1 || true
-    fi
-    sleep 1
-    local NOW_FS
-    if NOW_FS="$(adb_t shell settings get system font_scale 2>/dev/null | tr -d '\r')" && [ "$NOW_FS" = "$ORIG_FS" ]; then
-      echo "FONT_SCALE_RESTORED=${NOW_FS:-<empty>} (expected=${ORIG_FS:-<empty>})"
-    else
-      echo "FONT_SCALE_RESTORE_UNVERIFIED: expected=${ORIG_FS:-<empty>} got=${NOW_FS:-<disconnected>}. Recover manually with: adb shell settings put system font_scale ${ORIG_FS:-1.0}"
+      adb_t shell settings put system font_scale "$ORIG_FS_VAL" >/dev/null 2>&1 || true
+      sleep 1
+      read_fs_state
+      if [ "$FS_PRESENT" -eq 1 ] && [ "$FS_VAL" = "$ORIG_FS_VAL" ]; then
+        echo "FONT_SCALE_RESTORED=$FS_VAL (present=true effective=$FS_EFF)"
+      else
+        echo "FONT_SCALE_RESTORE_UNVERIFIED: expected=$ORIG_FS_VAL present=$([ "$FS_PRESENT" -eq 1 ] && echo true || echo false) got=${FS_VAL:-<empty>}. Recover manually with: adb shell settings put system font_scale $ORIG_FS_VAL"
+      fi
     fi
   else
-    echo "FONT_SCALE_UNCHANGED=${ORIG_FS:-<empty>}"
+    echo "FONT_SCALE_UNCHANGED=$([ "$ORIG_FS_PRESENT" -eq 1 ] && echo "$ORIG_FS_VAL" || echo '<unset>') (present=$([ "$ORIG_FS_PRESENT" -eq 1 ] && echo true || echo false) effective=$ORIG_FS_EFF)"
   fi
 }
 trap restore_device EXIT INT TERM
 
 set_font_scale() {
   local VAL="$1"
+  if [ -z "$VAL" ] || [ "$VAL" = "null" ]; then
+    echo "ABORT: Refusing to write invalid font_scale='$VAL'!" >&2
+    return 1
+  fi
   CHANGED_FS=1
   adb_t shell settings put system font_scale "$VAL"
 }
@@ -254,7 +290,7 @@ for (const key of ["teacher", "guardian", "pupilA"]) {
     process.exit(1);
   }
   const cr = await fetch(`${api}/api/v1/mobile/capabilities`, {
-    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.5" },
+    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.6" },
   });
   const cj = await cr.json().catch(() => ({}));
   console.log(`PREFLIGHT_OK ${key}: auth=${r.status} entry=${cj.authEntryMode || "-"} caps=${cr.status} role=${cj.selectedRoleCode || "-"} mfa=${cj.mfa?.currentLevel || "-"}`);
@@ -518,6 +554,47 @@ if [ "$OVERALL_RC" -eq 0 ]; then
     OVERALL_RC=1
     dump_diag "family-3"
   fi
+fi
+
+# ── 6b. Post-N25 Extended Native Android Suite (N09, N12, N14, N16, N20, N21, N22, N23 sign-out-all) ──
+if [ "$OVERALL_RC" -eq 0 ] && [ -f "tools/mobile/seed-isolated-extended.mjs" ]; then
+  echo "=== Seeding post-N25 extended fixtures (quiz N09, library 000901, transport trip GPS-off) ==="
+  node tools/mobile/seed-isolated-extended.mjs --fixture="$FIXTURE_PATH" --out=/tmp/skp-ext-fixture.json
+  EXT_TODAY="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).todayIst)")"
+  DRIVER_ID="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.driver.teacherId)")"
+  DRIVER_PASSWORD="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.driver.password)")"
+  LIBRARIAN_ID="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.librarian.teacherId)")"
+  LIBRARIAN_PASSWORD="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.librarian.password)")"
+  echo "::add-mask::$DRIVER_PASSWORD"
+  echo "::add-mask::$LIBRARIAN_PASSWORD"
+
+  if maestro --device "$TARGET_SERIAL" test \
+    -e PUPIL_REG_NO="$PUPIL_REG_NO" \
+    -e PUPIL_PASSWORD="$PUPIL_PASSWORD" \
+    -e TODAY_IST="$EXT_TODAY" \
+    tests/mobile/maestro-n25-extended-family.yaml; then
+    echo "MAESTRO_EXT_FAMILY=PASS"
+  else
+    echo "MAESTRO_EXT_FAMILY=FAIL"
+    OVERALL_RC=1
+    dump_diag "ext-family"
+  fi
+
+  if [ "$OVERALL_RC" -eq 0 ]; then
+    if maestro --device "$TARGET_SERIAL" test \
+      -e DRIVER_ID="$DRIVER_ID" \
+      -e DRIVER_PASSWORD="$DRIVER_PASSWORD" \
+      -e LIBRARIAN_ID="$LIBRARIAN_ID" \
+      -e LIBRARIAN_PASSWORD="$LIBRARIAN_PASSWORD" \
+      tests/mobile/maestro-n25-extended-staff.yaml; then
+      echo "MAESTRO_EXT_STAFF=PASS"
+    else
+      echo "MAESTRO_EXT_STAFF=FAIL"
+      OVERALL_RC=1
+      dump_diag "ext-staff"
+    fi
+  fi
+  rm -f /tmp/skp-ext-fixture.json
 fi
 
 # ── 7. Distinct Live font_scale Captures (baseline / 1.3 / 1.5 / return / cold 1.3 / cold 1.5) ──

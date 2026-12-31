@@ -2,7 +2,7 @@ import React from "react";
 import { View, Text, ScrollView } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { SKP_COLORS, tr } from "@skp/design";
@@ -14,6 +14,7 @@ import { Card, LoadingState, PrimaryButton, SectionTitle, uiStyles } from "./com
 const Tab = createBottomTabNavigator();
 
 function RootNavigator() {
+  const insets = useSafeAreaInsets();
   const { ready, signedIn, caps, activeMode, setActiveMode, locale, signOut } = useFamily();
 
   if (!ready) {
@@ -54,7 +55,13 @@ function RootNavigator() {
           headerShown: false,
           tabBarActiveTintColor: SKP_COLORS.navy,
           tabBarInactiveTintColor: SKP_COLORS.muted,
-          tabBarLabelStyle: { lineHeight: 16, paddingBottom: 2 },
+          tabBarStyle: {
+            minHeight: 58 + Math.max(insets.bottom, 6),
+            height: "auto",
+            paddingTop: 6,
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
+          tabBarLabelStyle: { lineHeight: 18, paddingBottom: 2 },
           tabBarIcon: ({ color, size }) => {
             const name =
               route.name === "Home"

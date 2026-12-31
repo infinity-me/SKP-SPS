@@ -1,4 +1,4 @@
-name: Mobile Native (Expo SDK 54 — v0.1.5 Isolated Android APKs, Full N25 & School-ID Sign-In)
+name: Mobile Native (Expo SDK 54 — v0.1.6 Isolated Android APKs, Full N25 + Extended Native)
 
 on:
   push:
@@ -134,7 +134,7 @@ jobs:
           curl -i http://127.0.0.1:3000/api/v1/health || true
           cat /tmp/next-n25.log || true
           exit 1
-      - name: Prebuild & assemble isolated v0.1.5 (versionCode 6) APKs + manifest/permission audit
+      - name: Prebuild & assemble isolated v0.1.6 (versionCode 7) APKs + manifest/permission audit
         run: |
           export EXPO_PUBLIC_APP_ENV=isolated
           export EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:3000
@@ -147,7 +147,7 @@ jobs:
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           for APP in family-mobile staff-mobile; do
-            echo "=== Building ISOLATED $APP (v0.1.5 / versionCode 6 / Paper + live fontScale) ==="
+            echo "=== Building ISOLATED $APP (v0.1.6 / versionCode 7 / Paper + live fontScale) ==="
             (cd "apps/$APP" && npx expo prebuild --platform android --clean --no-install)
             MANIFEST="apps/$APP/android/app/src/main/AndroidManifest.xml"
             if ! grep -q 'android:usesCleartextTraffic="true"' "$MANIFEST"; then
@@ -159,7 +159,7 @@ jobs:
               exit 1
             fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.5.apk"
+            OUT="artifacts/android-isolated/skp-$APP-isolated-v0.1.6.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -196,16 +196,22 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: auto
           script: bash tools/mobile/run-ci-n25-android.sh
-      - name: Upload isolated v0.1.5 Android APKs & sanitized screenshots
+      - name: Upload isolated v0.1.6 Android APKs & sanitized screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-isolated-v0.1.5
+          name: skp-android-isolated-v0.1.6
           path: |
             artifacts/android-isolated/*.apk
             artifacts/android-isolated/SHA256SUMS.txt
             artifacts/android-isolated/screenshots/*.png
           retention-days: 14
+      - name: Tear down isolated stack & transient fixture
+        if: always()
+        run: |
+          rm -f /tmp/skp-n25-fixture.json /tmp/skp-ext-fixture.json /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/next-n25.log
+          if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
+          supabase stop --no-backup || true
 
   android-staging-apks:
     needs: mobile-verify
@@ -225,7 +231,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Expo workspace
         run: npm ci
-      - name: Build distinct staging v0.1.5 (versionCode 6) APKs (strictly public repo Variables)
+      - name: Build distinct staging v0.1.6 (versionCode 7) APKs (strictly public repo Variables)
         env:
           EXPO_PUBLIC_APP_ENV: staging
           EXPO_PUBLIC_API_BASE_URL: https://skp-school-os-staging.mauryaman2005.workers.dev
@@ -244,7 +250,7 @@ jobs:
               exit 1
             fi
             (cd "apps/$APP/android" && ./gradlew assembleRelease --no-daemon)
-            OUT="artifacts/android-staging/skp-$APP-staging-v0.1.5.apk"
+            OUT="artifacts/android-staging/skp-$APP-staging-v0.1.6.apk"
             cp "apps/$APP/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
             "$APKSIGNER" verify --print-certs "$OUT" | grep -E "DN:|SHA-256 digest:" || true
             PERMS="$("$AAPT2" dump permissions "$OUT" || true)"
@@ -256,20 +262,14 @@ jobs:
             done
           done
           sha256sum artifacts/android-staging/*.apk | tee artifacts/android-staging/SHA256SUMS.txt
-      - name: Upload distinct staging v0.1.5 Android APKs
+      - name: Upload distinct staging v0.1.6 Android APKs
         uses: actions/upload-artifact@v4
         with:
-          name: skp-android-staging-v0.1.5
+          name: skp-android-staging-v0.1.6
           path: |
             artifacts/android-staging/*.apk
             artifacts/android-staging/SHA256SUMS.txt
           retention-days: 14
-      - name: Tear down isolated stack & transient fixture
-        if: always()
-        run: |
-          rm -f /tmp/skp-n25-fixture.json /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/next-n25.log
-          if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
-          supabase stop --no-backup || true
 
   ios-simulator-builds:
     needs: mobile-verify

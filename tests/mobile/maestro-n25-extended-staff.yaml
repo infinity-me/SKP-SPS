@@ -1,0 +1,162 @@
+appId: in.skpsps.staff.isolated
+---
+# SKP School OS 2.0 — Extended Native Staff Checks (N16 force-stop, N22 devices, N20 transport 409, N21 leading-zero library)
+# Runs AFTER N25 core stages pass. Preserves state (`clearState: false`).
+# 1. N16 Force-stop & cold relaunch preserves authenticated session & Work tab
+- stopApp: in.skpsps.staff.isolated
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "staff-tab-work"
+    timeout: 25000
+- tapOn:
+    id: "staff-tab-work"
+- extendedWaitUntil:
+    visible: "Attendance Register"
+    timeout: 20000
+# 2. N22 Device registration push disabled notice & sign out teacher
+- tapOn:
+    id: "staff-tab-more"
+- scrollUntilVisible:
+    element: "Push delivery is disabled."
+    direction: DOWN
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "staff-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "staff-login-teacherid"
+    timeout: 15000
+# 3. N20 Driver login via Teacher ID -> GPS OFF banner -> board rider -> early close 409 -> drop rider -> close trip!
+- tapOn:
+    id: "staff-login-teacherid"
+- inputText: ${DRIVER_ID}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-login-password"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-login-password"
+- inputText: ${DRIVER_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "staff-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "staff-tab-schedule"
+    timeout: 30000
+- tapOn:
+    id: "staff-tab-schedule"
+- extendedWaitUntil:
+    visible: "Route N20 Manihari"
+    timeout: 20000
+- assertVisible: ".*GPS location tracking is OFF.*"
+- scrollUntilVisible:
+    element:
+      id: "staff-trip-0-board-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-trip-0-board-0"
+- extendedWaitUntil:
+    visible: "Boarding recorded."
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "staff-trip-close-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-trip-close-0"
+- extendedWaitUntil:
+    visible: ".*verified drop.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "staff-trip-0-drop-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-trip-0-drop-0"
+- extendedWaitUntil:
+    visible: "Drop recorded."
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "staff-trip-close-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-trip-close-0"
+- extendedWaitUntil:
+    visible: "Trip closed safely."
+    timeout: 15000
+# 4. Sign out Driver -> sign in Librarian via Teacher ID -> N21 leading-zero 000901 barcode lookup!
+- tapOn:
+    id: "staff-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "staff-sign-out"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-sign-out"
+- extendedWaitUntil:
+    visible:
+      id: "staff-login-teacherid"
+    timeout: 15000
+- tapOn:
+    id: "staff-login-teacherid"
+- inputText: ${LIBRARIAN_ID}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-login-password"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-login-password"
+- inputText: ${LIBRARIAN_PASSWORD}
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn:
+    id: "staff-login-submit"
+- extendedWaitUntil:
+    visible:
+      id: "staff-tab-work"
+    timeout: 30000
+- tapOn:
+    id: "staff-tab-work"
+- extendedWaitUntil:
+    visible: "Library Barcode Lookup"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "staff-lib-barcode"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-lib-barcode"
+- inputText: "000901"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "staff-lib-lookup"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-lib-lookup"
+- extendedWaitUntil:
+    visible: "Atlas Leading Zero N21"
+    timeout: 20000
+- assertVisible: ".*Barcode: 000901.*"
