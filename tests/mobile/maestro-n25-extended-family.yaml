@@ -1,21 +1,10 @@
 appId: in.skpsps.family.isolated
 ---
 # SKP School OS 2.0 — Extended Native Family Checks (N09, N12, N14, N23 sign-out-all)
-# Runs AFTER N25 core stages pass. Preserves state (`clearState: false`).
+# Runs AFTER N25 core stages pass (Family-3 ends signed OUT on the entry screen).
 - launchApp:
     appId: in.skpsps.family.isolated
     clearState: false
-- tapOn:
-    id: "family-tab-more"
-- scrollUntilVisible:
-    element:
-      id: "family-sign-out-all"
-    direction: DOWN
-    timeout: 15000
-- assertVisible:
-    id: "family-sign-out-all"
-- tapOn:
-    id: "family-sign-out"
 - extendedWaitUntil:
     visible:
       id: "family-entry-student"
@@ -120,3 +109,13 @@ appId: in.skpsps.family.isolated
     direction: DOWN
     timeout: 20000
 - assertVisible: "Manihari Stop"
+# N23: verify Sign out all devices button is present alongside local sign-out
+- tapOn:
+    id: "family-tab-more"
+- scrollUntilVisible:
+    element:
+      id: "family-sign-out-all"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: "family-sign-out-all"
