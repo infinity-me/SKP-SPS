@@ -108,40 +108,52 @@ async function loginBrowser(page, acc, entryType) {
     await page.fill("#login-email", acc.email);
   }
   await page.fill('input[type="password"]', acc.password);
-  await page.click('button[type="submit"]');
-  await page.waitForTimeout(1200);
+  await Promise.all([
+    page.waitForResponse(
+      (res) => res.url().includes("/api/v1/auth/") && res.request().method() === "POST",
+      { timeout: 15000 }
+    ),
+    page.click('button[type="submit"]'),
+  ]);
+  await page.waitForTimeout(400);
   if (acc.totpSecret) {
-    const verified = await page.evaluate(async (code) => {
-      const st = await (await fetch("/api/v1/auth/mfa", { credentials: "same-origin" })).json().catch(() => null);
-      const fid = st?.factors?.[0]?.id;
-      if (!fid) return false;
-      const r = await fetch("/api/v1/auth/mfa/verify", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ factorId: fid, code }),
-      });
-      return r.ok;
-    }, totp(acc.totpSecret));
-    if (!verified) {
-      await waitNextWindow();
-      const verified2 = await page.evaluate(async (code) => {
-        const st = await (await fetch("/api/v1/auth/mfa", { credentials: "same-origin" })).json().catch(() => null);
-        const fid = st?.factors?.[0]?.id;
-        if (!fid) return false;
+    const attemptMfa = async (code) =>
+      page.evaluate(async (c) => {
+        const mr = await fetch("/api/v1/auth/mfa", { credentials: "same-origin" });
+        const st = await mr.json().catch(() => null);
+        const fid = st?.verifiedFactors?.[0]?.id;
+        if (!fid) {
+          return {
+            ok: false,
+            stage: "list",
+            status: mr.status,
+            code: st?.code || "NO_VERIFIED_FACTOR",
+            count: Array.isArray(st?.verifiedFactors) ? st.verifiedFactors.length : -1,
+          };
+        }
         const r = await fetch("/api/v1/auth/mfa/verify", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ factorId: fid, code }),
+          body: JSON.stringify({ factorId: fid, code: c }),
         });
-        return r.ok;
-      }, totp(acc.totpSecret));
-      assert.equal(verified2, true, "Browser MFA verification failed");
+        const rj = await r.json().catch(() => null);
+        return { ok: r.ok, stage: "verify", status: r.status, code: rj?.code || "" };
+      }, code);
+    let mfaRes = await attemptMfa(totp(acc.totpSecret));
+    if (!mfaRes.ok && mfaRes.stage === "verify" && mfaRes.status === 401) {
+      await waitNextWindow();
+      mfaRes = await attemptMfa(totp(acc.totpSecret));
     }
+    assert.equal(
+      mfaRes.ok,
+      true,
+      `Browser MFA verification failed (${mfaRes.stage} HTTP ${mfaRes.status} ${mfaRes.code})`
+    );
   }
 }
 
+const shortTag = String(rev.runMarker || "").slice(-4).toUpperCase();
 const rows = [];
 function recordRow(id, layer, action, expected, observed, img = "") {
   rows.push({ id, layer, action, expected, observed, img });
@@ -158,7 +170,8 @@ try {
   await hrPage.waitForSelector('h2:has-text("Job applicants")', { timeout: 15000 });
 
   // HR-1: Hire approved applicant through real UI, then verify duplicate API call is idempotent
-  await hrPage.click('button:has-text("Hire employee")');
+  const appRowLoc = hrPage.locator("div.py-2\\.5", { hasText: `APP-REV-${shortTag}` }).first();
+  await appRowLoc.locator('button:has-text("Hire employee")').click();
   await hrPage.waitForSelector('text=Applicant converted to employee.', { timeout: 15000 });
   await hrPage.screenshot({ path: path.join(PACKET_DIR, "hr-1-hired.png"), fullPage: true });
   const hrTok = await signInBearer(rev.accounts.hrOfficer, rev.schoolId, "teacher_id", true);
@@ -181,10 +194,10 @@ try {
   recordRow("HR-2", "API + Anon RLS", "Check private personnel document isolation", "Hidden from anon and unrelated staff", "Anon query returned 0 rows; ordinary teacher GET /api/v1/staff/hr returned 403", "");
 
   // HR-3: Preview exit for dual-role employee + parent/guardian
-  const dualRow = hrPage.locator("tr", { hasText: "Dual Emp Parent" });
+  const dualRow = hrPage.locator("tr", { hasText: `Dual Emp Parent ${shortTag}` });
   await dualRow.locator('button:has-text("Review exit")').click();
-  await hrPage.waitForSelector('text=Exit preview: Dual Emp Parent', { timeout: 15000 });
-  const preserveBox = await hrPage.locator("div", { hasText: "Preserved roles (never removed)" }).first().textContent();
+  await hrPage.waitForSelector(`text=Exit preview: Dual Emp Parent ${shortTag}`, { timeout: 15000 });
+  const preserveBox = await hrPage.locator("div.border-emerald-200", { hasText: "Preserved roles (never removed)" }).textContent();
   assert.match(preserveBox || "", /Guardian|Parent/i, "Guardian role must appear under Preserved roles");
   await hrPage.screenshot({ path: path.join(PACKET_DIR, "hr-3-exit-preview.png"), fullPage: true });
   recordRow("HR-3", "Browser UI", "Preview exit for dual-role employee + guardian", "Staff role revoked, guardian role preserved", "Exit preview listed Teacher under revoke and Guardian/Parent under Preserved roles", "hr-3-exit-preview.png");
@@ -208,7 +221,7 @@ try {
   const tchPage = await tchCtx.newPage();
   await loginBrowser(tchPage, rev.accounts.ordinaryTeacher, "staff");
   await tchPage.goto(`${APP_URL}/staff/hr`, { waitUntil: "networkidle" });
-  await tchPage.waitForSelector('text=/HR|denied|permission|MFA|not author/i', { timeout: 15000 });
+  await tchPage.waitForSelector('text=/requires permission|denied|not author|forbidden|403|insufficient/i', { timeout: 15000 });
   await tchPage.screenshot({ path: path.join(PACKET_DIR, "hr-5-denied.png"), fullPage: true });
   recordRow("HR-5", "Browser UI", "Ordinary teacher opens /staff/hr", "Access denied (403)", "Denied banner shown; HR directory hidden", "hr-5-denied.png");
 
@@ -275,7 +288,7 @@ try {
   recordRow("TR-2", "API (Concurrency)", "Concurrent two-student assignment to cap-1 route", "One wins (201), one blocked (409)", `Concurrent Promise.all returned ${JSON.stringify(raceCodes)}`, "");
 
   // TR-3 & TR-4: Open seeded trip in UI -> Board -> Early close blocked (409) -> Drop x2 -> Close trip!
-  const tripCard = tmPage.locator("div.bg-white.rounded-2xl", { hasText: "Route Cap-1 Review" }).first();
+  const tripCard = tmPage.locator("div.bg-white.rounded-2xl", { hasText: `Route Cap-1 Review ${shortTag}` }).first();
   await tripCard.locator('button:has-text("Board")').first().click();
   await tmPage.waitForSelector('text=Boarded.', { timeout: 15000 });
   await tripCard.locator('button:has-text("Close trip")').first().click();
@@ -296,7 +309,7 @@ try {
   await tripCard.locator('button:has-text("Close trip")').first().click();
   await tmPage.waitForSelector('text=Trip closed.', { timeout: 15000 });
   await tmPage.reload({ waitUntil: "networkidle" });
-  const closedText = await tmPage.locator("div.bg-white.rounded-2xl", { hasText: "Route Cap-1 Review" }).first().textContent();
+  const closedText = await tmPage.locator("div.bg-white.rounded-2xl", { hasText: `Route Cap-1 Review ${shortTag}` }).first().textContent();
   assert.match(closedText || "", /closed/i);
   await tmPage.screenshot({ path: path.join(PACKET_DIR, "tr-4-trip-closed.png"), fullPage: true });
   recordRow("TR-4", "Browser UI + API idempotency", "Record verified drop twice, then close trip", "Trip closes cleanly; duplicate drop harmless", "UI drop + API repeat drop (200) + UI close persisted 'closed' after reload", "tr-4-trip-closed.png");
