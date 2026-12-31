@@ -18,6 +18,7 @@
  *      early-close 409, drop, duplicate drop, close, GPS 403, and ordinary teacher 403 on HR & Transport).
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
@@ -25,11 +26,16 @@ import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/
 const SB_URL = process.env.LOCAL_SUPABASE_URL || "";
 const SB_ANON = process.env.LOCAL_SUPABASE_ANON_KEY || "";
 const SB_SR = process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY || "";
+const LOCAL_DB_URL = process.env.LOCAL_DB_URL || "";
 const APP_URL = process.env.LOCAL_APP_URL || "http://127.0.0.1:3000";
 const REVIEW_FIX = process.argv.find((a) => a.startsWith("--review-fixture="))?.slice(17) || "/tmp/skp-review-fixture.json";
 
 if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(SB_URL) || !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(APP_URL)) {
   console.error("SAFETY_ABORT: Refusing non-loopback URL in Gate C E2E.");
+  process.exit(1);
+}
+if (!/^postgres(ql)?:\/\/[^@]+@(127\.0\.0\.1|localhost)(:\d+)?\//.test(LOCAL_DB_URL)) {
+  console.error("SAFETY_ABORT: LOCAL_DB_URL must point to loopback Postgres in Gate C E2E.");
   process.exit(1);
 }
 
@@ -74,24 +80,45 @@ async function mkUser(schoolId, roleCodes, displayName, enrollMfa = false) {
     assert.ifError((await admin.from("memberships").insert({ school_id: schoolId, profile_id: prof.id, role_id: role.id, status: "active", valid_from: "2025-01-01" })).error);
   }
   let totpSecret = null;
+  let initialAal2Token = null;
   if (enrollMfa) {
     const cli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
     await cli.auth.signInWithPassword({ email, password });
     const { data: enr } = await cli.auth.mfa.enroll({ factorType: "totp", friendlyName: "GC MFA" });
     const { data: ch } = await cli.auth.mfa.challenge({ factorId: enr.id });
-    await cli.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code: totp(enr.totp.secret) });
+    const { data: v, error: ve } = await cli.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code: totp(enr.totp.secret) });
+    assert.ifError(ve);
     totpSecret = enr.totp.secret;
+    initialAal2Token = v.access_token;
   }
-  return { userId: u.user.id, profileId: prof.id, email, password, totpSecret };
+  return { userId: u.user.id, profileId: prof.id, email, password, totpSecret, initialAal2Token };
+}
+
+async function waitNextTotpWindow() {
+  const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
+  await new Promise((r) => setTimeout(r, (rem + 1) * 1000));
 }
 
 async function signInAal2(user, schoolId, entryMode = "admin_email") {
+  if (user.initialAal2Token) {
+    const tok = user.initialAal2Token;
+    user.initialAal2Token = null;
+    const sid = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString("utf8")).session_id;
+    await admin.rpc("p8_record_session_entry", { p_session_id: sid, p_auth_user_id: user.userId, p_school_id: schoolId, p_entry_mode: entryMode });
+    return tok;
+  }
   const cli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error: se } = await cli.auth.signInWithPassword({ email: user.email, password: user.password });
   assert.ifError(se);
   const { data: f } = await cli.auth.mfa.listFactors();
   const { data: ch } = await cli.auth.mfa.challenge({ factorId: f.totp[0].id });
-  const { data: v, error: ve } = await cli.auth.mfa.verify({ factorId: f.totp[0].id, challengeId: ch.id, code: totp(user.totpSecret) });
+  let { data: v, error: ve } = await cli.auth.mfa.verify({ factorId: f.totp[0].id, challengeId: ch.id, code: totp(user.totpSecret) });
+  if (ve) {
+    // Handle 30s TOTP replay window cleanly when fixture enrolled moments earlier
+    await waitNextTotpWindow();
+    const { data: ch2 } = await cli.auth.mfa.challenge({ factorId: f.totp[0].id });
+    ({ data: v, error: ve } = await cli.auth.mfa.verify({ factorId: f.totp[0].id, challengeId: ch2.id, code: totp(user.totpSecret) }));
+  }
   assert.ifError(ve);
   const sid = JSON.parse(Buffer.from(v.access_token.split(".")[1], "base64url").toString("utf8")).session_id;
   await admin.rpc("p8_record_session_entry", { p_session_id: sid, p_auth_user_id: user.userId, p_school_id: schoolId, p_entry_mode: entryMode });
@@ -135,18 +162,28 @@ const schoolAId = schoolA.id;
 const adminUser = await mkUser(schoolAId, ["admin"], `GC Admin ${tag}`, true);
 const aTok = await signInAal2(adminUser, schoolAId, "admin_email");
 
-// 2. Seed 1,020 decoy profiles in School B sharing the exact Hindi search token!
+// 2. Seed 1,020 decoy auth.users + profiles in School B sharing the exact Hindi search token!
+// Uses loopback-only psql to satisfy profiles.auth_user_id -> auth.users(id) FK cleanly in <0.5s.
 const dupHindi = `समाननाम_${tag}`;
 const { data: stuRole } = await admin.from("roles").select("id").eq("code", "student").single();
-const decoyRows = Array.from({ length: 1020 }, (_, i) => ({
-  auth_user_id: crypto.randomUUID(),
-  display_name: `${dupHindi} Decoy ${i}`,
-  status: "active",
-}));
-for (let i = 0; i < decoyRows.length; i += 200) {
-  const chunk = decoyRows.slice(i, i + 200);
-  assert.ifError((await admin.from("profiles").insert(chunk)).error);
-}
+const decoySql = `
+WITH gen AS (
+  SELECT gs AS i, gen_random_uuid() AS uid
+  FROM generate_series(1, 1020) AS gs
+), ins_auth AS (
+  INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  SELECT uid, '00000000-0000-0000-0000-000000000000'::uuid, 'authenticated', 'authenticated',
+    'gc-decoy-${tag.toLowerCase()}-' || i || '@decoy.local',
+    '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, now(), now()
+  FROM gen
+  RETURNING id
+)
+INSERT INTO public.profiles (auth_user_id, display_name, status)
+SELECT g.uid, '${dupHindi} Decoy ' || g.i, 'active'
+FROM gen g
+JOIN ins_auth a ON a.id = g.uid;
+`;
+execFileSync("psql", [LOCAL_DB_URL, "-v", "ON_ERROR_STOP=1", "-c", decoySql], { stdio: "pipe" });
 // Link 20 decoy IDs in School B
 const { data: decoySample } = await admin.from("profiles").select("id").ilike("display_name", `${dupHindi} Decoy%`).limit(5);
 for (let i = 0; i < decoySample.length; i++) {

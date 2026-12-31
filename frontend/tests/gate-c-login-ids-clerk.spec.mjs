@@ -14,10 +14,10 @@ import { createRequire } from "node:module";
 import { createClient } from "../node_modules/@supabase/supabase-js/dist/index.mjs";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
+let chromium;
+try { ({ chromium } = require("playwright")); } catch { ({ chromium } = require("/tmp/pw/node_modules/playwright")); }
 
 const SB_URL = process.env.LOCAL_SUPABASE_URL || "";
-const SB_ANON = process.env.LOCAL_SUPABASE_ANON_KEY || "";
 const SB_SR = process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY || "";
 const APP_URL = process.env.LOCAL_APP_URL || "http://127.0.0.1:3000";
 
@@ -61,12 +61,6 @@ const { data: admP } = await admin.from("profiles").insert({ auth_user_id: admU.
 const { data: admRole } = await admin.from("roles").select("id").eq("code", "admin").single();
 await admin.from("memberships").insert({ school_id: schoolId, profile_id: admP.id, role_id: admRole.id, status: "active", valid_from: "2025-01-01" });
 
-const cli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
-await cli.auth.signInWithPassword({ email: admEmail, password: admPw });
-const { data: enr } = await cli.auth.mfa.enroll({ factorType: "totp", friendlyName: "Clerk PW MFA" });
-const { data: ch } = await cli.auth.mfa.challenge({ factorId: enr.id });
-await cli.auth.mfa.verify({ factorId: enr.id, challengeId: ch.id, code: totp(enr.totp.secret) });
-
 const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolId, code: `PWY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
 const { data: cls } = await admin.from("classes").insert({ school_id: schoolId, code: `PWC-${tag}`, name: `Class PW-${tag}`, sort_order: 92 }).select("id").single();
 const { data: secA } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
@@ -90,17 +84,35 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
 
-  // Login via real UI + MFA
+  // Login via real UI + MFA (matches p8-c4-term-e2e.mjs entry-mode tabs)
   await page.goto(`${APP_URL}/login`, { waitUntil: "networkidle" });
-  await page.getByLabel(/email/i).fill(admEmail);
-  await page.getByLabel(/password/i).fill(admPw);
-  await page.getByRole("button", { name: /sign in/i }).click();
-  await page.waitForURL(/\/(auth\/mfa|admin|dashboard)/, { timeout: 15000 });
-  if (page.url().includes("/auth/mfa")) {
-    await page.getByRole("textbox").first().fill(totp(enr.totp.secret));
-    await page.getByRole("button", { name: /verify/i }).click();
-    await page.waitForURL(/\/(admin|dashboard)/, { timeout: 15000 });
-  }
+  await page.click('[data-testid="login-entry-admin"]');
+  await page.fill("#login-email", admEmail);
+  await page.fill('input[type="password"]', admPw);
+  await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 }), page.click('button[type="submit"]')]);
+  // Enroll + verify MFA inside browser session (matches p8-c4-term-e2e.mjs; zero TOTP replay clash)
+  const enrollRes = await page.evaluate(async (name) => {
+    const r = await fetch("/api/v1/auth/mfa/enroll", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ friendlyName: name }),
+    });
+    return { ok: r.ok, json: await r.json().catch(() => null) };
+  }, "Clerk PW MFA");
+  assert.ok(enrollRes.ok, "Clerk browser MFA enroll failed");
+  const secret = enrollRes.json?.secret || enrollRes.json?.totp?.secret;
+  const factorId = enrollRes.json?.factorId || enrollRes.json?.id;
+  const chOk = await page.evaluate(async ({ fId, c }) => {
+    const r = await fetch("/api/v1/auth/mfa/verify", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ factorId: fId, code: c }),
+    });
+    return r.ok;
+  }, { fId: factorId, c: totp(secret) });
+  assert.ok(chOk, "Clerk browser MFA verify failed");
 
   await page.goto(`${APP_URL}/admin/login-ids`, { waitUntil: "networkidle" });
   const bodyText = await page.locator("body").innerText();

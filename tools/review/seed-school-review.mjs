@@ -153,11 +153,11 @@ const { data: cls } = await admin.from("classes").insert({
 }).select("id").single();
 const { data: sec } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
 
-const hrOfficer = await createAccount(schoolId, ["hr"], `HR Reviewer ${shortTag}`, { enrollMfa: true, idRaw: `HR-${shortTag}`, idCategory: "staff" });
-const transportMgr = await createAccount(schoolId, ["transport_manager"], `Transport Manager ${shortTag}`, { enrollMfa: true, idRaw: `TM-${shortTag}`, idCategory: "staff" });
-const driver = await createAccount(schoolId, ["driver"], `Review Driver ${shortTag}`, { idRaw: `DRV-${shortTag}`, idCategory: "staff" });
-const ordinaryTeacher = await createAccount(schoolId, ["teacher"], `Plain Teacher ${shortTag}`, { idRaw: `TCH-${shortTag}`, idCategory: "staff" });
-const dualEmpGuardian = await createAccount(schoolId, ["teacher", "guardian"], `Dual Emp Parent ${shortTag}`, { idRaw: `DUAL-${shortTag}`, idCategory: "staff" });
+const hrOfficer = await createAccount(schoolId, ["hr"], `HR Reviewer ${shortTag}`, { enrollMfa: true, idRaw: `HR-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
+const transportMgr = await createAccount(schoolId, ["transport_manager"], `Transport Manager ${shortTag}`, { enrollMfa: true, idRaw: `TM-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
+const driver = await createAccount(schoolId, ["driver"], `Review Driver ${shortTag}`, { idRaw: `DRV-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
+const ordinaryTeacher = await createAccount(schoolId, ["teacher"], `Plain Teacher ${shortTag}`, { idRaw: `TCH-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
+const dualEmpGuardian = await createAccount(schoolId, ["teacher", "guardian"], `Dual Emp Parent ${shortTag}`);
 const guardian = await createAccount(schoolId, ["guardian"], `Review Guardian ${shortTag}`);
 const pupilAUser = await createAccount(schoolId, ["student"], `आरोही समीक्षा ${shortTag}`);
 const pupilBUser = await createAccount(schoolId, ["student"], `रोहन समीक्षा ${shortTag}`);
@@ -199,6 +199,10 @@ const { data: appRow } = await admin.from("job_applications").insert({
 const { data: dualEmp } = await admin.from("employees").insert({
   school_id: schoolId, employee_no: `DUAL-${shortTag}`, profile_id: dualEmpGuardian.profileId, full_name: `Dual Emp Parent ${shortTag}`, designation: "Teacher", status: "active", joined_on: "2025-04-01",
 }).select("id").single();
+dualEmpGuardian.schoolId = `DUAL-${shortTag}`;
+assert.ifError((await admin.from("login_identifiers").insert({
+  school_id: schoolId, profile_id: dualEmpGuardian.profileId, category: "staff", identifier_raw: `DUAL-${shortTag}`, identifier_norm: `DUAL-${shortTag}`, source_kind: "employee_no", source_record_id: dualEmp.id, has_personal_email: true, status: "active",
+})).error);
 const samplePdf = Buffer.from("%PDF-1.4\n% synthetic review doc\n%%EOF\n");
 const sampleSha = crypto.createHash("sha256").update(samplePdf).digest("hex");
 const { data: docMeta } = await admin.from("employee_documents").insert({

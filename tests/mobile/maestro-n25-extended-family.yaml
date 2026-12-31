@@ -85,6 +85,11 @@ appId: in.skpsps.family.isolated
     timeout: 15000
 - assertVisible:
     id: "report-preview-share-disabled"
+- scrollUntilVisible:
+    element:
+      id: "report-preview-close"
+    direction: DOWN
+    timeout: 15000
 - tapOn:
     id: "report-preview-close"
 - extendedWaitUntil:
