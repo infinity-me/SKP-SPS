@@ -52,6 +52,8 @@ param(
   [string]$PgServiceName = "",
   [string]$ExpectedProjectRef = "",
   [switch]$ConfirmHostedRead,
+  [switch]$DbOnlyPartial,
+  [switch]$DbOnlyPartialRestore,
   [switch]$SimulateFailedStorageListing,
   [switch]$SimulateMissingStorageObject,
   [string]$PassphraseEnvVar = "",
@@ -151,16 +153,127 @@ function Write-BundleManifest {
   return $lines.Count
 }
 
+function Lock-PrivateTempDir {
+  param([string]$DirPath)
+  if ($IsWindows -or $env:OS -eq "Windows_NT") {
+    $user = if ($env:USERDOMAIN) { "$($env:USERDOMAIN)\$($env:USERNAME)" } else { $env:USERNAME }
+    if ($user) { & icacls $DirPath /inheritance:r /grant:r "${user}:(OI)(CI)F" 2>&1 | Out-Null }
+  } else {
+    & chmod 700 $DirPath 2>&1 | Out-Null
+  }
+}
+
+function Get-NormalizedOrigin {
+  param([string]$Url, [string]$Label)
+  if (-not $Url) { return "" }
+  $u = $null
+  if (-not [Uri]::TryCreate($Url.Trim(), [UriKind]::Absolute, [ref]$u)) {
+    throw "PROVENANCE_FAIL: Invalid URL for $Label."
+  }
+  if ($u.Scheme -notin @("http", "https")) {
+    throw "PROVENANCE_FAIL: Unsupported URL scheme '$($u.Scheme)' for $Label."
+  }
+  if ($u.Port -lt 1 -or $u.Port -gt 65535) {
+    throw "PROVENANCE_FAIL: Invalid port for $Label."
+  }
+  $defaultPort = ($u.Scheme -eq "https" -and $u.Port -eq 443) -or ($u.Scheme -eq "http" -and $u.Port -eq 80)
+  return $(if ($defaultPort) { "$($u.Scheme.ToLower())://$($u.Host.ToLower())" } else { "$($u.Scheme.ToLower())://$($u.Host.ToLower()):$($u.Port)" })
+}
+
+function Parse-PgServiceSection {
+  param([string]$FilePath, [string]$ServiceName)
+  if (-not $FilePath -or -not (Test-Path $FilePath)) {
+    throw "PROVENANCE_FAIL: -PgServiceFile not found."
+  }
+  $inSection = $false
+  $cfg = @{}
+  foreach ($rawLine in (Get-Content -Path $FilePath -Encoding UTF8)) {
+    $line = $rawLine.Trim()
+    if (-not $line -or $line.StartsWith("#")) { continue }
+    if ($line -match '^\[([^\]]+)\]$') {
+      $inSection = ($Matches[1].Trim() -eq $ServiceName)
+      continue
+    }
+    if ($inSection -and $line -match '^([a-z_]+)\s*=\s*(.*)$') {
+      $k = $Matches[1].ToLower()
+      $v = $Matches[2].Trim()
+      # Never capture or echo password values from a service file!
+      if ($k -ne "password") { $cfg[$k] = $v }
+    }
+  }
+  if ($cfg.Count -eq 0) {
+    throw "PROVENANCE_FAIL: Service section '[$ServiceName]' not found or empty in pg_service.conf."
+  }
+  return $cfg
+}
+
+function Assert-HostedProvenance {
+  param(
+    [string]$ProjectRef,
+    [string]$EffHost,
+    [int]$EffPort,
+    [string]$EffUser,
+    [string]$EffSslMode,
+    [string]$StorageUrl,
+    [bool]$PartialDbOnly
+  )
+  if (-not $ProjectRef -or $ProjectRef -notmatch '^[a-z]{20}$') {
+    throw "PROVENANCE_FAIL: Provide exact -ExpectedProjectRef (20 lowercase letters)."
+  }
+  if (-not $EffHost -or $EffHost -match '^(127\.0\.0\.1|localhost)$') {
+    throw "PROVENANCE_FAIL: HostedReadOnly effective DB host must not be loopback."
+  }
+  if ($EffPort -lt 1 -or $EffPort -gt 65535) {
+    throw "PROVENANCE_FAIL: Effective DB port $EffPort is out of range."
+  }
+  if ($EffSslMode -notin @("require", "verify-ca", "verify-full")) {
+    throw "PROVENANCE_FAIL: HostedReadOnly requires sslmode=require|verify-ca|verify-full (got '$EffSslMode')."
+  }
+  $hLow = $EffHost.ToLower()
+  $uLow = $EffUser.ToLower()
+  $directOk = ($hLow -eq "db.$ProjectRef.supabase.co")
+  $poolerOk = ($hLow -match '^[a-z0-9-]+\.pooler\.supabase\.com$' -and $uLow -match "\.$ProjectRef$")
+  if (-not $directOk -and -not $poolerOk) {
+    throw "PROVENANCE_FAIL: Effective DB connection (host/user) does NOT match ExpectedProjectRef '$ProjectRef'."
+  }
+  if (-not $PartialDbOnly) {
+    if (-not $StorageUrl) {
+      throw "PROVENANCE_FAIL: Full HostedReadOnly capture requires -SourceStorageUrl (or pass -DbOnlyPartial explicitly)."
+    }
+    $stOrigin = Get-NormalizedOrigin -Url $StorageUrl -Label "SourceStorageUrl"
+    $expectedOrigin = "https://$ProjectRef.supabase.co"
+    if ($stOrigin -ne $expectedOrigin) {
+      throw "PROVENANCE_FAIL: SourceStorageUrl origin '$stOrigin' does NOT match '$expectedOrigin'."
+    }
+  }
+}
+
+function Assert-SafeObjectRelPath {
+  param([string]$RelPath, [string]$Context)
+  if ([string]::IsNullOrWhiteSpace($RelPath)) { throw "VERIFY_FAIL: Empty object path in $Context." }
+  if ($RelPath.StartsWith("/") -or $RelPath.Contains("\") -or $RelPath.Contains([char]0)) {
+    throw "VERIFY_FAIL: Unsafe object path '$RelPath' in $Context."
+  }
+  foreach ($seg in ($RelPath -split '/')) {
+    if (-not $seg -or $seg -eq "." -or $seg -eq "..") {
+      throw "VERIFY_FAIL: Path traversal or empty segment in '$RelPath' ($Context)."
+    }
+  }
+}
+
 function Verify-BundleDirectory {
-  param([string]$BundleDir)
+  param([string]$BundleDir, [switch]$AllowPartial)
   $sumFile = Join-Path $BundleDir "SHA256SUMS.txt"
   if (-not (Test-Path $sumFile)) { throw "VERIFY_FAIL: Missing SHA256SUMS.txt" }
   $checked = 0
-  foreach ($line in Get-Content $sumFile) {
+  $seenManifest = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($line in (Get-Content -Path $sumFile -Encoding UTF8)) {
     if (-not $line.Trim()) { continue }
     if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { throw "VERIFY_FAIL: Malformed SHA256SUMS line." }
     $exp = $Matches[1].ToLower()
     $rel = $Matches[2].Trim()
+    Assert-SafeObjectRelPath -RelPath $rel -Context "SHA256SUMS.txt"
+    if (-not $seenManifest.Add($rel)) { throw "VERIFY_FAIL: Duplicate/colliding path '$rel' in SHA256SUMS.txt" }
     $target = Join-Path $BundleDir ($rel.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (-not (Test-Path $target)) { throw "VERIFY_FAIL: Missing file '$rel' listed in SHA256SUMS.txt" }
     if ((Get-Sha256Hex $target) -ne $exp) { throw "VERIFY_FAIL: SHA-256 mismatch on '$rel'" }
@@ -168,31 +281,119 @@ function Verify-BundleDirectory {
   }
   $bucketsPath = Join-Path $BundleDir "buckets.json"
   if (-not (Test-Path $bucketsPath)) { throw "VERIFY_FAIL: Missing buckets.json" }
-  $bucketsMeta = Get-Content $bucketsPath -Raw | ConvertFrom-Json
-  if (-not $bucketsMeta.listedComplete) {
-    throw "VERIFY_FAIL: Storage listing was NOT complete (listedComplete=false); cannot treat as empty bucket!"
+  $bucketsMeta = Get-Content -Path $bucketsPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 10
+  $archiveKind = if ($bucketsMeta.PSObject.Properties['archiveKind'] -and $bucketsMeta.archiveKind) { [string]$bucketsMeta.archiveKind } else { "full" }
+  $isPartial = ($archiveKind -eq "db_only_partial")
+  if ($isPartial) {
+    if (-not $AllowPartial) {
+      throw "PARTIAL_ARCHIVE_REFUSED: Archive is db_only_partial (no Storage export); cannot pass full recovery verification."
+    }
+  } else {
+    if (-not $bucketsMeta.listedComplete) {
+      throw "VERIFY_FAIL: Storage listing was NOT complete (listedComplete=false); cannot treat as empty bucket!"
+    }
+    if ($bucketsMeta.PSObject.Properties['storageComplete'] -and -not $bucketsMeta.storageComplete) {
+      throw "VERIFY_FAIL: Storage export incomplete (storageComplete=false)."
+    }
   }
+
   $storageSum = Join-Path $BundleDir "storage-SHA256SUMS.txt"
   if (-not (Test-Path $storageSum)) { throw "VERIFY_FAIL: Missing storage-SHA256SUMS.txt" }
   $storageCount = 0
-  foreach ($line in Get-Content $storageSum) {
+  $storageBytesTotal = 0L
+  $seenStorage = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+  $shaMap = @{}
+  foreach ($line in (Get-Content -Path $storageSum -Encoding UTF8)) {
     if (-not $line.Trim()) { continue }
     if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { throw "VERIFY_FAIL: Malformed storage-SHA256SUMS line." }
     $exp = $Matches[1].ToLower()
     $rel = $Matches[2].Trim()
+    Assert-SafeObjectRelPath -RelPath $rel -Context "storage-SHA256SUMS.txt"
+    if ($rel -notmatch '^[^/]+/.+$') { throw "VERIFY_FAIL: Storage entry missing bucket/object separator: '$rel'." }
+    if (-not $seenStorage.Add($rel)) { throw "VERIFY_FAIL: Duplicate/colliding Storage object path '$rel'." }
     $objPath = Join-Path $BundleDir (("storage/" + $rel).Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (-not (Test-Path $objPath)) { throw "VERIFY_FAIL: Missing Storage object '$rel'" }
     if ((Get-Sha256Hex $objPath) -ne $exp) { throw "VERIFY_FAIL: Storage checksum mismatch on '$rel'" }
+    $len = (Get-Item $objPath).Length
+    $shaMap[$rel] = [PSCustomObject]@{ Sha = $exp; Size = $len }
+    $storageBytesTotal += $len
     $storageCount++
   }
+
+  # Cross-check disk files, buckets.json object counts, sizes, and SHA-256 inventory!
+  $storageRoot = Join-Path $BundleDir "storage"
+  $diskFiles = @()
+  if (Test-Path $storageRoot) {
+    $diskFiles = @(Get-ChildItem -Path $storageRoot -File -Recurse)
+  }
+  if ($diskFiles.Count -ne $storageCount) {
+    throw "VERIFY_FAIL: Storage disk object count ($($diskFiles.Count)) != storage-SHA256SUMS count ($storageCount)."
+  }
+  if (-not $isPartial) {
+    $metaCount = 0
+    $metaBytes = 0L
+    $seenMeta = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($b in @($bucketsMeta.buckets)) {
+      $bName = [string]$b.name
+      if (-not $bName -or $bName -notmatch '^[a-z0-9][a-z0-9._-]{0,62}$') {
+        throw "VERIFY_FAIL: Invalid bucket name '$bName' in buckets.json."
+      }
+      $bObjs = @(if ($b.PSObject.Properties['objects'] -and $null -ne $b.objects) { $b.objects })
+      if ([int]$b.objectCount -ne @($bObjs).Count) {
+        throw "VERIFY_FAIL: Bucket '$bName' objectCount ($($b.objectCount)) != objects array length ($(@($bObjs).Count))."
+      }
+      foreach ($o in $bObjs) {
+        $relKey = "$bName/$($o.path)"
+        Assert-SafeObjectRelPath -RelPath $relKey -Context "buckets.json"
+        if (-not $seenMeta.Add($relKey)) { throw "VERIFY_FAIL: Duplicate/colliding Storage object '$relKey' in buckets.json." }
+        if (-not $shaMap.ContainsKey($relKey)) { throw "VERIFY_FAIL: Object '$relKey' in buckets.json missing from storage-SHA256SUMS.txt." }
+        if ([long]$o.size -ne $shaMap[$relKey].Size) {
+          throw "VERIFY_FAIL: Byte-size mismatch on '$relKey' (manifest=$($o.size) disk=$($shaMap[$relKey].Size))."
+        }
+        if (([string]$o.sha256).ToLower() -ne $shaMap[$relKey].Sha) {
+          throw "VERIFY_FAIL: SHA-256 mismatch on '$relKey' between buckets.json and storage-SHA256SUMS.txt."
+        }
+        $metaBytes += [long]$o.size
+        $metaCount++
+      }
+    }
+    if ($metaCount -ne $storageCount) {
+      throw "VERIFY_FAIL: buckets.json object total ($metaCount) != storage-SHA256SUMS total ($storageCount)."
+    }
+    if ($bucketsMeta.PSObject.Properties['totalObjects'] -and [int]$bucketsMeta.totalObjects -ne $storageCount) {
+      throw "VERIFY_FAIL: buckets.json totalObjects ($($bucketsMeta.totalObjects)) != verified ($storageCount)."
+    }
+    if ($bucketsMeta.PSObject.Properties['totalBytes'] -and [long]$bucketsMeta.totalBytes -ne $metaBytes) {
+      throw "VERIFY_FAIL: buckets.json totalBytes ($($bucketsMeta.totalBytes)) != verified ($metaBytes)."
+    }
+  }
+
+  $srcStorageOrigin = ""
+  $cfgPath = Join-Path $BundleDir "config-inventory.json"
+  if (Test-Path $cfgPath) {
+    $cfgMeta = Get-Content -Path $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($cfgMeta.PSObject.Properties['sourceStorageOrigin'] -and $cfgMeta.sourceStorageOrigin) {
+      $srcStorageOrigin = [string]$cfgMeta.sourceStorageOrigin
+    }
+  }
+
   $rlPath = Join-Path $BundleDir "restore.list"
   if (-not (Test-Path $rlPath)) { throw "VERIFY_FAIL: Missing restore.list" }
-  $rlLines = @(Get-Content $rlPath)
+  $rlLines = @(Get-Content -Path $rlPath -Encoding UTF8)
   $objAclCount = @($rlLines | Where-Object { $_ -match ' ACL ' }).Count
   $badDefAcl = @($rlLines | Where-Object { $_ -match ' DEFAULT ACL ' -and $_ -match ' supabase_admin(\s|$)' }).Count
   if ($badDefAcl -gt 0) { throw "VERIFY_FAIL: restore.list still contains managed supabase_admin DEFAULT ACL entries!" }
   if ($objAclCount -lt 1) { throw "VERIFY_FAIL: restore.list preserved zero object ACL entries!" }
-  return [PSCustomObject]@{ FilesChecked = $checked; ObjectAclKept = $objAclCount; StorageObjectsVerified = $storageCount; ListedComplete = $true }
+  return [PSCustomObject]@{
+    FilesChecked = $checked
+    ObjectAclKept = $objAclCount
+    StorageObjectsVerified = $storageCount
+    StorageBytesVerified = $storageBytesTotal
+    ListedComplete = (-not $isPartial)
+    ArchiveKind = $archiveKind
+    Buckets = @($bucketsMeta.buckets)
+    SourceStorageOrigin = $srcStorageOrigin
+  }
 }
 
 function Invoke-JsonArray {
@@ -314,15 +515,28 @@ if ($Mode -eq "SyntheticCapture") {
   $bundleDir = Join-Path $tempRoot "bundle"
   $restoreDir = Join-Path $tempRoot "decrypted"
   $encDir = Join-Path $tempRoot "enc"
-  New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage" "receipts"), $restoreDir, $encDir | Out-Null
+  $listedComplete = -not $SimulateFailedStorageListing
+  $sampleObj = Join-Path $bundleDir "storage" "receipts" "synthetic-0001.pdf"
+  New-Item -ItemType Directory -Force $restoreDir, $encDir, (Join-Path $bundleDir "storage" "receipts") | Out-Null
+  Lock-PrivateTempDir -DirPath $tempRoot
   try {
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "app.dump"), "SYNTHETIC_CUSTOM_DUMP_FORMAT_UNIT_TEST_ONLY`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "restore.list"), "101; 1259 1001 TABLE public login_identifiers postgres`n202; 0 0 ACL public TABLE login_identifiers service_role`n", $Utf8NoBom)
-    $listedComplete = -not $SimulateFailedStorageListing
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = $listedComplete; buckets = @(@{ name = "public-media"; public = $true; objectCount = 0; pages = 1 }, @{ name = "receipts"; public = $false; objectCount = 1; pages = 1 }) } | ConvertTo-Json -Depth 4), $Utf8NoBom)
-    $sampleObj = Join-Path $bundleDir "storage" "receipts" "synthetic-0001.pdf"
     [System.IO.File]::WriteAllText($sampleObj, "%PDF-1.4`n% synthetic recovery check`n%%EOF`n", $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), "$(Get-Sha256Hex $sampleObj)  receipts/synthetic-0001.pdf`n", $Utf8NoBom)
+    $sampleSha = Get-Sha256Hex $sampleObj
+    $sampleSz = (Get-Item $sampleObj).Length
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{
+      archiveKind = $(if ($DbOnlyPartial) { "db_only_partial" } else { "full" })
+      listedComplete = $(if ($DbOnlyPartial) { $false } else { $listedComplete })
+      storageComplete = $(if ($DbOnlyPartial) { $false } else { $listedComplete })
+      totalObjects = 1
+      totalBytes = $sampleSz
+      buckets = @(
+        @{ name = "public-media"; public = $true; objectCount = 0; totalBytes = 0; pages = 1; objects = @() },
+        @{ name = "receipts"; public = $false; objectCount = 1; totalBytes = $sampleSz; pages = 1; objects = @(@{ path = "synthetic-0001.pdf"; size = $sampleSz; sha256 = $sampleSha }) }
+      )
+    } | ConvertTo-Json -Depth 6), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), "$sampleSha  receipts/synthetic-0001.pdf`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ latest = "20261231092958"; count = 42; synthetic = $true } | ConvertTo-Json), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{ worker = "synthetic"; secretSlotNames = @("SUPABASE_SECRET_KEY"); liveFinance = $false; externalDelivery = $false } | ConvertTo-Json), $Utf8NoBom)
     $fileCount = Write-BundleManifest -BundleDir $bundleDir
@@ -392,17 +606,39 @@ if ($Mode -eq "CaptureBundle") {
   if (-not $pgTools["pg_dump"].IsPg17 -or -not $pgTools["pg_restore"].IsPg17 -or -not $pgTools["psql"].IsPg17) {
     throw "ABORT: PostgreSQL 17 client tools (psql, pg_dump, pg_restore) are required for CaptureBundle."
   }
+  $sourceStorageOrigin = ""
   if ($SourceMode -eq "HostedReadOnly") {
     if (-not $ConfirmHostedRead) { throw "SAFETY_ABORT: -ConfirmHostedRead is required for HostedReadOnly capture." }
-    if (-not $ExpectedProjectRef -or $ExpectedProjectRef -notmatch '^[a-z]{20}$') {
-      throw "SAFETY_ABORT: Provide exact -ExpectedProjectRef (20 lowercase letters)."
+    if ($PgServiceFile) {
+      if (-not $PgServiceName) { throw "PROVENANCE_FAIL: -PgServiceName is required alongside -PgServiceFile." }
+      $svcCfg = Parse-PgServiceSection -FilePath $PgServiceFile -ServiceName $PgServiceName
+      $effHost = if ($svcCfg.ContainsKey("host")) { $svcCfg["host"] } else { "" }
+      $effPort = if ($svcCfg.ContainsKey("port")) { [int]$svcCfg["port"] } else { 5432 }
+      $effUser = if ($svcCfg.ContainsKey("user")) { $svcCfg["user"] } else { "" }
+      $effSsl  = if ($svcCfg.ContainsKey("sslmode")) { $svcCfg["sslmode"].ToLower() } else { "require" }
+    } else {
+      $effHost = $SourceDbHost
+      $effPort = $SourceDbPort
+      $effUser = $SourceDbUser
+      $effSsl  = "require"
     }
-    if (-not $PgServiceFile -and (-not $SourceDbHost -or $SourceDbHost -match '^(127\.0\.0\.1|localhost)$')) {
-      throw "SAFETY_ABORT: HostedReadOnly requires -PgServiceFile/-PgServiceName or the real Dashboard host (not loopback)."
-    }
-    $env:PGSSLMODE = "require"
+    Assert-HostedProvenance -ProjectRef $ExpectedProjectRef -EffHost $effHost -EffPort $effPort -EffUser $effUser -EffSslMode $effSsl -StorageUrl $SourceStorageUrl -PartialDbOnly ([bool]$DbOnlyPartial)
+    $env:PGSSLMODE = $effSsl
   } else {
     Assert-LoopbackHost -Label "CaptureBundle(LocalDisposable)" -DbHost $SourceDbHost -DbName $SourceDbName
+    if (-not $DbOnlyPartial -and -not $SourceStorageUrl) {
+      throw "STORAGE_CONFIG_REQUIRED: Full CaptureBundle requires -SourceStorageUrl and -SourceStorageKeyEnvVar (or pass -DbOnlyPartial explicitly)."
+    }
+  }
+  if (-not $DbOnlyPartial) {
+    if (-not $SourceStorageKeyEnvVar) { throw "STORAGE_CONFIG_REQUIRED: -SourceStorageKeyEnvVar is required for full capture." }
+    $sourceStorageOrigin = Get-NormalizedOrigin -Url $SourceStorageUrl -Label "SourceStorageUrl"
+    if ($SourceMode -eq "LocalDisposable" -and $sourceStorageOrigin -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?$') {
+      throw "SAFETY_ABORT: LocalDisposable SourceStorageUrl must be loopback."
+    }
+    if (-not [Environment]::GetEnvironmentVariable($SourceStorageKeyEnvVar)) {
+      throw "ABORT: Env var '$SourceStorageKeyEnvVar' is empty."
+    }
   }
 
   $pass = Get-PassphraseFromEnvOrPrompt
@@ -411,6 +647,7 @@ if ($Mode -eq "CaptureBundle") {
   $workRoot = Join-Path $safeOut ("tmp-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
   $bundleDir = Join-Path $workRoot "bundle"
   New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage") | Out-Null
+  Lock-PrivateTempDir -DirPath $workRoot
   $finalGpg = Join-Path $safeOut "$BundleName.tar.gz.gpg"
 
   try {
@@ -461,18 +698,14 @@ if ($Mode -eq "CaptureBundle") {
     if ($objAclKept -lt 1) { throw "CAPTURE_FAIL: Filtered restore.list preserved zero object ACL entries!" }
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "restore.list"), ($filtered -join "`n") + "`n", $Utf8NoBom)
 
-    # 3. Real paginated Storage bucket listing & object byte export
+    # 3. Real paginated Storage bucket listing & object byte export (strictly required unless -DbOnlyPartial!)
     $bucketRows = @()
     $storageSumLines = @()
     $totalObjects = 0
+    $totalBytes = 0L
     $totalPages = 0
-    if ($SourceStorageUrl) {
-      if ($SourceMode -eq "LocalDisposable" -and $SourceStorageUrl -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?') {
-        throw "SAFETY_ABORT: LocalDisposable SourceStorageUrl must be loopback."
-      }
-      if (-not $SourceStorageKeyEnvVar) { throw "ABORT: -SourceStorageKeyEnvVar required when -SourceStorageUrl is provided." }
+    if (-not $DbOnlyPartial) {
       $stKey = [Environment]::GetEnvironmentVariable($SourceStorageKeyEnvVar)
-      if (-not $stKey) { throw "ABORT: Env var '$SourceStorageKeyEnvVar' is empty." }
       $headers = @{ "Authorization" = "Bearer $stKey"; "apikey" = $stKey }
       $buckets = @(Invoke-JsonArray -Method Get -Uri "$SourceStorageUrl/storage/v1/bucket" -Headers $headers -TimeoutSec 30)
       foreach ($b in $buckets) {
@@ -484,24 +717,48 @@ if ($Mode -eq "CaptureBundle") {
         $totalPages += $listed.Pages
         $bucketDir = Join-Path $bundleDir "storage" $bName
         New-Item -ItemType Directory -Force $bucketDir | Out-Null
+        $bObjs = @()
+        $bBytes = 0L
         foreach ($obj in @($listed.Objects)) {
+          Assert-SafeObjectRelPath -RelPath "$bName/$($obj.Name)" -Context "Storage listing"
           $dlPath = Join-Path $bucketDir ($obj.Name.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
           New-Item -ItemType Directory -Force (Split-Path -Parent $dlPath) | Out-Null
           $escObj = (($obj.Name -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
           Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$([uri]::EscapeDataString($bName))/$escObj" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
-          $storageSumLines += "$(Get-Sha256Hex $dlPath)  $bName/$($obj.Name)"
+          $objSha = Get-Sha256Hex $dlPath
+          $objSize = (Get-Item $dlPath).Length
+          $bObjs += @{ path = $obj.Name; size = $objSize; sha256 = $objSha }
+          $bBytes += $objSize
+          $totalBytes += $objSize
+          $storageSumLines += "$objSha  $bName/$($obj.Name)"
           $totalObjects++
         }
-        $bucketRows += @{ name = $bName; public = [bool]$b.public; objectCount = @($listed.Objects).Count; pages = $listed.Pages }
+        $bucketRows += @{ name = $bName; public = [bool]$b.public; objectCount = $bObjs.Count; totalBytes = $bBytes; pages = $listed.Pages; objects = $bObjs }
       }
     }
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = (-not $SimulateFailedStorageListing); buckets = $bucketRows; totalObjects = $totalObjects; totalPages = $totalPages } | ConvertTo-Json -Depth 5), $Utf8NoBom)
+    $storageComplete = (-not $DbOnlyPartial -and -not $SimulateFailedStorageListing)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{
+      archiveKind = $(if ($DbOnlyPartial) { "db_only_partial" } else { "full" })
+      listedComplete = $storageComplete
+      storageComplete = $storageComplete
+      buckets = $bucketRows
+      totalObjects = $totalObjects
+      totalBytes = $totalBytes
+      totalPages = $totalPages
+    } | ConvertTo-Json -Depth 6), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), $(if ($storageSumLines.Count -gt 0) { ($storageSumLines -join "`n") + "`n" } else { "" }), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ sourceMode = $SourceMode; count = $migCount; latest = $migHead; capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json), $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{ projectRef = $(if ($ExpectedProjectRef) { $ExpectedProjectRef } else { "local-disposable" }); secretSlotNames = @("SUPABASE_SECRET_KEY"); liveFinance = $false; externalDelivery = $false; authManagedExternally = $true } | ConvertTo-Json), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{
+      projectRef = $(if ($ExpectedProjectRef) { $ExpectedProjectRef } else { "local-disposable" })
+      sourceStorageOrigin = $sourceStorageOrigin
+      secretSlotNames = @("SUPABASE_SECRET_KEY")
+      liveFinance = $false
+      externalDelivery = $false
+      managedDependenciesNotInArchive = @("auth.users_passwords_and_totp_mfa", "storage.objects_rls_policies", "cloudflare_worker_secrets_and_env", "supabase_extensions_and_migrations_history")
+    } | ConvertTo-Json -Depth 4), $Utf8NoBom)
 
     $fileCount = Write-BundleManifest -BundleDir $bundleDir
-    $null = Verify-BundleDirectory -BundleDir $bundleDir
+    $null = Verify-BundleDirectory -BundleDir $bundleDir -AllowPartial:([bool]$DbOnlyPartial)
 
     $tarPath = Join-Path $workRoot "$BundleName.tar.gz"
     & tar -czf $tarPath -C $bundleDir .
@@ -512,7 +769,8 @@ if ($Mode -eq "CaptureBundle") {
     Write-ReceiptIfRequested @{
       mode = "CaptureBundle"
       sourceMode = $SourceMode
-      stage = $(if ($SourceMode -eq "HostedReadOnly") { "actual_hosted_export" } else { "real_local_db_capture" })
+      archiveKind = $(if ($DbOnlyPartial) { "db_only_partial" } else { "full" })
+      stage = $(if ($SourceMode -eq "HostedReadOnly") { "actual_hosted_export" } elseif ($DbOnlyPartial) { "db_only_partial_capture" } else { "real_local_db_capture" })
       hostedBackupCreated = ($SourceMode -eq "HostedReadOnly")
       recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
       migrationCount = $migCount
@@ -521,8 +779,9 @@ if ($Mode -eq "CaptureBundle") {
       objectAclKept = $objAclKept
       bucketsCount = $bucketRows.Count
       storageObjects = $totalObjects
+      storageBytes = $totalBytes
       storagePages = $totalPages
-      listedComplete = $true
+      listedComplete = $storageComplete
       filesInBundle = $fileCount
       archiveBytes = (Get-Item $finalGpg).Length
       archiveSha256Prefix = (Get-Sha256Hex $finalGpg).Substring(0, 8)
@@ -540,6 +799,7 @@ if ($Mode -eq "VerifyArchive") {
   $pass = Get-PassphraseFromEnvOrPrompt
   $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("skp-bak-verify-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
   New-Item -ItemType Directory -Force $tempRoot | Out-Null
+  Lock-PrivateTempDir -DirPath $tempRoot
   try {
     $decTar = Join-Path $tempRoot "bundle.tar.gz"
     $res = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", $decTar, $ArchivePath) -Passphrase $pass
@@ -548,8 +808,8 @@ if ($Mode -eq "VerifyArchive") {
     New-Item -ItemType Directory -Force $unpack | Out-Null
     & tar -xzf $decTar -C $unpack
     if ($LASTEXITCODE -ne 0) { throw "VERIFY_FAIL: Archive extraction failed." }
-    $v = Verify-BundleDirectory -BundleDir $unpack
-    Write-Output "VERIFY_ARCHIVE_PASS filesChecked=$($v.FilesChecked) objectAclKept=$($v.ObjectAclKept) storageObjects=$($v.StorageObjectsVerified) listedComplete=$($v.ListedComplete)"
+    $v = Verify-BundleDirectory -BundleDir $unpack -AllowPartial:([bool]$DbOnlyPartial)
+    Write-Output "VERIFY_ARCHIVE_PASS archiveKind=$($v.ArchiveKind) filesChecked=$($v.FilesChecked) objectAclKept=$($v.ObjectAclKept) storageObjects=$($v.StorageObjectsVerified) storageBytes=$($v.StorageBytesVerified) listedComplete=$($v.ListedComplete)"
     exit 0
   } finally {
     if (Test-Path $tempRoot) { Remove-Item -Recurse -Force $tempRoot }
@@ -568,6 +828,7 @@ if ($Mode -eq "IsolatedRestore") {
   $pass = Get-PassphraseFromEnvOrPrompt
   $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("skp-bak-restore-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
   New-Item -ItemType Directory -Force $tempRoot | Out-Null
+  Lock-PrivateTempDir -DirPath $tempRoot
   try {
     $decTar = Join-Path $tempRoot "bundle.tar.gz"
     $res = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", $decTar, $ArchivePath) -Passphrase $pass
@@ -575,13 +836,67 @@ if ($Mode -eq "IsolatedRestore") {
     $unpack = Join-Path $tempRoot "unpacked"
     New-Item -ItemType Directory -Force $unpack | Out-Null
     & tar -xzf $decTar -C $unpack
-    $v = Verify-BundleDirectory -BundleDir $unpack
+    if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: Archive extraction failed." }
+    $v = Verify-BundleDirectory -BundleDir $unpack -AllowPartial:([bool]$DbOnlyPartialRestore)
+
+    # Full restore strictly requires an INDEPENDENT, initially EMPTY loopback Storage destination!
+    $destOrigin = ""
+    $tKey = ""
+    if (-not $DbOnlyPartialRestore) {
+      if (-not $TargetStorageUrl -or -not $TargetStorageKeyEnvVar) {
+        throw "STORAGE_CONFIG_REQUIRED: Full IsolatedRestore requires -TargetStorageUrl and -TargetStorageKeyEnvVar (or pass -DbOnlyPartialRestore explicitly)."
+      }
+      $destOrigin = Get-NormalizedOrigin -Url $TargetStorageUrl -Label "TargetStorageUrl"
+      if ($destOrigin -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?$') {
+        throw "HOSTED_RESTORE_REFUSED: TargetStorageUrl must be loopback."
+      }
+      if ($v.SourceStorageOrigin -and $destOrigin -eq $v.SourceStorageOrigin) {
+        throw "SAME_STORAGE_ORIGIN_REFUSED: TargetStorageUrl '$destOrigin' matches captured source origin! Use an independent empty disposable Storage target."
+      }
+      $tKey = [Environment]::GetEnvironmentVariable($TargetStorageKeyEnvVar)
+      if (-not $tKey) { throw "ABORT: Env var '$TargetStorageKeyEnvVar' is empty." }
+    }
 
     $env:PGHOST = $TargetDbHost; $env:PGPORT = [string]$TargetDbPort; $env:PGDATABASE = $TargetDbName; $env:PGUSER = $TargetDbUser
     # Verify target database is genuinely EMPTY (prevents double-loading schema or overwriting existing data!)
     $tblCnt = (@(& $pgTools["psql"].Path --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_tables WHERE schemaname='public';" 2>&1) -join "").Trim()
     if ($LASTEXITCODE -ne 0 -or $tblCnt -ne "0") {
       throw "NON_EMPTY_TARGET_REFUSED: Expected 0 public tables in '$TargetDbName', found '$tblCnt'."
+    }
+
+    # Verify destination Storage is empty BEFORE writing DB or files!
+    $storageRestored = 0
+    $storageBytesRestored = 0L
+    $bucketsRecreated = 0
+    $privateAnonDenied = 0
+    if (-not $DbOnlyPartialRestore) {
+      $headers = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey }
+      $existingBuckets = @(Invoke-JsonArray -Method Get -Uri "$TargetStorageUrl/storage/v1/bucket" -Headers $headers -TimeoutSec 30)
+      $existingMap = @{}
+      foreach ($eb in $existingBuckets) {
+        $ebName = [string]$eb.name
+        $existingMap[$ebName] = [bool]$eb.public
+        $ebObjs = Get-AllBucketObjectsPaginated -BaseUrl $TargetStorageUrl -ApiKey $tKey -BucketName $ebName -PageSize 100
+        if (@($ebObjs.Objects).Count -gt 0) {
+          throw "NON_EMPTY_STORAGE_REFUSED: Destination bucket '$ebName' already contains $(@($ebObjs.Objects).Count) object(s)."
+        }
+      }
+
+      # Recreate bucket configuration (including empty buckets & privacy flag) from archive!
+      foreach ($b in @($v.Buckets)) {
+        $bName = [string]$b.name
+        $bPub = [bool]$b.public
+        if ($existingMap.ContainsKey($bName)) {
+          if ($existingMap[$bName] -ne $bPub) {
+            throw "STORAGE_BUCKET_MISMATCH: Existing destination bucket '$bName' public=$($existingMap[$bName]) != archive public=$bPub."
+          }
+        } else {
+          $bBody = (@{ id = $bName; name = $bName; public = $bPub } | ConvertTo-Json -Compress)
+          $cHeaders = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey; "Content-Type" = "application/json" }
+          Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/bucket" -Headers $cHeaders -Body $bBody -TimeoutSec 30 | Out-Null
+          $bucketsRecreated++
+        }
+      }
     }
 
     $rlFile = Join-Path $unpack "restore.list"
@@ -593,16 +908,12 @@ if ($Mode -eq "IsolatedRestore") {
     & $pgTools["psql"].Path --no-password -v ON_ERROR_STOP=1 -f $auditSql
     if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: Effective grants audit failed!" }
 
-    # Optional Storage byte roundtrip into loopback Storage endpoint
-    $storageRestored = 0
-    if ($TargetStorageUrl -and $v.StorageObjectsVerified -gt 0) {
-      if ($TargetStorageUrl -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?') {
-        throw "HOSTED_RESTORE_REFUSED: TargetStorageUrl must be loopback."
-      }
-      $tKey = [Environment]::GetEnvironmentVariable($TargetStorageKeyEnvVar)
-      if (-not $tKey) { throw "ABORT: Env var '$TargetStorageKeyEnvVar' is empty." }
-      $headers = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey; "x-upsert" = "true" }
-      foreach ($line in Get-Content (Join-Path $unpack "storage-SHA256SUMS.txt")) {
+    # Strict insert-only Storage restore (NO x-upsert!) + full downloaded byte & SHA-256 verification + private anon denial!
+    if (-not $DbOnlyPartialRestore) {
+      $upHeaders = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey }
+      $pubMap = @{}
+      foreach ($b in @($v.Buckets)) { $pubMap[[string]$b.name] = [bool]$b.public }
+      foreach ($line in (Get-Content -Path (Join-Path $unpack "storage-SHA256SUMS.txt") -Encoding UTF8)) {
         if (-not $line.Trim()) { continue }
         $parts = $line -split '\s+', 2
         $expSha = $parts[0].ToLower(); $rel = $parts[1].Trim()
@@ -610,23 +921,46 @@ if ($Mode -eq "IsolatedRestore") {
         $srcFile = Join-Path $unpack (("storage/" + $rel).Replace('/', [System.IO.Path]::DirectorySeparatorChar))
         $escObjKey = (($objKey -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
         $escBucket = [uri]::EscapeDataString($bucket)
-        Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$escBucket/$escObjKey" -Headers $headers -InFile $srcFile -ContentType "application/octet-stream" -TimeoutSec 30 | Out-Null
+        $ext = [System.IO.Path]::GetExtension($objKey).ToLower()
+        $mime = switch ($ext) { ".pdf" { "application/pdf" } ".png" { "image/png" } ".jpg" { "image/jpeg" } ".jpeg" { "image/jpeg" } ".webp" { "image/webp" } ".txt" { "text/plain" } default { "application/octet-stream" } }
+        Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$escBucket/$escObjKey" -Headers $upHeaders -InFile $srcFile -ContentType $mime -TimeoutSec 30 | Out-Null
         $chkFile = Join-Path $tempRoot "dl-check.bin"
-        Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$escBucket/$escObjKey" -Headers $headers -OutFile $chkFile -TimeoutSec 30 | Out-Null
-        if ((Get-Sha256Hex $chkFile) -ne $expSha) { throw "RESTORE_FAIL: Restored Storage byte mismatch on '$rel'!" }
+        Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$escBucket/$escObjKey" -Headers $upHeaders -OutFile $chkFile -TimeoutSec 30 | Out-Null
+        $dlSize = (Get-Item $chkFile).Length
+        if ((Get-Sha256Hex $chkFile) -ne $expSha -or $dlSize -ne (Get-Item $srcFile).Length) {
+          throw "RESTORE_FAIL: Restored Storage byte/SHA mismatch on '$rel'!"
+        }
+        if ($pubMap.ContainsKey($bucket) -and -not $pubMap[$bucket]) {
+          $anonStatus = 0
+          try {
+            $anonRes = Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/public/$escBucket/$escObjKey" -TimeoutSec 15 -SkipHttpErrorCheck
+            $anonStatus = [int]$anonRes.StatusCode
+          } catch { $anonStatus = 400 }
+          if ($anonStatus -eq 200) { throw "SECURITY_FAIL: Private bucket object '$rel' readable anonymously on destination!" }
+          $privateAnonDenied++
+        }
+        $storageBytesRestored += $dlSize
         $storageRestored++
+      }
+      if ($storageRestored -ne $v.StorageObjectsVerified -or $storageBytesRestored -ne $v.StorageBytesVerified) {
+        throw "RESTORE_FAIL: Restored Storage inventory mismatch (count=$storageRestored/$($v.StorageObjectsVerified) bytes=$storageBytesRestored/$($v.StorageBytesVerified))."
       }
     }
 
     Write-ReceiptIfRequested @{
       mode = "IsolatedRestore"
-      stage = "real_local_db_restore"
+      stage = $(if ($DbOnlyPartialRestore) { "db_only_partial_restore" } else { "independent_local_db_and_storage_restore" })
+      fullRecoveryVerified = (-not $DbOnlyPartialRestore)
+      independentStorageVerified = (-not $DbOnlyPartialRestore)
       hostedBackupRestored = $false
       recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
-      target = "${TargetDbHost}:${TargetDbPort}/${TargetDbName}"
+      targetClass = "disposable_loopback"
       filesVerified = $v.FilesChecked
       objectAclKept = $v.ObjectAclKept
+      bucketsRecreated = $bucketsRecreated
       storageObjectsRestored = $storageRestored
+      storageBytesRestored = $storageBytesRestored
+      privateAnonDeniedChecks = $privateAnonDenied
       grantsAudit = "PASS"
       status = "PASS"
     }
