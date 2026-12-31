@@ -29,3 +29,8 @@ appId: in.skpsps.staff.isolated
 - extendedWaitUntil:
     visible: ".*finalised online.*"
     timeout: 25000
+- scrollUntilVisible:
+    element: ".*Attendance Register.*"
+    direction: UP
+    timeout: 15000
+- assertNotVisible: ".*OFFLINE.*"

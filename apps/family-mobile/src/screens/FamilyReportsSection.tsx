@@ -1,15 +1,30 @@
 import React, { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, View } from "react-native";
+import { Image, Modal, NativeModules, ScrollView, Text, View } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { SKP_COLORS, tr } from "@skp/design";
 import { SkpApiClient } from "@skp/mobile-core";
-import { Badge, Banner, Card, PrimaryButton, SectionTitle, uiStyles } from "../components/Ui";
+import { Badge, Banner, Card, LoadingState, PrimaryButton, SectionTitle, uiStyles } from "../components/Ui";
 import { APP_CONFIG } from "../config";
 
 const PRIVATE_PDF_DIR = `${FileSystem.cacheDirectory || ""}skp-private-pdfs/`;
 const MAX_PRIVATE_PDF_BYTES = 25 * 1024 * 1024;
-const PDF_MAGIC_B64_PREFIX = "JVBERi0"; // "%PDF-1." or "%PDF-2." ("JVBERi" covers "%PDF-")
+
+interface RenderedPageResult {
+  pageCount: number;
+  pageIndex: number;
+  width: number;
+  height: number;
+  dataUri: string;
+}
+
+interface NativePdfRenderer {
+  renderPdfPage(fileUri: string, pageIndex: number, maxWidth: number): Promise<RenderedPageResult>;
+}
+
+const nativePdfRenderer: NativePdfRenderer | undefined = (
+  NativeModules as { SkpPdfRenderer?: NativePdfRenderer }
+)?.SkpPdfRenderer;
 
 export interface ReportSummaryRow {
   id: string;
@@ -66,7 +81,6 @@ async function downloadAuthorizedPrivatePdf(params: {
       await FileSystem.deleteAsync(dl.uri, { idempotent: true }).catch(() => undefined);
       return { ok: false, message: "Downloaded PDF was empty or exceeded the safe size limit." };
     }
-    // Validate PDF magic header (`%PDF-`) before exposing to any viewer!
     const headB64 = await FileSystem.readAsStringAsync(dl.uri, {
       encoding: FileSystem.EncodingType.Base64,
       position: 0,
@@ -95,7 +109,7 @@ async function openAuthorizedPrivatePdf(params: {
     const canShare = await Sharing.isAvailableAsync();
     if (!canShare) {
       await FileSystem.deleteAsync(dl.uri, { idempotent: true }).catch(() => undefined);
-      return { ok: false, message: "No PDF viewer is available on this device. Use the in-app report preview." };
+      return { ok: false, message: "No PDF viewer is available on this device." };
     }
     await Sharing.shareAsync(dl.uri, { mimeType: "application/pdf", dialogTitle: params.fileName });
     return { ok: true };
@@ -106,23 +120,26 @@ async function openAuthorizedPrivatePdf(params: {
   }
 }
 
-void PDF_MAGIC_B64_PREFIX;
-
 export function FamilyReportsSection({
   locale,
   reports,
   api,
   getToken,
+  allowExternalShare = false,
 }: {
   locale: "en" | "hi";
   reports: ReportSummaryRow[];
   api: SkpApiClient;
   getToken: () => Promise<string | null>;
+  allowExternalShare?: boolean;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [previewReport, setPreviewReport] = useState<ReportSummaryRow | null>(null);
   const [verifiedPdf, setVerifiedPdf] = useState<{ uri: string; sizeBytes: number; fileName: string } | null>(null);
+  const [renderedPage, setRenderedPage] = useState<RenderedPageResult | null>(null);
+  const [renderBusy, setRenderBusy] = useState(false);
+  const [renderErr, setRenderErr] = useState<string | null>(null);
 
   useEffect(() => {
     void purgePrivatePdfCache();
@@ -132,16 +149,39 @@ export function FamilyReportsSection({
   }, []);
 
   const closePreview = async () => {
+    setRenderedPage(null);
+    setRenderErr(null);
     if (verifiedPdf?.uri) {
       await FileSystem.deleteAsync(verifiedPdf.uri, { idempotent: true }).catch(() => undefined);
     }
+    await purgePrivatePdfCache();
     setVerifiedPdf(null);
     setPreviewReport(null);
+  };
+
+  const renderPage = async (pdfUri: string, pageIndex: number) => {
+    if (!nativePdfRenderer) {
+      setRenderedPage(null);
+      return;
+    }
+    setRenderBusy(true);
+    setRenderErr(null);
+    try {
+      const res = await nativePdfRenderer.renderPdfPage(pdfUri, pageIndex, 1080);
+      setRenderedPage(res);
+    } catch {
+      setRenderedPage(null);
+      setRenderErr(tr(locale, "Could not render this PDF page privately on device.", "डिवाइस पर यह PDF पृष्ठ नहीं खुल सका।"));
+    } finally {
+      setRenderBusy(false);
+    }
   };
 
   const openInAppPreview = async (rep: ReportSummaryRow) => {
     setBusyId(rep.id);
     setErr(null);
+    setRenderErr(null);
+    setRenderedPage(null);
     const fileName = `SKP_Report_Rev${rep.revision}_${rep.id.slice(0, 6)}.pdf`;
     try {
       const dl = await downloadAuthorizedPrivatePdf({
@@ -156,24 +196,29 @@ export function FamilyReportsSection({
       }
       setVerifiedPdf({ uri: dl.uri, sizeBytes: dl.sizeBytes, fileName });
       setPreviewReport(rep);
+      if (nativePdfRenderer) {
+        await renderPage(dl.uri, 0);
+      }
     } finally {
       setBusyId(null);
     }
   };
 
   const shareVerifiedPdf = async () => {
-    if (!verifiedPdf) return;
+    if (!allowExternalShare || !verifiedPdf) return;
     try {
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        setErr(tr(locale, "No external PDF viewer is available. Summary preview stays visible above.", "कोई बाहरी PDF व्यूअर उपलब्ध नहीं है।"));
+        setErr(tr(locale, "No external PDF viewer is available.", "कोई बाहरी PDF व्यूअर उपलब्ध नहीं है।"));
         return;
       }
       await Sharing.shareAsync(verifiedPdf.uri, { mimeType: "application/pdf", dialogTitle: verifiedPdf.fileName });
     } catch {
-      setErr(tr(locale, "Could not launch the device PDF viewer.", "डिवाइस PDF व्यूअर नहीं खुल सका।"));
+      setErr(tr(locale, "Could not open the device PDF viewer.", "डिवाइस PDF व्यूअर नहीं खुल सका।"));
     }
   };
+
+  const pageAspect = renderedPage && renderedPage.height > 0 ? renderedPage.width / renderedPage.height : 0.707;
 
   return (
     <Card>
@@ -198,7 +243,7 @@ export function FamilyReportsSection({
             testID={`report-pdf-${idx}-rev-${rep.revision}`}
             tone="ghost"
             disabled={busyId === rep.id}
-            title={busyId === rep.id ? tr(locale, "Verifying private PDF...", "निजी PDF सत्यापित हो रही है...") : tr(locale, "Preview Authorized Report", "सत्यापित रिपोर्ट देखें")}
+            title={busyId === rep.id ? tr(locale, "Opening private PDF...", "निजी PDF खुल रही है...") : tr(locale, "View Private PDF Report", "निजी PDF रिपोर्ट देखें")}
             onPress={() => void openInAppPreview(rep)}
           />
         </View>
@@ -208,19 +253,75 @@ export function FamilyReportsSection({
         <ScrollView style={uiStyles.screen} contentContainerStyle={[uiStyles.content, { paddingTop: 28 }]}>
           <Card style={{ backgroundColor: SKP_COLORS.navyDark, borderColor: SKP_COLORS.navyDark }}>
             <Text style={{ color: "#93C5FD", fontSize: 11, fontWeight: "700" }}>
-              {tr(locale, "PRIVATE VERIFIED REPORT PREVIEW", "निजी सत्यापित रिपोर्ट पूर्वावलोकन")}
+              {tr(locale, "PRIVATE IN-APP PDF VIEWER", "निजी इन-ऐप PDF व्यूअर")}
             </Text>
             <Text style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "800" }}>
               {previewReport?.snapshot?.examinationName || "Report"} · Rev {previewReport?.revision}
             </Text>
             {verifiedPdf && (
               <Text testID="report-preview-pdf-verified" style={{ color: "#CBD5E1", fontSize: 12 }}>
-                {tr(locale, "PDF verified (%PDF header)", "PDF सत्यापित (%PDF)")} · {(verifiedPdf.sizeBytes / 1024).toFixed(1)} KB · {tr(locale, "auto-deleted on close", "बंद करने पर हटाया जाता है")}
+                {(verifiedPdf.sizeBytes / 1024).toFixed(1)} KB ·{" "}
+                {renderedPage
+                  ? tr(locale, `Page ${renderedPage.pageIndex + 1} of ${renderedPage.pageCount}`, `पृष्ठ ${renderedPage.pageIndex + 1} / ${renderedPage.pageCount}`)
+                  : tr(locale, "Verified private PDF", "सत्यापित निजी PDF")}
+                {" · "}
+                {tr(locale, "wiped on close", "बंद करने पर हटेगी")}
               </Text>
             )}
           </Card>
+
           <Card>
-            <SectionTitle>{tr(locale, "Official Result Summary", "आधिकारिक परिणाम सारांश")}</SectionTitle>
+            <SectionTitle>{tr(locale, "Rendered Report Page", "रिपोर्ट पृष्ठ पूर्वावलोकन")}</SectionTitle>
+            {renderBusy && <LoadingState label={tr(locale, "Rendering PDF page privately...", "PDF पृष्ठ तैयार हो रहा है...")} />}
+            {renderErr && <Banner tone="error" text={renderErr} />}
+            {renderedPage ? (
+              <>
+                <View style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 8, overflow: "hidden" }}>
+                  <Image
+                    testID="report-pdf-page-image"
+                    accessibilityLabel={tr(
+                      locale,
+                      `Report card page ${renderedPage.pageIndex + 1} of ${renderedPage.pageCount}`,
+                      `रिपोर्ट कार्ड पृष्ठ ${renderedPage.pageIndex + 1} / ${renderedPage.pageCount}`
+                    )}
+                    source={{ uri: renderedPage.dataUri }}
+                    style={{ width: "100%", aspectRatio: pageAspect, backgroundColor: "#FFFFFF" }}
+                    resizeMode="contain"
+                  />
+                </View>
+                {renderedPage.pageCount > 1 && verifiedPdf && (
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                    <PrimaryButton
+                      testID="report-pdf-prev-page"
+                      tone="ghost"
+                      disabled={renderBusy || renderedPage.pageIndex <= 0}
+                      title={tr(locale, "Previous Page", "पिछला पृष्ठ")}
+                      onPress={() => void renderPage(verifiedPdf.uri, renderedPage.pageIndex - 1)}
+                    />
+                    <PrimaryButton
+                      testID="report-pdf-next-page"
+                      tone="ghost"
+                      disabled={renderBusy || renderedPage.pageIndex >= renderedPage.pageCount - 1}
+                      title={tr(locale, "Next Page", "अगला पृष्ठ")}
+                      onPress={() => void renderPage(verifiedPdf.uri, renderedPage.pageIndex + 1)}
+                    />
+                  </View>
+                )}
+              </>
+            ) : !renderBusy && !renderErr ? (
+              <Banner
+                tone="info"
+                text={tr(
+                  locale,
+                  "In-app PDF page rendering is enabled on Android builds. Result summary is shown below.",
+                  "इन-ऐप PDF पृष्ठ रेंडरिंग Android बिल्ड में उपलब्ध है। नीचे सारांश दिया गया है।"
+                )}
+              />
+            ) : null}
+          </Card>
+
+          <Card>
+            <SectionTitle>{tr(locale, "Result Summary", "परिणाम सारांश")}</SectionTitle>
             {previewReport?.snapshot?.studentName && (
               <Text style={uiStyles.body}>{tr(locale, "Student:", "छात्र:")} {previewReport.snapshot.studentName}</Text>
             )}
@@ -231,31 +332,29 @@ export function FamilyReportsSection({
             {previewReport?.revision_reason && (
               <Banner tone="info" text={`${tr(locale, "Revision note:", "संशोधन विवरण:")} ${previewReport.revision_reason}`} />
             )}
-            {(previewReport?.snapshot?.subjects ?? []).map((subj, si) => (
-              <View key={si} style={[uiStyles.row, { borderTopWidth: 1, borderTopColor: "#E8EEF5", paddingVertical: 6 }]}>
-                <Text style={[uiStyles.body, { flex: 1 }]}>{subj.name || `Subject ${si + 1}`}</Text>
-                <Text style={uiStyles.body}>{subj.marks ?? "—"}/{subj.maxMarks ?? "—"}{subj.grade ? ` (${subj.grade})` : ""}</Text>
-              </View>
-            ))}
-            <PrimaryButton
-              testID="report-preview-open-external"
-              title={tr(locale, "Open / Print PDF in Device Viewer", "डिवाइस व्यूअर में PDF खोलें")}
-              onPress={() => void shareVerifiedPdf()}
-            />
+            {allowExternalShare && (
+              <PrimaryButton
+                testID="report-preview-open-external"
+                tone="ghost"
+                title={tr(locale, "Share / Print PDF", "PDF साझा / प्रिंट करें")}
+                onPress={() => void shareVerifiedPdf()}
+              />
+            )}
+            {!allowExternalShare && (
+              <Text testID="report-preview-share-disabled" style={uiStyles.muted}>
+                {tr(
+                  locale,
+                  "External sharing is turned off by school privacy policy. Temporary PDF bytes stay inside this app and are wiped on close, logout, or account switch.",
+                  "स्कूल गोपनीयता नीति के अनुसार बाहरी शेयरिंग बंद है। अस्थायी फ़ाइल बंद करते ही या लॉगआउट पर हट जाती है।"
+                )}
+              </Text>
+            )}
             <PrimaryButton
               testID="report-preview-close"
-              tone="ghost"
               title={tr(locale, "Close & Wipe Temporary PDF", "बंद करें व अस्थायी फ़ाइल हटाएँ")}
               onPress={() => void closePreview()}
             />
           </Card>
-          <Text style={uiStyles.muted}>
-            {tr(
-              locale,
-              "Note: Device PDF viewer renders the full printable A4 Devanagari PDF locally without uploading it to any online viewer. Temporary cache is cleared when closing or signing out.",
-              "नोट: पूरा A4 देवनागरी PDF बिना किसी ऑनलाइन व्यूअर के स्थानीय रूप से खुलता है और बंद करते ही कैश से हट जाता है।"
-            )}
-          </Text>
         </ScrollView>
       </Modal>
     </Card>

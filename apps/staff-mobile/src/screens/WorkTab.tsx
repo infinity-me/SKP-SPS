@@ -40,7 +40,7 @@ interface LibraryActiveLoan {
  */
 export function WorkTab() {
   const insets = useSafeAreaInsets();
-  const { locale, caps, offlineMode, hasPerm, api, draftQueue, finaliseOpStore } = useStaff();
+  const { locale, caps, offlineMode, activeRole, refreshIdentity, hasPerm, api, draftQueue, finaliseOpStore } = useStaff();
   const [sections, setSections] = useState<Array<{ sectionId: string; label: string }>>([]);
   const [sectionId, setSectionId] = useState("");
   const [activeDate, setActiveDate] = useState(getIstTodayIso());
@@ -221,6 +221,7 @@ export function WorkTab() {
       setActiveDraftRosterRev(null);
       setActiveDraftNames({});
       setAttNotice({ tone: "success", text: tr(locale, `Draft attendance saved safely to server (v${synced.baseVersion}).`, `ड्राफ्ट उपस्थिति सर्वर पर सहेजी गई (v${synced.baseVersion})।`) });
+      if (offlineMode) void refreshIdentity(activeRole);
       await loadSection(sectionId, activeDate, null);
     } else if (synced?.state === "conflict") {
       setAttNotice({ tone: "error", text: tr(locale, "Conflict detected — another edit or roster change occurred. Review differences below before saving.", "टकराव मिला — नीचे अंतर देखें।") });
@@ -249,6 +250,7 @@ export function WorkTab() {
       setActiveDraftRosterRev(null);
       setActiveDraftNames({});
       setQueueNotice({ tone: "success", text: tr(locale, "Queued draft synced once safely.", "कतारबद्ध ड्राफ्ट सुरक्षित सिंक हुआ।") });
+      if (offlineMode) void refreshIdentity(activeRole);
       if (d.sectionId === sectionId && d.sessionDate === activeDate) {
         await loadSection(sectionId, activeDate, null);
       }
@@ -327,6 +329,7 @@ export function WorkTab() {
     }
     await finaliseOpStore.clear(sessionInfo.id);
     setAttNotice({ tone: "success", text: tr(locale, `Attendance finalised online (v${r.data.version ?? sessionInfo.version + 1}). Server confirmed alert dispatch state.`, "उपस्थिति ऑनलाइन अंतिम की गई।") });
+    if (offlineMode) void refreshIdentity(activeRole);
     await loadSection(sectionId, activeDate, null);
   };
 

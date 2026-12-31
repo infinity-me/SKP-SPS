@@ -137,6 +137,35 @@ export async function writeAuditEvent(
   });
 }
 
+export async function writeAuditEventStrict(
+  admin: AnyDb,
+  params: {
+    schoolId: string;
+    actorProfileId: string;
+    action: string;
+    entityType: string;
+    entityId?: string | null;
+    reason?: string | null;
+    details?: Record<string, unknown>;
+  }
+): Promise<{ ok: true } | { ok: false; code: string }> {
+  try {
+    const { error } = await admin.rpc("p7_write_audit_event", {
+      p_school_id: params.schoolId,
+      p_actor_profile_id: params.actorProfileId,
+      p_action: params.action,
+      p_entity_type: params.entityType,
+      p_entity_id: params.entityId ?? "unknown",
+      p_reason: params.reason ?? null,
+      p_redacted_diff: params.details ?? {},
+    });
+    if (error) return { ok: false, code: String(error.code || "AUDIT_RPC_ERROR") };
+    return { ok: true };
+  } catch {
+    return { ok: false, code: "AUDIT_EXCEPTION" };
+  }
+}
+
 export async function loadStudentLookup(admin: AnyDb, schoolId: string, limit = 300) {
   const { data } = await admin
     .from("students")

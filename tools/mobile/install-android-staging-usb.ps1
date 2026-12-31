@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Strict staging-only Android USB in-place installer for SKP School OS 2.0.
   Explicitly allowlists ONLY `in.skpsps.family.staging` and `in.skpsps.staff.staging`.
@@ -10,8 +10,8 @@ param(
   [string]$Mode = "DryRun",
   [switch]$DryRun,
   [string]$Serial = "",
-  [string]$FamilyApk = "artifacts/android-staging/skp-family-mobile-staging-v0.1.10.apk",
-  [string]$StaffApk = "artifacts/android-staging/skp-staff-mobile-staging-v0.1.10.apk",
+  [string]$FamilyApk = "artifacts/android-staging/skp-family-mobile-staging-v0.1.11.apk",
+  [string]$StaffApk = "artifacts/android-staging/skp-staff-mobile-staging-v0.1.11.apk",
   [string]$ExpectedManifest = "artifacts/android-staging/SHA256SUMS.txt",
   [string]$ExpectedFamilySha256 = "",
   [string]$ExpectedStaffSha256 = "",

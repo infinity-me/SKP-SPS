@@ -187,6 +187,65 @@ const { data: trip, error: trErr } = await admin.from("transport_trips").insert(
 }).select("id").single();
 assert.ifError(trErr);
 
+// 4. N10 Hindi Report Card revisions (86% superseded -> 80% released) for native PdfRenderer verification!
+const { data: enrA, error: enrAErr } = await admin
+  .from("enrolments")
+  .select("id, academic_year_id")
+  .eq("school_id", schoolId)
+  .eq("student_id", fix.studentAId)
+  .eq("status", "active")
+  .limit(1)
+  .single();
+assert.ifError(enrAErr);
+const { data: extTerm, error: tmErr } = await admin.from("terms").insert({
+  school_id: schoolId,
+  academic_year_id: enrA.academic_year_id,
+  name: "Term N10",
+  starts_on: "2026-04-01",
+  ends_on: "2026-09-30",
+  sort_order: 1,
+}).select("id").single();
+assert.ifError(tmErr);
+const { data: extGv, error: gvErr } = await admin.from("grading_versions").insert({
+  school_id: schoolId,
+  code: `GV-N10-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
+  rules: { bands: [{ min: 80, grade: "A" }, { min: 60, grade: "B" }] },
+  effective_from: "2026-04-01",
+}).select("id").single();
+assert.ifError(gvErr);
+const { data: extExam, error: exErr } = await admin.from("examinations").insert({
+  school_id: schoolId,
+  academic_year_id: enrA.academic_year_id,
+  term_id: extTerm.id,
+  grading_version_id: extGv.id,
+  name: "वार्षिक परीक्षा N10",
+  state: "published",
+  published_at: new Date().toISOString(),
+}).select("id").single();
+assert.ifError(exErr);
+const { error: repErr } = await admin.from("report_snapshots").insert([
+  {
+    school_id: schoolId,
+    examination_id: extExam.id,
+    enrolment_id: enrA.id,
+    revision: 1,
+    state: "superseded",
+    snapshot: { examinationName: "वार्षिक परीक्षा N10", studentName: "आरोही विद्यार्थी N25", percentage: 86, grade: "A" },
+    released_at: new Date(Date.now() - 86400_000).toISOString(),
+  },
+  {
+    school_id: schoolId,
+    examination_id: extExam.id,
+    enrolment_id: enrA.id,
+    revision: 2,
+    state: "released",
+    revision_reason: "Re-total correction N10",
+    snapshot: { examinationName: "वार्षिक परीक्षा N10", studentName: "आरोही विद्यार्थी N25", percentage: 80, grade: "A" },
+    released_at: new Date().toISOString(),
+  },
+]);
+assert.ifError(repErr);
+
 const ext = {
   quizId: quiz.id,
   libraryCopyId: lCopy.id,
@@ -196,4 +255,4 @@ const ext = {
   accounts: { librarian, driver },
 };
 fs.writeFileSync(OUT_FILE, JSON.stringify(ext, null, 2), { mode: 0o600 });
-console.log("EXT_FIXTURE_SEEDED: quiz=1 libraryCopy=000901 trip=1 accounts=2 outWritten=true");
+console.log("EXT_FIXTURE_SEEDED: quiz=1 libraryCopy=000901 trip=1 reports=2 accounts=2 outWritten=true");

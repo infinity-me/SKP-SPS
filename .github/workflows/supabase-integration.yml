@@ -196,14 +196,20 @@ jobs:
             -c "SET skp.allow_synthetic_tests = 'yes';" \
             -f supabase/tests/phase8_2_homework_and_d15.sql
 
-      - name: Rehearse disposable DB + synthetic Storage backup/restore (T15)
+      - name: Rehearse disposable DB + effective grants + encrypted drill + Storage backup/restore (T15)
         timeout-minutes: 5
         run: |
           export PGPASSWORD=postgres
-          pg_dump "$LOCAL_DB_URL" --no-password --format=custom --schema=public --schema=app_private -f /tmp/skp-dump.custom
+          # 1. Effective grants audit on live isolated source DB
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -f tools/backup/skp-effective-grants-check.sql
+          # 2. Encrypted synthetic archive drill (AES-256 stdin FD 0, corrupt/wrong-key/wrong-target refusal)
+          node tools/backup/verify-local-backup-drill.mjs
+          # 3. Single reproducible restore path preserving GRANT/REVOKE (no blind --no-privileges!)
+          pg_dump "$LOCAL_DB_URL" --no-password --format=custom --no-owner --schema=public --schema=app_private -f /tmp/skp-dump.custom
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_test;" -c "CREATE DATABASE skp_restore_test;"
           psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';"
-          pg_restore --no-password --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --no-privileges --exit-on-error /tmp/skp-dump.custom
+          pg_restore --no-password --dbname="postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-owner --exit-on-error /tmp/skp-dump.custom
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" --no-password -v ON_ERROR_STOP=1 -f tools/backup/skp-effective-grants-check.sql
           psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_test" -v ON_ERROR_STOP=1 -c "
             DO \$\$
             DECLARE v_r bigint; v_p bigint; v_g bigint;
@@ -214,16 +220,9 @@ jobs:
               IF v_r <> 24 OR v_p <> 117 OR v_g <> 303 THEN
                 RAISE EXCEPTION 'RESTORE_MISMATCH: roles=% perms=% grants=%', v_r, v_p, v_g;
               END IF;
-              IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='login_identifiers' AND c.relrowsecurity) THEN
-                RAISE EXCEPTION 'RESTORE_RLS_MISSING: public.login_identifiers';
-              END IF;
-              IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='app_private' AND c.relname='session_auth_entries' AND c.relrowsecurity) THEN
-                RAISE EXCEPTION 'RESTORE_RLS_MISSING: app_private.session_auth_entries';
-              END IF;
             END \$\$;
           "
-          # Confirm restored DB school settings read succeeds under anon/public contract equivalent
-          echo "PASS T15: Restored RLS verified on public.login_identifiers & app_private.session_auth_entries"
+          echo "PASS T15: Restored effective grants verified (login_identifiers, app_private, 11 p8_* RPCs)"
           # Synthetic Storage byte checksum roundtrip
           echo "SKP synthetic storage object checksum test" > /tmp/synth-obj.txt
           EXPECTED_SHA=$(sha256sum /tmp/synth-obj.txt | awk '{print $1}')
@@ -386,6 +385,18 @@ jobs:
           BROWSER_ARTIFACT_DIR=artifacts/browser \
           node tests/browser/p8-c4-term-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
+      - name: Seed isolated school review fixture & run Gate C Login IDs + HR/TR prerequisites E2E
+        run: |
+          RUN_MARKER=ci_rev_${{ github.run_id }} node tools/review/seed-school-review.mjs --out=/tmp/skp-review-fixture.json
+          LOCAL_APP_URL=http://127.0.0.1:3000 node tests/integration/gate-c-login-ids-and-review-e2e.mjs --review-fixture=/tmp/skp-review-fixture.json || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+          rm -f /tmp/skp-review-fixture.json
+
+      - name: Run Gate C signed-in Playwright clerk journey (/admin/login-ids EN/HI, dup Hindi names, 390px)
+        run: |
+          NODE_PATH=/tmp/pw/node_modules \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          node frontend/tests/gate-c-login-ids-clerk.spec.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
       - name: Run isolated Postgres write rehearsal, interrupt/resume & zero-dup rerun (P2-D / R13)
         run: |
           CONFIRM_DISPOSABLE_REHEARSAL=SKP_ISOLATED_REHEARSAL \
@@ -420,6 +431,9 @@ jobs:
             frontend/tests/p8-2-target-validation.test.mjs \
             packages/design/tests/design.test.mjs \
             packages/mobile-core/tests/mobile-core.test.mjs \
+            packages/mobile-core/tests/offline-caps.test.mjs \
+            tools/mobile/tests/version-consistency.test.mjs \
+            tools/mobile/tests/pdf-plugin.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify Phase 7 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)

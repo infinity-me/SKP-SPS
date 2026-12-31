@@ -64,6 +64,32 @@ appId: in.skpsps.family.isolated
 - assertVisible: ".*Attempt 1.*"
 # N09 delayed solution must remain hidden after submitting!
 - assertNotVisible: ".*180 degrees opposite North.*"
+# N10 real native Android PdfRenderer page preview (80.00% rev 2, external share disabled!)
+- scrollUntilVisible:
+    element:
+      id: "report-pdf-0-rev-2"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "report-pdf-0-rev-2"
+- extendedWaitUntil:
+    visible:
+      id: "report-pdf-page-image"
+    timeout: 25000
+- assertVisible: ".*Page 1 of.*"
+- assertVisible: ".*80.00%.*"
+- scrollUntilVisible:
+    element:
+      id: "report-preview-share-disabled"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: "report-preview-share-disabled"
+- tapOn:
+    id: "report-preview-close"
+- extendedWaitUntil:
+    visible: "Published Report Cards"
+    timeout: 15000
 # N12 Leave Request submit & N14 Transport route visibility on Tasks tab
 - tapOn:
     id: "family-tab-tasks"
