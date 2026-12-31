@@ -2,11 +2,11 @@
 
 **Status:** **`PREPARED ONLY — DO NOT DEPLOY WITHOUT SEPARATE OWNER APPROVAL`**
 **Current Live Worker (Compatibility Baseline):** `skp-school-os-staging` Version **`7498ed98-aee7-4b37-a6af-403504e50114`** (SHA **`3dd42ac37cb6d5da51dede242d697cbcda54d327`**, migration `20261231092958` `phase8_school_id_login`)
-**Proposed Branch Scope (`3dd42ac` → `v0.1.8` candidate):** Only **2** frontend/server files changed relative to deployed `3dd42ac`:
-1. `frontend/src/app/api/v1/admin/login-identifiers/route.ts`
+**Proposed Branch Scope (`3dd42ac` → `2728cdb` `v0.1.10` triple-green candidate):** Only **2** frontend/server files changed relative to deployed `3dd42ac`:
+1. `frontend/src/app/api/v1/admin/login-identifiers/route.ts` *(includes `PGRST201` explicit FK fix `profiles!memberships_profile_id_fkey!inner(...)` verified in `52959455560` P8.4 `11/11`!)*
 2. `frontend/src/app/admin/login-ids/page.tsx`
 
-*(All other changes in `4a9198b` and the `v0.1.8` candidate touch `apps/*`, `packages/mobile-core/*`, `tests/*`, `tools/*`, `.github/workflows/mobile-native.yml`, and `docs/*` — zero backend schema or other API routes changed.)*
+*(All other changes in `3dd42ac..2728cdb` touch `apps/*`, `packages/mobile-core/*`, `tests/*`, `tools/*`, `.github/workflows/mobile-native.yml`, and `docs/*` — zero backend schema or other API routes changed.)*
 
 ## 1. Database & Schema Impact
 
@@ -28,7 +28,7 @@
 
 ## 4. Compatibility & Rollback / Forward-Repair Safety
 
-- **Mobile Compatibility:** 100% compatible with `v0.1.5`–`v0.1.8` Android clients (zero auth/mobile API route changes).
+- **Mobile Compatibility:** 100% compatible with `v0.1.5`–`v0.1.10` Android clients (zero auth/mobile API route changes).
 - **Safe Recovery:** Do **NOT** auto-rollback to `f8670956` (restores multi-role leak & `localhost:5000`) or `a6799908` (restores unreleased-feedback leak). If an issue appears after an approved future deploy of this candidate, prefer containment + forward fix or restoring exact `7498ed98` (`3dd42ac`).
 
 ## 5. Non-Writing Post-Deploy Probes (Run Only After Separate Owner Approval)

@@ -1,6 +1,11 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.8` / `versionCode: 9` candidate; live hosted staging **`000030` (`20261231092958`) / `3dd42ac` / Worker `7498ed98-aee7-4b37-a6af-403504e50114`**; owner private checks **`4/4 PASS`**)
+**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (**`v0.1.10` / `versionCode: 11` triple-green `2728cdb`**, app SHA `33e381e`; live hosted staging **`000030` (`20261231092958`) / `3dd42ac` / Worker `7498ed98-aee7-4b37-a6af-403504e50114`**; owner private checks **`4/4 PASS`**)
+
+> **Phase 8 `v0.1.10` Final Verified Release Candidate (`versionCode: 11`, `buildNumber: "11"`):**
+> - Triple-green CI on `2728cdb`: [`52959455550`](https://github.com/infinity-me/SKP-SPS/actions/runs/52959455550) (`4/4`), [`52959455560`](https://github.com/infinity-me/SKP-SPS/actions/runs/52959455560) (`2/2`, `11/11` P8.4 incl. `PGRST201` regression), [`52959455586`](https://github.com/infinity-me/SKP-SPS/actions/runs/52959455586) (**`14/14` Maestro + `7/7` `DB_STAGE` `PASS`**; `android-staging-apks` & `ios-simulator-builds` `SKIPPED`).
+> - Fixed `PGRST201` ambiguous FK in `/api/v1/admin/login-identifiers` (`profiles!memberships_profile_id_fkey!inner(...)`), sorted pending offline drafts first in `WorkTab.tsx`, rendered inline viewport-local feedback notices beside actions in `HomeworkSection.tsx` & `WorkTab.tsx`, fixed `maestro-n25-extended-staff-depts.yaml` `.*Push delivery is disabled.*` regex, and patched Windows monorepo `extraPackagerArgs` entry-file in `tools/mobile/build-android-staging.ps1`.
+> - Local signed staging APKs built & audited (`artifacts/android-staging/`, `MOBILE_STAGING_BUNDLE_SECRET_HITS=0`, V2 cert `fac61745...3b9c`, `PROVENANCE.json` + `SHA256SUMS.txt`). Ready to install in-place via `install-android-staging-usb.ps1 -Mode DryRun` → `-Mode Install` when `iQOO I2011` is reconnected.
 
 > **Phase 8 `v0.1.8` Release Candidate (`versionCode: 9`, `buildNumber: "9"`):**
 > - Extracted `packages/mobile-core/src/offline-caps.ts` (`appEnv`/`apiBaseUrl`/`12h` expiry binding, `mfaSatisfied: false` offline, `summarizeAttendanceMarks`).
