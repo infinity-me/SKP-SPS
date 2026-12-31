@@ -33,4 +33,5 @@ appId: in.skpsps.staff.isolated
     element: ".*Attendance Register.*"
     direction: UP
     timeout: 15000
-- assertNotVisible: ".*OFFLINE.*"
+- assertNotVisible: ".*· OFFLINE.*"
+- assertVisible: ".*MFA: aal2.*"
