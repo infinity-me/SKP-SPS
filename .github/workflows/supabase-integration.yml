@@ -359,8 +359,10 @@ jobs:
           fi
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_same_refuse;"
           # Prepare empty skp_restore_ps_test DB on INDEPENDENT dest (15422)
+          # NOTE: public.profiles.auth_user_id FKs auth.users(id); seed the source UUID purely as a temporary pre-relink FK row,
+          # then relink to a brand-new GoTrue user on dest and DELETE the old UUID immediately after restore!
           psql "$DEST_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_ps_test;" -c "CREATE DATABASE skp_restore_ps_test;"
-          psql "postgresql://postgres:postgres@127.0.0.1:15422/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub', ''), NULL)::uuid \$\$; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) \$\$;"
+          psql "postgresql://postgres:postgres@127.0.0.1:15422/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); INSERT INTO auth.users (id) VALUES ('$T15_SRC_UID'); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub', ''), NULL)::uuid \$\$; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) \$\$;"
           # Run REAL independent restore (no source access, no x-upsert, recreates buckets + empty buckets + privacy!)
           pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
             -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 15422 -TargetDbName skp_restore_ps_test -TargetDbUser postgres \
@@ -393,6 +395,7 @@ jobs:
           psql "postgresql://postgres:postgres@127.0.0.1:15422/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "
             INSERT INTO auth.users (id) VALUES ('$DEST_OWNER_UID'), ('$DEST_OTHER_UID');
             UPDATE public.profiles SET auth_user_id = '$DEST_OWNER_UID' WHERE auth_user_id = '$T15_SRC_UID';
+            DELETE FROM auth.users WHERE id = '$T15_SRC_UID';
             DELETE FROM app_private.session_auth_entries;
           " > /dev/null
           OWNER_CNT=$(psql "postgresql://postgres:postgres@127.0.0.1:15422/skp_restore_ps_test" --no-password -t -A -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '{\"sub\":\"$DEST_OWNER_UID\",\"role\":\"authenticated\"}', true); SELECT count(*) FROM public.profiles WHERE auth_user_id = '$DEST_OWNER_UID'; COMMIT;" | grep -E '^[0-9]+$' | tail -n1)
