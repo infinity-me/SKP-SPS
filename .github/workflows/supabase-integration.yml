@@ -572,7 +572,7 @@ jobs:
       - name: Run HR & Transport office UI Playwright review & emit redacted orientation packet (HR-1..5, TR-1..6)
         run: |
           mkdir -p artifacts/review-packet
-          RUN_MARKER=ci_pwrev_${{ github.run_id }} node tools/review/seed-school-review.mjs --out=/tmp/skp-pw-review-fixture.json
+          RUN_MARKER=ci_pwrev_${{ github.run_id }}_b2 node tools/review/seed-school-review.mjs --out=/tmp/skp-pw-review-fixture.json
           NODE_PATH=/tmp/pw/node_modules \
           LOCAL_APP_URL=http://127.0.0.1:3000 \
           REVIEW_PACKET_DIR=artifacts/review-packet \
