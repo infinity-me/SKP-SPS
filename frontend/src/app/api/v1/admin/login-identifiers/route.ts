@@ -29,6 +29,11 @@ const AdminLoginIdActionSchema = z.discriminatedUnion("action", [
     reason: z.string().trim().min(3).max(240),
   }),
   z.object({
+    action: z.literal("reactivate"),
+    identifierId: z.string().uuid(),
+    reason: z.string().trim().min(3).max(240),
+  }),
+  z.object({
     action: z.literal("preview_batch"),
     rows: z
       .array(
@@ -61,17 +66,77 @@ export async function GET(request: NextRequest) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const adminDb = admin as SupabaseClient<any>;
-  const { data, error } = await adminDb
+  const q = (request.nextUrl.searchParams.get("q") || "").trim().toUpperCase();
+  const catFilter = request.nextUrl.searchParams.get("category");
+  const statusFilter = request.nextUrl.searchParams.get("status");
+  const includeProfiles = request.nextUrl.searchParams.get("includeProfiles") === "1";
+
+  let query = adminDb
     .from("login_identifiers")
-    .select("id, profile_id, branch_id, category, identifier_raw, source_kind, source_record_id, has_personal_email, status, assigned_at, revoked_at, profiles!login_identifiers_profile_id_fkey(display_name, status)")
+    .select("id, profile_id, branch_id, category, identifier_raw, identifier_norm, source_kind, source_record_id, has_personal_email, status, assigned_at, revoked_at, notes, profiles!login_identifiers_profile_id_fkey(display_name, status)")
     .eq("school_id", guard.schoolId)
     .order("assigned_at", { ascending: false })
-    .limit(200);
+    .limit(300);
+  if (catFilter === "student" || catFilter === "staff") query = query.eq("category", catFilter);
+  if (statusFilter === "active" || statusFilter === "revoked") query = query.eq("status", statusFilter);
+
+  const { data, error } = await query;
 
   if (error) {
     return privateJson(errorEnvelope({ code: "QUERY_FAILED", message: "Could not load login IDs.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
   }
-  return privateJson({ success: true, requestId: guard.requestId, items: data ?? [] }, 200, guard.requestId, guard.routeCtx);
+  const rawItems = (data ?? []) as unknown as Array<Record<string, unknown>>;
+  const normalizedItems: Array<Record<string, unknown> & { profiles: { display_name?: string; status?: string } | null }> = rawItems.map((item) => {
+    const rawProf = item.profiles;
+    const profObj = (Array.isArray(rawProf) ? rawProf[0] : rawProf) as { display_name?: string; status?: string } | null | undefined;
+    return {
+      ...item,
+      profiles: profObj ?? null,
+    };
+  });
+  const filtered = normalizedItems.filter((item) => {
+    if (!q) return true;
+    const name = String(item.profiles?.display_name || "").toUpperCase();
+    return (
+      String(item.identifier_raw || "").toUpperCase().includes(q) ||
+      String(item.identifier_norm || "").toUpperCase().includes(q) ||
+      String(item.source_kind || "").toUpperCase().includes(q) ||
+      name.includes(q)
+    );
+  });
+
+  let profiles: Array<{ id: string; display_name: string; status: string }> = [];
+  if (includeProfiles) {
+    const { data: memberRows } = await adminDb
+      .from("memberships")
+      .select("profile_id, roles!inner(code), profiles!inner(id, display_name, status)")
+      .eq("school_id", guard.schoolId)
+      .eq("status", "active");
+    const rows = (memberRows ?? []) as unknown as Array<Record<string, unknown>>;
+    const adminProfileIds = new Set<string>();
+    for (const row of rows) {
+      const rObj = (Array.isArray(row.roles) ? row.roles[0] : row.roles) as { code?: string } | undefined;
+      if (rObj?.code === "admin" && typeof row.profile_id === "string") adminProfileIds.add(row.profile_id);
+    }
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const rObj = (Array.isArray(row.roles) ? row.roles[0] : row.roles) as { code?: string } | undefined;
+      const pObj = (Array.isArray(row.profiles) ? row.profiles[0] : row.profiles) as { id: string; display_name: string; status: string } | undefined;
+      if (rObj?.code === "admin" || rObj?.code === "guardian") continue;
+      if (pObj && !adminProfileIds.has(pObj.id) && !seen.has(pObj.id) && pObj.status === "active") {
+        seen.add(pObj.id);
+        profiles.push(pObj);
+      }
+    }
+    profiles.sort((a, b) => a.display_name.localeCompare(b.display_name));
+  }
+
+  return privateJson(
+    { success: true, requestId: guard.requestId, items: filtered, ...(includeProfiles ? { profiles } : {}) },
+    200,
+    guard.requestId,
+    guard.routeCtx
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -215,6 +280,46 @@ export async function POST(request: NextRequest) {
       entityId: upd.id,
       reason: d.reason,
       details: { category: upd.category },
+    });
+    return privateJson({ success: true, requestId: guard.requestId, item: upd }, 200, guard.requestId, guard.routeCtx);
+  }
+
+  if (d.action === "reactivate") {
+    const nowIso = new Date().toISOString();
+    const { data: upd, error } = await adminDb
+      .from("login_identifiers")
+      .update({ status: "active", revoked_by: null, revoked_at: null, updated_at: nowIso })
+      .eq("school_id", guard.schoolId)
+      .eq("id", d.identifierId)
+      .eq("status", "revoked")
+      .select("id, profile_id, category, identifier_raw, status")
+      .maybeSingle();
+    if (error) {
+      return privateJson(
+        errorEnvelope({
+          code: error.code === "23505" ? "IDENTIFIER_CONFLICT" : "REACTIVATE_FAILED",
+          message:
+            error.code === "23505"
+              ? "Another active login ID already uses this identifier or account."
+              : "Could not reactivate school login ID.",
+          requestId: guard.requestId,
+        }),
+        error.code === "23505" ? 409 : 400,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
+    if (!upd) {
+      return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Revoked school ID not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
+    }
+    await writeAuditEvent(adminDb, {
+      schoolId: guard.schoolId,
+      actorProfileId: actorId,
+      action: "auth.login_id_reactivated",
+      entityType: "login_identifiers",
+      entityId: upd.id,
+      reason: d.reason,
+      details: { category: upd.category, identifier: upd.identifier_raw },
     });
     return privateJson({ success: true, requestId: guard.requestId, item: upd }, 200, guard.requestId, guard.routeCtx);
   }

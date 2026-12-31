@@ -1,0 +1,31 @@
+appId: in.skpsps.staff.isolated
+---
+# N16 Step 4 (RECONNECTED — adb reverse tcp:3000 restored!):
+# Retries queued draft, verifies server sync, and finalises Section B (marking all pupils).
+- scrollUntilVisible:
+    element:
+      id: "staff-draft-retry-0"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-draft-retry-0"
+- extendedWaitUntil:
+    visible: ".*synced once safely.*"
+    timeout: 25000
+- scrollUntilVisible:
+    element:
+      id: "staff-att-1-present"
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: "staff-att-1-present"
+- scrollUntilVisible:
+    element:
+      id: "staff-att-finalise"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-att-finalise"
+- extendedWaitUntil:
+    visible: ".*finalised online.*"
+    timeout: 25000

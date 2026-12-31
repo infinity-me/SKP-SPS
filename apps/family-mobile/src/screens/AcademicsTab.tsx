@@ -67,10 +67,15 @@ export function AcademicsTab() {
   const [err, setErr] = useState<string | null>(null);
   const [hwMsg, setHwMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [hwBusyId, setHwBusyId] = useState<string | null>(null);
   const genRef = useRef(0);
+  const lastCtxKeyRef = useRef<string>("");
+  const hasLearningRef = useRef(false);
 
   const effectiveStudentId = learning?.studentId || overview?.student?.studentId || selectedStudentId || "";
+  const currentCtxKey = `${activeMode ?? ""}:${selectedStudentId ?? ""}:${subjectGen}`;
+  hasLearningRef.current = Boolean(learning);
 
   const loadQueue = useCallback(async () => {
     if (!homeworkQueue) {
@@ -92,19 +97,29 @@ export function AcademicsTab() {
     setHwFileById((prev) => ({ ...fileSeed, ...prev }));
   }, [homeworkQueue]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { background?: boolean }) => {
     const reqGen = ++genRef.current;
-    setOverview(null);
-    setLearning(null);
+    const isCtxSwitch = lastCtxKeyRef.current !== currentCtxKey;
+    const keepMounted = Boolean(opts?.background) || (!isCtxSwitch && hasLearningRef.current);
+    lastCtxKeyRef.current = currentCtxKey;
+
+    if (isCtxSwitch || !keepMounted) {
+      setOverview(null);
+      setLearning(null);
+    }
     setErr(null);
 
     if (activeMode === "guardian" && !selectedStudentId) {
+      setOverview(null);
+      setLearning(null);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
     const ctrl = new AbortController();
-    setLoading(true);
+    if (keepMounted) setRefreshing(true);
+    else setLoading(true);
     const qs = selectedStudentId ? `?studentId=${encodeURIComponent(selectedStudentId)}` : "";
     const ovPath = activeMode === "student"
       ? "/api/v1/me/student/overview"
@@ -124,16 +139,25 @@ export function AcademicsTab() {
 
     await loadQueue();
     setLoading(false);
-  }, [activeMode, api, loadQueue, selectedStudentId, subjectGen]);
+    setRefreshing(false);
+  }, [activeMode, api, currentCtxKey, loadQueue, selectedStudentId]);
 
   useEffect(() => {
     setHwMsg(null);
     setHwTextById({});
     setHwFileById({});
-    void load();
+    setOverview(null);
+    setLearning(null);
+    void load({ background: false });
     return () => {
       genRef.current += 1;
     };
+    // Clear & reload strictly when account/mode/child context switches (not on `learning` state updates!).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCtxKey]);
+
+  const handleQuizSubmitted = useCallback(async () => {
+    await load({ background: true });
   }, [load]);
 
   const handleDraftChange = (assignmentId: string, nextText: string) => {
@@ -256,6 +280,7 @@ export function AcademicsTab() {
         <Banner tone="warning" text={tr(locale, "Choose a child first to view attendance, homework and published reports.", "उपस्थिति और रिपोर्ट देखने के लिए पहले बच्चा चुनें।")} />
       )}
       {loading && <LoadingState label={tr(locale, "Loading academics...", "पढ़ाई का विवरण लोड हो रहा है...")} />}
+      {refreshing && !loading && <Banner tone="info" text={tr(locale, "Updating academics...", "पढ़ाई का विवरण अपडेट हो रहा है...")} />}
       {err && <Banner tone="error" text={err} />}
       {hwMsg && <Banner tone="success" text={hwMsg} />}
       {overview && (
@@ -397,13 +422,14 @@ export function AcademicsTab() {
       )}
       {learning && effectiveStudentId && (
         <FamilyQuizSection
+          key={`quiz-${currentCtxKey}`}
           locale={locale}
           activeMode={activeMode}
           studentId={effectiveStudentId}
           api={api}
           quizzes={learning.quizzes ?? []}
           attempts={learning.attempts ?? []}
-          onSubmitted={load}
+          onSubmitted={handleQuizSubmitted}
         />
       )}
       {overview && (

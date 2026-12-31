@@ -24,6 +24,7 @@ interface StaffContextValue {
   toggleLocale: () => void;
   ready: boolean;
   signedIn: boolean;
+  offlineMode: boolean;
   caps: StaffCaps | null;
   activeRole: string | null;
   setActiveRole: (role: string) => void;
@@ -41,6 +42,48 @@ interface StaffContextValue {
 }
 
 const StaffContext = createContext<StaffContextValue | null>(null);
+const CACHED_CAPS_KEY = "skp_stf_cached_caps_v1";
+
+/** Persists strictly non-secret UI metadata so offline force-stop relaunch keeps Local Draft Queue reachable. */
+function serializeCachedCaps(c: StaffCaps): string {
+  return JSON.stringify({
+    schoolId: c.schoolId,
+    schoolName: c.schoolName,
+    profileId: c.profileId,
+    displayName: c.displayName,
+    staffRoles: c.staffRoles,
+    selectedRoleCode: c.selectedRoleCode,
+    requiresRoleSelection: c.requiresRoleSelection,
+    permissions: c.permissions,
+    mfaRequired: c.mfaRequired,
+    featureFlags: c.featureFlags,
+  });
+}
+
+function parseCachedCaps(raw: string | null): StaffCaps | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as Partial<StaffCaps>;
+    if (!p || typeof p.profileId !== "string" || !Array.isArray(p.staffRoles) || !Array.isArray(p.permissions)) return null;
+    return {
+      schoolId: typeof p.schoolId === "string" ? p.schoolId : null,
+      schoolName: typeof p.schoolName === "string" ? p.schoolName : SCHOOL_IDENTITY_DEFAULT.name,
+      profileId: p.profileId,
+      displayName: typeof p.displayName === "string" ? p.displayName : "Staff Member",
+      staffRoles: p.staffRoles.filter((r): r is string => typeof r === "string"),
+      selectedRoleCode: typeof p.selectedRoleCode === "string" ? p.selectedRoleCode : null,
+      requiresRoleSelection: Boolean(p.requiresRoleSelection),
+      permissions: p.permissions.filter((perm): perm is string => typeof perm === "string"),
+      // Never treat offline cache as MFA-satisfied; privileged writes require live server check!
+      mfaLevel: null,
+      mfaRequired: Boolean(p.mfaRequired),
+      mfaSatisfied: false,
+      featureFlags: p.featureFlags && typeof p.featureFlags === "object" ? p.featureFlags : {},
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function StaffProvider({ children }: { children: React.ReactNode }) {
   const session = useMemo(
@@ -61,6 +104,7 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocale] = useState<AppLocale>("en");
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [caps, setCaps] = useState<StaffCaps | null>(null);
   const [activeRole, setActiveRoleState] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -81,7 +125,9 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     const token = await session.getValidAccessToken(false);
     if (gen !== reqGenRef.current) return;
     if (!token) {
+      await secureStoreAdapter.deleteItem(CACHED_CAPS_KEY).catch(() => undefined);
       setSignedIn(false);
+      setOfflineMode(false);
       setCaps(null);
       setActiveRoleState(null);
       setReady(true);
@@ -92,10 +138,27 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     if (gen !== reqGenRef.current) return;
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
+        await secureStoreAdapter.deleteItem(CACHED_CAPS_KEY).catch(() => undefined);
         await session.signOut("local");
         setSignedIn(false);
+        setOfflineMode(false);
         setCaps(null);
         setActiveRoleState(null);
+        setAuthError(res.message);
+        setReady(true);
+        return;
+      }
+      if (res.status === 0) {
+        const cached = parseCachedCaps(await secureStoreAdapter.getItem(CACHED_CAPS_KEY));
+        if (cached && cached.profileId) {
+          setCaps(cached);
+          setActiveRoleState(cached.selectedRoleCode);
+          setSignedIn(true);
+          setOfflineMode(true);
+          setAuthError(null);
+          setReady(true);
+          return;
+        }
       }
       setAuthError(res.message);
       setReady(true);
@@ -112,7 +175,7 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         : sRoles.length === 1
           ? sRoles[0]
           : null;
-    setCaps({
+    const nextCaps: StaffCaps = {
       schoolId: d.schoolId ?? null,
       schoolName: d.school?.schoolName || SCHOOL_IDENTITY_DEFAULT.name,
       profileId: d.profile?.id ?? null,
@@ -125,9 +188,12 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
       mfaRequired: Boolean(d.mfa?.mfaRequired),
       mfaSatisfied: Boolean(d.mfa?.satisfied),
       featureFlags: d.featureFlags ?? {},
-    });
+    };
+    setCaps(nextCaps);
+    await secureStoreAdapter.setItem(CACHED_CAPS_KEY, serializeCachedCaps(nextCaps)).catch(() => undefined);
     setActiveRoleState(resolvedRole);
     setSignedIn(true);
+    setOfflineMode(false);
     setReady(true);
   }, [api, session]);
 
@@ -164,9 +230,11 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
     reqGenRef.current += 1;
     await draftQueue?.clearAll();
     await finaliseOpStore?.clearAll();
+    await secureStoreAdapter.deleteItem(CACHED_CAPS_KEY).catch(() => undefined);
     if (caps?.profileId) await secureStoreAdapter.deleteItem(`skp_stf_role_${caps.profileId}`);
     const out = await session.signOut(scope);
     setSignedIn(false);
+    setOfflineMode(false);
     setCaps(null);
     setActiveRoleState(null);
     return { serverRevoked: out.serverRevoked };
@@ -201,6 +269,7 @@ export function StaffProvider({ children }: { children: React.ReactNode }) {
         toggleLocale: () => setLocale((l) => (l === "en" ? "hi" : "en")),
         ready,
         signedIn,
+        offlineMode,
         caps,
         activeRole,
         setActiveRole,

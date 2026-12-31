@@ -1,22 +1,6 @@
 appId: in.skpsps.staff.isolated
 ---
-# SKP School OS 2.0 — Extended Native Staff Checks (N16 force-stop, N22 devices, N20 transport 409, N21 leading-zero library)
-# Runs AFTER N25 core stages pass. Preserves state (`clearState: false`).
-# 1. N16 Force-stop & cold relaunch preserves authenticated session & Work tab
-- stopApp: in.skpsps.staff.isolated
-- launchApp:
-    appId: in.skpsps.staff.isolated
-    clearState: false
-- extendedWaitUntil:
-    visible:
-      id: "staff-tab-work"
-    timeout: 25000
-- tapOn:
-    id: "staff-tab-work"
-- extendedWaitUntil:
-    visible: "Attendance Register"
-    timeout: 20000
-# 2. N22 Device registration push disabled notice & sign out teacher
+# Extended Staff Department Checks: N22 (devices + push opt-in disabled), N20 (driver GPS-off + 409 + close), N21 (librarian 000901)
 - tapOn:
     id: "staff-tab-more"
 - scrollUntilVisible:
@@ -34,7 +18,7 @@ appId: in.skpsps.staff.isolated
     visible:
       id: "staff-login-teacherid"
     timeout: 15000
-# 3. N20 Driver login via Teacher ID -> GPS OFF banner -> board rider -> early close 409 -> drop rider -> close trip!
+# N20 Driver login via Teacher ID -> GPS OFF banner -> board -> early close 409 -> drop -> close trip!
 - tapOn:
     id: "staff-login-teacherid"
 - inputText: ${DRIVER_ID}
@@ -101,7 +85,7 @@ appId: in.skpsps.staff.isolated
 - extendedWaitUntil:
     visible: "Trip closed safely."
     timeout: 15000
-# 4. Sign out Driver -> sign in Librarian via Teacher ID -> N21 leading-zero 000901 barcode lookup!
+# N21 Librarian login via Teacher ID -> leading-zero 000901 barcode lookup!
 - tapOn:
     id: "staff-tab-more"
 - scrollUntilVisible:

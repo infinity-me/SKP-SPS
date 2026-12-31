@@ -1,6 +1,12 @@
 # SKP School OS 2.0 — Phase 8 Mobile Runbook & Staging Rollout Checklist
 
-**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.6` isolated mobile **`49452c2`/`df7ca18`**; **approved backend SHA remains `3dd42ac37cb6d5da51dede242d697cbcda54d327`**; **hosted staging remains `c925617` / `000029` / Worker `f8670956-cfe4-478b-82d4-f865aee31567`**, `.staging` `v0.1.1` APKs **HELD & UNTOUCHED**)
+**Last Updated:** 2026-12-31 · **Branch:** `phase8/family-staff-mobile` (`v0.1.7` isolated mobile fixes + split genuine `N16` offline recovery Maestro flows; **live hosted staging now at `000030` (`20261231092958`) / exact backend SHA `3dd42ac` / Worker `7498ed98-aee7-4b37-a6af-403504e50114`**, `.staging` `v0.1.1` APKs **HELD** until owner confirms fresh Admin Email + MFA login on `7498ed98`)
+
+> **Phase 8 `v0.1.7` Isolated Candidate (`versionCode: 8`, `buildNumber: "8"`, Refresh-Preserve + Offline Force-Stop Relaunch + Genuine `N16`):**
+> - Fixed `AcademicsTab.tsx` unmount during same-user/same-child background refresh (`hasLearningRef` + `lastCtxKeyRef` + `key={quiz-${currentCtxKey}}`), keeping `FamilyQuizSection` confirmation banner & scroll position intact while still clearing strictly on account/mode/child switch.
+> - Fixed `StaffContext.tsx` offline force-stop relaunch: persists strictly non-secret UI metadata (`skp_stf_cached_caps_v1`, `mfaSatisfied: false`, `mfaLevel: null`) in `SecureStore` so launching offline after OS kill keeps `Local Draft Queue` reachable (`· OFFLINE` header indicator); wiped strictly on `401`/`403` or `signOut()`.
+> - Replaced the restart-only Staff extended flow with 5 split flows (`n16-open.yaml` online draft open → `adb reverse --remove tcp:3000` → `n16-save.yaml` offline `UNSENT` → `n16-recover.yaml` force-stop offline relaunch + resume → restore `tcp:3000` → `n16-sync.yaml` retry + finalise + `DB_STAGE after_n16_sync` → `depts.yaml` `N22`/`N20`/`N21`).
+> - Updated local staging scripts (`build-android-staging.ps1`, `install-android-staging-usb.ps1`) to `v0.1.7`; **do NOT run until owner confirms fresh Admin Email + MFA login on `7498ed98`**.
 
 > **Phase 8 `v0.1.6` Isolated Candidate (`versionCode: 7`, `buildNumber: "7"`, Tab-Bar Clearance + `font_scale` Key-Presence Fix):**
 > - Fixed Staff **`Today`** tab descender clipping at `1.5x` via `useSafeAreaInsets()` + `tabBarStyle: { minHeight: 58 + Math.max(insets.bottom, 6), height: "auto", paddingTop: 6, paddingBottom: Math.max(insets.bottom, 8) }` and `lineHeight: 18` (visually verified on `artifacts/ci-52927961377/screenshots/staff-live-15.png` & `staff-cold-15.png`).

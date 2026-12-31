@@ -1,0 +1,28 @@
+appId: in.skpsps.staff.isolated
+---
+# N16 Step 2 (OFFLINE — adb reverse tcp:3000 removed!):
+# Marks pupil 0 absent offline and saves draft -> asserts UNSENT queued locally in SecureStore.
+- scrollUntilVisible:
+    element:
+      id: "staff-att-0-absent"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-att-0-absent"
+- scrollUntilVisible:
+    element:
+      id: "staff-att-save-draft"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-att-save-draft"
+- extendedWaitUntil:
+    visible: ".*kept safely on device.*|.*UNSENT.*"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Local Draft Queue"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: "staff-draft-resume-0"
+- assertVisible: "UNSENT"

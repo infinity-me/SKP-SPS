@@ -10,7 +10,7 @@ const apiBaseUrl = isIsolated
 const config: ExpoConfig = {
   name: isIsolated ? "SKP Staff (Isolated)" : isStaging ? "SKP Staff (Staging)" : "SKP Staff",
   slug: "skp-staff-mobile",
-  version: "0.1.6",
+  version: "0.1.7",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "light",
@@ -27,7 +27,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    buildNumber: "7",
+    buildNumber: "8",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: "Used only when scanning library barcodes; manual barcode entry is always available.",
@@ -38,7 +38,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: isIsolated ? "in.skpsps.staff.isolated" : isStaging ? "in.skpsps.staff.staging" : "in.skpsps.staff",
-    versionCode: 7,
+    versionCode: 8,
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#102338",

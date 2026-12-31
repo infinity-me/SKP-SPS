@@ -1,6 +1,10 @@
 # Supabase Free-Plan Logical Backup & Recovery Runbook
 
-> **Status (2026-12-30):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan**, which does **not** include managed daily backups or Point-in-Time Recovery (PITR). A restorable backup of the actual hosted project has **not** yet been created or verified. Live student onboarding and live finance remain **ON HOLD** until an owner-held encrypted export and off-project restore drill are completed.
+> **Status (2026-12-31):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan**, which does **not** include managed daily backups or Point-in-Time Recovery (PITR). A restorable backup of the actual hosted project has **not** yet been created or verified.
+>
+> **One-Time Pre-`000030` Staging Waiver (2026-12-31):** Owner explicitly selected **Option B**, waiving the pre-`000030` backup gate **exclusively** for staging project `pbabwsihoffmlujgykdp`, migration `20261231000030_phase8_school_id_login.sql` (applied as `20261231092958`, `sha256: e60b2787a3e9230b10f74abe9b7a9719bd86e1f10a5bb751abc89f4345ff45b8`), Worker `skp-school-os-staging`, and backend SHA `3dd42ac37cb6d5da51dede242d697cbcda54d327` (`students=0`, `storage_objects=0`). Sanitized pre-`000030` inventory: [`phase8-pre-000030-staging-inventory-2026-12-31.md`](phase8-pre-000030-staging-inventory-2026-12-31.md).
+>
+> **Scope Limit:** This waiver does **NOT** apply to production, future migrations (`000031+`), real student onboarding, or live finance. **Encrypted export + isolated restore rehearsal (or upgrading to managed backups/PITR) remain strictly REQUIRED before any real student onboarding or live finance activation.**
 >
 > Reference: [Supabase Database Backups](https://supabase.com/docs/guides/platform/backups)
 

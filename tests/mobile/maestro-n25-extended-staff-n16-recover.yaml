@@ -1,0 +1,25 @@
+appId: in.skpsps.staff.isolated
+---
+# N16 Step 3 (FORCE-STOP + RELAUNCH STILL OFFLINE):
+# Confirms cached offline access + persisted UNSENT draft survive OS process kill and restore marked pupil.
+- stopApp: in.skpsps.staff.isolated
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "staff-tab-work"
+    timeout: 25000
+- tapOn:
+    id: "staff-tab-work"
+- assertVisible: ".*OFFLINE.*"
+- scrollUntilVisible:
+    element:
+      id: "staff-draft-resume-0"
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: "staff-draft-resume-0"
+- extendedWaitUntil:
+    visible: ".*Resumed draft.*"
+    timeout: 15000

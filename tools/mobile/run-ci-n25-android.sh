@@ -6,8 +6,8 @@ export MAESTRO_CLI_NO_ANALYTICS=1
 
 MODE="full"
 EXPLICIT_SERIAL="${ANDROID_SERIAL:-}"
-FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.6.apk"
-STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.6.apk"
+FAMILY_APK="artifacts/android-isolated/skp-family-mobile-isolated-v0.1.7.apk"
+STAFF_APK="artifacts/android-isolated/skp-staff-mobile-isolated-v0.1.7.apk"
 EXPECTED_MANIFEST="artifacts/android-isolated/SHA256SUMS.txt"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c}"
 EXPECTED_VERSION_CODE=""
@@ -204,10 +204,15 @@ fi
 CREATED_PORTS=()
 CHANGED_FS=0
 CLEANED_UP=0
+N16_OFFLINE=0
 
 restore_device() {
   if [ "$CLEANED_UP" -eq 1 ]; then return; fi
   CLEANED_UP=1
+  if [ "$N16_OFFLINE" -eq 1 ]; then
+    adb_t reverse tcp:3000 tcp:3000 >/dev/null 2>&1 || true
+    N16_OFFLINE=0
+  fi
   for P in "${CREATED_PORTS[@]:-}"; do
     [ -n "$P" ] && adb_t reverse --remove "tcp:$P" >/dev/null 2>&1 || true
   done
@@ -290,7 +295,7 @@ for (const key of ["teacher", "guardian", "pupilA"]) {
     process.exit(1);
   }
   const cr = await fetch(`${api}/api/v1/mobile/capabilities`, {
-    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.6" },
+    headers: { Authorization: `Bearer ${tok}`, "x-skp-app-version": "0.1.7" },
   });
   const cj = await cr.json().catch(() => ({}));
   console.log(`PREFLIGHT_OK ${key}: auth=${r.status} entry=${cj.authEntryMode || "-"} caps=${cr.status} role=${cj.selectedRoleCode || "-"} mfa=${cj.mfa?.currentLevel || "-"}`);
@@ -430,6 +435,14 @@ verify_db_stage() {
       // Confirm independent revocation denies guardian access while leaving Sibling B unaffected if intact
       const links = must(await admin.from("guardian_student_links").select("id, student_id, revoked_at").eq("school_id", fix.schoolId).eq("student_id", fix.studentAId), "revLinks");
       console.log(`DB_STAGE after_guardian_revoke: revokedCount=${links.filter((l) => l.revoked_at).length}`);
+    } else if (stage === "after_n16_sync") {
+      const attB = must(await admin.from("attendance_sessions").select("id, state, version").eq("school_id", fix.schoolId).eq("section_id", fix.sectionBId).eq("state", "finalised"), "attB");
+      assert.equal(attB.length, 1, "Expected exactly 1 finalised Section B session after N16 sync");
+      const entries = must(await admin.from("attendance_entries").select("status, enrolments!inner(student_id)").eq("school_id", fix.schoolId).eq("session_id", attB[0].id), "attBEntries");
+      const byStudent = new Map(entries.map((e) => [e.enrolments.student_id, e.status]));
+      console.log(`DB_STAGE after_n16_sync: finalised=${attB.length} v=${attB[0]?.version} stuB=${byStudent.get(fix.studentBId)} stuExp=${byStudent.get(fix.expiredStudentId)}`);
+      assert.equal(byStudent.get(fix.studentBId), "absent");
+      assert.equal(byStudent.get(fix.expiredStudentId), "present");
     }
   ' "$STAGE"
 }
@@ -581,17 +594,61 @@ if [ "$OVERALL_RC" -eq 0 ] && [ -f "tools/mobile/seed-isolated-extended.mjs" ]; 
   fi
 
   if [ "$OVERALL_RC" -eq 0 ]; then
+    echo "=== N16 Step 1 (ONLINE): Open Section B draft online ==="
+    if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-open.yaml; then
+      echo "MAESTRO_EXT_N16_OPEN=PASS"
+      echo "=== N16 Step 2 (OFFLINE): Remove tcp:3000 reverse tunnel & save UNSENT draft ==="
+      adb_t reverse --remove tcp:3000 >/dev/null 2>&1 || true
+      N16_OFFLINE=1
+      if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-save.yaml; then
+        echo "MAESTRO_EXT_N16_SAVE_OFFLINE=PASS"
+        echo "=== N16 Step 3 (OFFLINE FORCE-STOP): Kill & relaunch offline, resume UNSENT draft ==="
+        if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-recover.yaml; then
+          echo "MAESTRO_EXT_N16_RECOVER_OFFLINE=PASS"
+        else
+          echo "MAESTRO_EXT_N16_RECOVER_OFFLINE=FAIL"
+          OVERALL_RC=1
+          dump_diag "ext-n16-recover"
+        fi
+      else
+        echo "MAESTRO_EXT_N16_SAVE_OFFLINE=FAIL"
+        OVERALL_RC=1
+        dump_diag "ext-n16-save"
+      fi
+      echo "=== N16 Restore tcp:3000 reverse tunnel ==="
+      adb_t reverse tcp:3000 tcp:3000 >/dev/null
+      N16_OFFLINE=0
+      if [ "$OVERALL_RC" -eq 0 ]; then
+        echo "=== N16 Step 4 (RECONNECTED): Retry queued draft, sync & finalise Section B ==="
+        if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-sync.yaml; then
+          echo "MAESTRO_EXT_N16_SYNC=PASS"
+          verify_db_stage after_n16_sync || OVERALL_RC=1
+        else
+          echo "MAESTRO_EXT_N16_SYNC=FAIL"
+          OVERALL_RC=1
+          dump_diag "ext-n16-sync"
+        fi
+      fi
+    else
+      echo "MAESTRO_EXT_N16_OPEN=FAIL"
+      OVERALL_RC=1
+      dump_diag "ext-n16-open"
+    fi
+  fi
+
+  if [ "$OVERALL_RC" -eq 0 ]; then
+    echo "=== Extended Staff Dept Checks (N22 devices, N20 driver GPS-off/409, N21 library 000901) ==="
     if maestro --device "$TARGET_SERIAL" test \
       -e DRIVER_ID="$DRIVER_ID" \
       -e DRIVER_PASSWORD="$DRIVER_PASSWORD" \
       -e LIBRARIAN_ID="$LIBRARIAN_ID" \
       -e LIBRARIAN_PASSWORD="$LIBRARIAN_PASSWORD" \
-      tests/mobile/maestro-n25-extended-staff.yaml; then
-      echo "MAESTRO_EXT_STAFF=PASS"
+      tests/mobile/maestro-n25-extended-staff-depts.yaml; then
+      echo "MAESTRO_EXT_STAFF_DEPTS=PASS"
     else
-      echo "MAESTRO_EXT_STAFF=FAIL"
+      echo "MAESTRO_EXT_STAFF_DEPTS=FAIL"
       OVERALL_RC=1
-      dump_diag "ext-staff"
+      dump_diag "ext-staff-depts"
     fi
   fi
   rm -f /tmp/skp-ext-fixture.json

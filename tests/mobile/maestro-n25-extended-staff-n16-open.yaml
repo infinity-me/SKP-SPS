@@ -1,0 +1,40 @@
+appId: in.skpsps.staff.isolated
+---
+# N16 Step 1 (ONLINE): Open Section B and save one initial draft online so sessionId/rosterRevision are cached on screen before going offline.
+- launchApp:
+    appId: in.skpsps.staff.isolated
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "staff-tab-work"
+    timeout: 25000
+- tapOn:
+    id: "staff-tab-work"
+- extendedWaitUntil:
+    visible:
+      id: "staff-sec-chip-1"
+    timeout: 20000
+- tapOn:
+    id: "staff-sec-chip-1"
+- extendedWaitUntil:
+    visible:
+      id: "staff-att-0-present"
+    timeout: 20000
+- tapOn:
+    id: "staff-att-0-present"
+- scrollUntilVisible:
+    element:
+      id: "staff-att-save-draft"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "staff-att-save-draft"
+- extendedWaitUntil:
+    visible: ".*Draft attendance saved safely to server.*"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: "staff-att-meta"
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*DRAFT \\(v[0-9]+\\).*"
