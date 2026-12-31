@@ -71,6 +71,16 @@ foreach ($app in @("family-mobile", "staff-mobile")) {
   if (Select-String -Path $manifest -Pattern 'usesCleartextTraffic="true"' -Quiet) {
     Pop-Location; throw "SECURITY_ABORT: cleartext traffic must be disabled on staging in $manifest"
   }
+  # On Windows monorepos (incl. paths with spaces), RN BundleHermesCTask shortens --entry-file to
+  # `index.js` relative to apps/$app while ExpoMetroConfig sets unstable_serverRoot to the workspace root.
+  # Pass the workspace-relative entry explicitly via extraPackagerArgs (arg keeps the last --entry-file).
+  $appGradle = Join-Path $appDir "android\app\build.gradle"
+  if (-not (Test-Path $appGradle)) { Pop-Location; throw "ABORT: Missing generated build.gradle at $appGradle" }
+  $gradleRaw = Get-Content -Raw $appGradle
+  if ($gradleRaw -notmatch '// extraPackagerArgs = \[\]') {
+    Pop-Location; throw "ABORT: Expected '// extraPackagerArgs = []' placeholder not found in $appGradle"
+  }
+  Set-Content -NoNewline -Path $appGradle -Value $gradleRaw.Replace('// extraPackagerArgs = []', "extraPackagerArgs = [`"--entry-file`", `"apps/$app/index.js`"]")
   Push-Location (Join-Path $appDir "android")
   .\gradlew.bat assembleRelease --no-daemon
   if ($LASTEXITCODE -ne 0) { Pop-Location; Pop-Location; exit $LASTEXITCODE }

@@ -4,7 +4,7 @@ appId: in.skpsps.staff.isolated
 - tapOn:
     id: "staff-tab-more"
 - scrollUntilVisible:
-    element: "Push delivery is disabled."
+    element: ".*Push delivery is disabled.*"
     direction: DOWN
     timeout: 15000
 - scrollUntilVisible:
