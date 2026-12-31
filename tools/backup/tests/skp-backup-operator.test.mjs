@@ -74,3 +74,10 @@ test("refuses OutputDir inside Git repository or OneDrive", () => {
   assert.notEqual(r2.status, 0);
   assert.match(r2.stdout + r2.stderr, /OneDrive/);
 });
+
+test("cross-platform safety: pgCommon array typing and no literal-backslash Join-Path literals", () => {
+  const src = fs.readFileSync(SCRIPT, "utf8");
+  assert.match(src, /\[string\[\]\]\$pgCommon\s*=\s*@\(Build-PgArgs/);
+  assert.doesNotMatch(src, /Join-Path[^\r\n]*"[^"\r\n]*\\[^"\r\n]*"/);
+  assert.doesNotMatch(src, /@pgCommon\b/);
+});

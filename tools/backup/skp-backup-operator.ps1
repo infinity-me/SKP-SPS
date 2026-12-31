@@ -61,7 +61,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot ".." "..")).Path
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Find-Gpg {
@@ -210,15 +210,16 @@ function Get-AllBucketObjectsPaginated {
     }
     $items = @($resp)
     foreach ($it in $items) {
-      if ($null -eq $it.id) {
+      if (-not $it.PSObject.Properties['id'] -or $null -eq $it.id) {
         # Folder prefix entry — recurse so nested paths are completely captured!
         $subPrefix = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
         $sub = Get-AllBucketObjectsPaginated -BaseUrl $BaseUrl -ApiKey $ApiKey -BucketName $BucketName -PageSize $PageSize -Prefix $subPrefix
-        $collected += $sub.Objects
+        $collected += @($sub.Objects)
         $pages += $sub.Pages
       } else {
         $objPath = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
-        $collected += [PSCustomObject]@{ Name = $objPath; Size = [long]($it.metadata.size) }
+        $sz = if ($it.PSObject.Properties['metadata'] -and $it.metadata -and $it.metadata.PSObject.Properties['size']) { [long]$it.metadata.size } else { 0L }
+        $collected += [PSCustomObject]@{ Name = $objPath; Size = $sz }
       }
     }
     if ($items.Count -lt $PageSize) { break }
@@ -283,13 +284,13 @@ if ($Mode -eq "SyntheticCapture") {
   $bundleDir = Join-Path $tempRoot "bundle"
   $restoreDir = Join-Path $tempRoot "decrypted"
   $encDir = Join-Path $tempRoot "enc"
-  New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage\receipts"), $restoreDir, $encDir | Out-Null
+  New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage" "receipts"), $restoreDir, $encDir | Out-Null
   try {
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "app.dump"), "SYNTHETIC_CUSTOM_DUMP_FORMAT_UNIT_TEST_ONLY`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "restore.list"), "101; 1259 1001 TABLE public login_identifiers postgres`n202; 0 0 ACL public TABLE login_identifiers service_role`n", $Utf8NoBom)
     $listedComplete = -not $SimulateFailedStorageListing
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = $listedComplete; buckets = @(@{ name = "public-media"; public = $true; objectCount = 0; pages = 1 }, @{ name = "receipts"; public = $false; objectCount = 1; pages = 1 }) } | ConvertTo-Json -Depth 4), $Utf8NoBom)
-    $sampleObj = Join-Path $bundleDir "storage\receipts\synthetic-0001.pdf"
+    $sampleObj = Join-Path $bundleDir "storage" "receipts" "synthetic-0001.pdf"
     [System.IO.File]::WriteAllText($sampleObj, "%PDF-1.4`n% synthetic recovery check`n%%EOF`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), "$(Get-Sha256Hex $sampleObj)  receipts/synthetic-0001.pdf`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ latest = "20261231092958"; count = 42; synthetic = $true } | ConvertTo-Json), $Utf8NoBom)
@@ -383,16 +384,20 @@ if ($Mode -eq "CaptureBundle") {
   $finalGpg = Join-Path $safeOut "$BundleName.tar.gz.gpg"
 
   try {
-    $pgCommon = Build-PgArgs -DbHost $SourceDbHost -DbPort $SourceDbPort -DbName $SourceDbName -DbUser $SourceDbUser -ServiceFile $PgServiceFile -ServiceName $PgServiceName
+    # Wrap in @(...) so PowerShell never unwraps a 1-element array into a string splatted char-by-char!
+    [string[]]$pgCommon = @(Build-PgArgs -DbHost $SourceDbHost -DbPort $SourceDbPort -DbName $SourceDbName -DbUser $SourceDbUser -ServiceFile $PgServiceFile -ServiceName $PgServiceName)
     # Confirm connected database identity & migration head before dumping (fail closed on unexpected DB!).
     $idSql = "SELECT current_database() || '|' || COALESCE((SELECT count(*) FROM public.schools),0) || '|' || COALESCE((SELECT count(*) FROM public.roles),0) || '|' || CASE WHEN to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN (SELECT count(*)::text || '|' || COALESCE(max(version),'none') FROM supabase_migrations.schema_migrations) ELSE '0|absent' END;"
-    $idRaw = (@(& $pgTools["psql"].Path @pgCommon "-t" "-A" "-v" "ON_ERROR_STOP=1" "-c" $idSql 2>&1))
+    $idArgs = @($pgCommon) + @("-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", $idSql)
+    $idRaw = @(& $pgTools["psql"].Path @idArgs 2>&1)
     $idRc = $LASTEXITCODE
     if ($idRc -ne 0) {
       $safeErr = ((@($idRaw) -join " ") -replace 'password[^ ]*', 'password=***').Substring(0, [Math]::Min(240, (@($idRaw) -join " ").Length))
       throw "CAPTURE_FAIL: Source DB identity check failed (exit $idRc): $safeErr"
     }
-    $parts = ((@($idRaw) -join "").Trim()) -split '\|'
+    $idLine = [string](@($idRaw) | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -match '^[^|]+\|\d+\|\d+\|\d+\|' } | Select-Object -Last 1)
+    if (-not $idLine) { throw "CAPTURE_FAIL: Unexpected source DB identity response." }
+    $parts = $idLine -split '\|'
     if ($parts.Length -lt 5) { throw "CAPTURE_FAIL: Unexpected source DB identity response." }
     $schoolCount = [int]$parts[1]
     $roleCount = [int]$parts[2]
@@ -443,9 +448,9 @@ if ($Mode -eq "CaptureBundle") {
       foreach ($b in $buckets) {
         $listed = Get-AllBucketObjectsPaginated -BaseUrl $SourceStorageUrl -ApiKey $stKey -BucketName $b.name -PageSize $StoragePageSize
         $totalPages += $listed.Pages
-        $bucketDir = Join-Path $bundleDir ("storage\" + $b.name)
+        $bucketDir = Join-Path $bundleDir "storage" $b.name
         New-Item -ItemType Directory -Force $bucketDir | Out-Null
-        foreach ($obj in $listed.Objects) {
+        foreach ($obj in @($listed.Objects)) {
           $dlPath = Join-Path $bucketDir ($obj.Name.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
           New-Item -ItemType Directory -Force (Split-Path -Parent $dlPath) | Out-Null
           Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$($b.name)/$($obj.Name)" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
@@ -549,7 +554,7 @@ if ($Mode -eq "IsolatedRestore") {
     & $pgTools["pg_restore"].Path --no-password --dbname=$TargetDbName --no-owner --exit-on-error "--use-list=$rlFile" $dpFile
     if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: pg_restore exited with code $LASTEXITCODE." }
 
-    $auditSql = Join-Path $RepoRoot "tools\backup\skp-effective-grants-check.sql"
+    $auditSql = Join-Path $RepoRoot "tools" "backup" "skp-effective-grants-check.sql"
     & $pgTools["psql"].Path --no-password -v ON_ERROR_STOP=1 -f $auditSql
     if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: Effective grants audit failed!" }
 

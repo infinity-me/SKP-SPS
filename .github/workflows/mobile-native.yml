@@ -195,7 +195,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           disable-linux-hw-accel: auto
-          script: bash tools/mobile/run-ci-n25-android.sh
+          script: bash tools/mobile/run-ci-n25-android.sh --fixture=/tmp/skp-n25-fixture.json
       - name: Upload isolated v0.1.11 Android APKs & sanitized screenshots
         if: always()
         uses: actions/upload-artifact@v4
