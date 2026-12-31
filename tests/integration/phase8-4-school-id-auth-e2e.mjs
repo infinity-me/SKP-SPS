@@ -92,7 +92,7 @@ async function mkUser(schoolId, roleCodes, displayName, opts = {}) {
   return { userId: u.user.id, profileId: prof.id, email, password, totpSecret };
 }
 
-async function addId(schoolId, profileId, category, identifier, srcKind, hasPersonalEmail = false) {
+async function addId(schoolId, profileId, category, identifier, srcKind, hasPersonalEmail = false, sourceRecordId = null) {
   const { data, error } = await admin
     .from("login_identifiers")
     .insert({
@@ -102,6 +102,7 @@ async function addId(schoolId, profileId, category, identifier, srcKind, hasPers
       identifier_raw: identifier,
       identifier_norm: identifier.trim().toUpperCase(),
       source_kind: srcKind,
+      source_record_id: sourceRecordId,
       has_personal_email: hasPersonalEmail,
       status: "active",
     })
@@ -130,8 +131,8 @@ const othTch = `OT-${tag}`;
 
 const adminUser = await mkUser(schoolId, ["admin"], "P84 Admin", { enrollMfa: true });
 const stuUser = await mkUser(schoolId, ["student"], "P84 Student Zeroes", { internalEmail: `student-${tag.toLowerCase()}.noemail@internal.skpsps.local` });
-await addId(schoolId, stuUser.profileId, "student", stuReg, "student_admission_no", false);
 const { data: stuRow } = await admin.from("students").insert({ school_id: schoolId, profile_id: stuUser.profileId, admission_no: stuReg, full_name: "P84 Student Zeroes", status: "active" }).select("id").single();
+await addId(schoolId, stuUser.profileId, "student", stuReg, "student_admission_no", false, stuRow.id);
 
 const tchUser = await mkUser(schoolId, ["teacher"], "P84 Teacher", { enrollMfa: false });
 await addId(schoolId, tchUser.profileId, "staff", tchId, "employee_no", false);
@@ -144,9 +145,9 @@ const libUser = await mkUser(schoolId, ["librarian"], "P84 Non-Teaching Libraria
 await addId(schoolId, libUser.profileId, "staff", libId, "employee_no", false);
 
 const multiUser = await mkUser(schoolId, ["student", "guardian", "teacher"], "P84 Multi Role");
-await addId(schoolId, multiUser.profileId, "student", multiReg, "student_admission_no", true);
-await addId(schoolId, multiUser.profileId, "staff", multiTch, "employee_no", true);
 const { data: multiOwnStu } = await admin.from("students").insert({ school_id: schoolId, profile_id: multiUser.profileId, admission_no: multiReg, full_name: "P84 Multi Student", status: "active" }).select("id").single();
+await addId(schoolId, multiUser.profileId, "student", multiReg, "student_admission_no", true, multiOwnStu.id);
+await addId(schoolId, multiUser.profileId, "staff", multiTch, "employee_no", true);
 const { data: linkedKid } = await admin.from("students").insert({ school_id: schoolId, admission_no: `KID-${tag}`, full_name: "P84 Linked Child", status: "active" }).select("id").single();
 const { data: gRow } = await admin.from("guardians").insert({ school_id: schoolId, profile_id: multiUser.profileId, full_name: "P84 Multi Guardian", verification_status: "verified" }).select("id").single();
 assert.ifError((await admin.from("guardian_student_links").insert({ school_id: schoolId, guardian_id: gRow.id, student_id: linkedKid.id, relationship: "father", scopes: ["academic", "finance", "certificates"], starts_at: "2026-01-01" })).error);
