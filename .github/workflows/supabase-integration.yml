@@ -339,18 +339,8 @@ jobs:
           [storage]
           enabled = true
           file_size_limit = "10MiB"
-          [studio]
-          enabled = false
-          [inbucket]
-          enabled = false
-          [analytics]
-          enabled = false
-          [edge_runtime]
-          enabled = false
-          [realtime]
-          enabled = false
           EOF
-          supabase --workdir /tmp/skp-restore-dest start -x studio,imgproxy,vector,logflare,realtime,inbucket,edge-runtime
+          supabase --workdir /tmp/skp-restore-dest start -x studio,imgproxy,vector,logflare,realtime,mailpit,edge-runtime
           supabase --workdir /tmp/skp-restore-dest status -o env > /tmp/dest-sb.env
           DEST_API_URL=$(grep '^API_URL=' /tmp/dest-sb.env | cut -d= -f2- | tr -d '"')
           DEST_DB_URL=$(grep '^DB_URL=' /tmp/dest-sb.env | cut -d= -f2- | tr -d '"')
