@@ -1,5 +1,7 @@
 # Migration, Cutover & Retirement Checklist
 
+> **Single Current Status Block:** See [`docs/plan/status.md`](status.md) for current staging version (`8aec5d9e`, Gate C closed, owner `4/4 PASS`), phone versions (`.isolated` `v0.1.11` / `.staging` `v0.1.10`), and CI status. Historical dated lines below are preserved for audit provenance.
+>
 > **Hard Safety Boundary:** Do NOT modify live Render, Neon, existing Vercel production (`skp-sps` serving `skpsps.in`), Cloudflare DNS records, live email lists, or live VIDYAOne records without explicit **owner approval** in writing.
 
 ## Current Legacy Infrastructure to Retire (Only After P9 Sign-Off)
@@ -16,7 +18,8 @@
 ## Pre-Cutover Checklist (P9 Gate)
 
 - [ ] **Owner approvals recorded:** official school address/phone/affiliation, principal name, bank receiving account & maker-checker approvers, chart of accounts, receipt series, grading/attendance policies, privacy/retention schedule.
-- [ ] **Credentials rotated (URGENT — 2026-12-28):** Rotate `SUPABASE_SECRET_KEY` on `pbabwsihoffmlujgykdp` immediately (it was stored as `plain_text` in Cloudflare dashboard version `bdb4e40d` and appeared in CLI diff stdout; removed from active version `358c2609`), re-add the new key ONLY as an encrypted Worker Secret (`npx cf workers secrets put SUPABASE_SECRET_KEY --worker skp-school-os-staging`), and rotate legacy `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_CLIENT_SECRET`, and any former `GROQ_API_KEY` / `GEMINI_API_KEY`.
+- [x] **Cloudflare `SUPABASE_SECRET_KEY` rotated (completed 2026-12-29):** Owner deleted the old exposed key and installed the replacement as encrypted `secret_text`; verified `5/5` live (`requestId`: `6bf0ec23-bda1-4b86-b456-25160a1cd558` and Gate C `8aec5d9e` owner `4/4 PASS`).
+- [ ] **Legacy local credentials retired/rotated:** Rotate/revoke unused legacy keys listed in [`free-plan-backup-and-recovery.md §5`](../operations/free-plan-backup-and-recovery.md) (`NEXTAUTH_SECRET`, `GOOGLE_CLIENT_SECRET`, `GROQ_API_KEY`, legacy `backend/.env*` `JWT_SECRET` / `GMAIL_APP_PASSWORD`) before Phase 9 cutover.
 - [x] **Supabase `skpsps` (`pbabwsihoffmlujgykdp`, `eu-west-1`) Phase 4 schema migrated & verified (2026-12-28):** `20` migration entries (`000001`–`000018`, latest `20261228171058` `phase4_finance_rls_and_ops_rpcs`); **`97/97`** public tables RLS ON (`0` off), `0` `anon` privileges & `0` `authenticated` write grants on 29 finance tables, `8/8` `public.finance_*` RPCs executable by `authenticated` only, **`0` `unindexed_foreign_keys`**. Zero student/financial rows.
 - [x] **Institution bootstrap approved & applied (2026-12-21 — Gate G5 `PASS`):** Exact `223` records committed to `skpsps` (`school_settings_public.status = 'draft'`, `0` students/invoices/payments).
 - [x] **First administrator linked (2026-12-21 — Gate G7 `PASS`; private TOTP MFA pending):** Owner-confirmed Auth user `d58c46a9-3ca2-4010-93f6-52efca837f9f` (`Maurya Aman Satyendra`) linked to `profiles.id` `a4e8304f-d8ec-4031-80c1-cac7258d245c` with active `admin` membership (`e41f2110-4576-4aca-a481-1d563c76a5c0`, `22` perms), first-admin lock active, audit event `bootstrap.first_admin_provisioned` logged. Owner must confirm `/auth/callback` Redirect URL, sign in at `/login`, enroll TOTP at `/auth/mfa`, and walk through `/admin/*` & `/staff/registry/*`.
@@ -63,6 +66,19 @@ Cross-referenced against `docs/plan/00-MASTER-PROMPT.md` through `21-SUPER-ADMIN
 Keep these two launch decisions strictly separate — never enable sensitive operations just because the informational site is ready.
 
 ### Track 1: Public Informational Website (`skpsps.in` — Read-Only, No Login/Payments Required)
+
+Confirmed address: **Vill. Manihari, Deoria Road, Salempur, Dist. Deoria, Uttar Pradesh 274509, India.**
+
+| Item | Proposed / Found Values | Repo Source | Discrepancy / Action |
+| :--- | :--- | :--- | :--- |
+| **Official Phone** | *(Unconfirmed — leave unpublished until supplied)* | `status.md` §"Decisions" #1 | Owner must confirm official school office phone |
+| **Official Email** | *(Unconfirmed — leave unpublished until supplied)* | `status.md` §"Decisions" #1 | Owner must confirm official email (Google Workspace MX intact) |
+| **Principal Name** | `Mrs. Shobha Sharma` vs `Dr. Rajendra Prasad Maurya` vs `Dr. Ravi Kumar` | `data-map.md` L130, `status.md` L61 | **Conflict — NOT guessed.** Keep unpublished until owner confirms |
+| **CBSE Affiliation No.** | `2131950` vs `1031234` vs `2260123` | `data-map.md` L131, `status.md` L60 | **Conflict — NOT guessed.** Keep unpublished until owner confirms |
+| **UDISE Code** | *(Not confirmed in repo)* | `status.md` §"Decisions" #1 | Owner must supply verified UDISE code |
+| **Mandatory Disclosures** | *(PDFs/docs unconfirmed)* | `frontend/src/app/(public)/disclosures` | Publish only owner-approved current PDFs |
+| **Campus / Pupil Photos** | *(Consent required before publishing)* | `status.md` §"Decisions" #9 | Written parent/guardian consent required for any pupil photo |
+
 - [ ] **School phone & email confirmed** (replace any unconfirmed placeholder/legacy values in CMS).
 - [ ] **Principal name confirmed** (resolve legacy conflict before publishing leadership page).
 - [ ] **CBSE affiliation / UDISE code confirmed** (resolve `2131950` / `1031234` / `2260123` conflict).

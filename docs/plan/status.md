@@ -1,7 +1,7 @@
 # SKP School OS 2.0 — Implementation Status
 
-**Baseline Commit:** `67681a9e7587f637471e8567d893f751a06cc721` (branch `main`, untouched) · **Phase 7 Closeout:** `phase7/acceptance-closeout` `fc45a47e1b0e2d7733f3a1b55b644f9c89920cfc` · **Phase 8 Branch:** **`phase8/family-staff-mobile`** (Gate C + `v0.1.11` isolated CI triple-green **`32d54c6`** / **`9fb7906`**; `iQOO I2011` preserved at **`v0.1.10` / `vc=11`**; live staging **`3dd42ac37cb6d5da51dede242d697cbcda54d327`** / **`000030` (`20261231092958`)** / Worker **`7498ed98-aee7-4b37-a6af-403504e50114`**)
-**Last Updated:** 2026-12-31 (**Gate C `8aec5d9e` LIVE & OWNER `4/4 PASS` (`225/225` remote `PASS`) · Triple-Green CI `5efda80`/`814b0b8` (`53003039659`, `53003039466` incl. real PG17 `T15-PS` `CaptureBundle`+`IsolatedRestore`, `52998294928` `14/14` Maestro) · `iQOO I2011` `.isolated` `v0.1.11` (`vc=12`) installed / `.staging` `v0.1.10` (`vc=11`) preserved**) — Hosted `pbabwsihoffmlujgykdp` untouched at `20261231092958` (`42` entries, `208/208` RLS ON, `students=0`, `auth_users=1`, `verified_mfa_factors=1`; **one-time Option B waiver EXPIRED**). **STOP before Phase 9.**
+**Baseline Commit:** `67681a9e7587f637471e8567d893f751a06cc721` (branch `main`, untouched) · **Phase 7 Closeout:** `phase7/acceptance-closeout` `fc45a47e1b0e2d7733f3a1b55b644f9c89920cfc` · **Phase 8 Branch:** **`phase8/family-staff-mobile`** (Single Current Status Block — all other guides link here)
+**Last Updated:** 2026-12-31 (**Gate C `8aec5d9e` LIVE & OWNER `4/4 PASS` from `32d54c6`, `225/225` remote `PASS`; `7498ed98` historical rollback · `iQOO I2011` `.isolated` `v0.1.11` (`vc=12`) installed, `.staging` `v0.1.10` (`vc=11`) preserved · Latest verified CI prior to this pass: `53003039659` & `53003039466` on `5efda80`, `52998294928` on `814b0b8`, APK artifact `52978380051`**) — Hosted `pbabwsihoffmlujgykdp` untouched at `000030` (`20261231092958`, `42` entries, `208/208` RLS ON, `students=0`, `storage_objects=0`, `auth_users=1`, `verified_mfa_factors=1`; **one-time Option B waiver EXPIRED**). **STOP before Phase 9.**
 **Status Vocabulary:** `IMPLEMENTED` · `UNIT TESTED` · `INTEGRATION TESTED` · `LOCALLY VERIFIED` · `REMOTELY DEPLOYED` · `REMOTELY VERIFIED` · `PENDING OWNER ACTION` · `BLOCKED` · `PRODUCTION ACCEPTED`
 
 > **Environment Note (2026-12-20):**
@@ -70,9 +70,23 @@ Do not guess or hardcode answers to any of these items:
 8. **External Delivery Transport Approval:** School-domain SMTP, Supabase Auth SMTP, optional official WhatsApp Business Platform number.
 9. **Approved Public Assets & Photo Consent** (campus images and topper photos).
 
-## Next Recommended Task ID
+## Next Recommended Task ID & Execution Ownership
 
-- **Phase 8 Engineering Complete (`32d54c6` / `9fb7906` triple-green; `iQOO I2011` preserved at `v0.1.10` / `vc=11`) — Consolidated 5-Decision Packet Ready, STOP Before Phase 9:** (1) Approve/defer Gate C Worker `32d54c6` ([`phase8-login-ids-worker-proposal.md`](../operations/phase8-login-ids-worker-proposal.md)); (2) Approve/defer optional `v0.1.11` (`vc=12`) phone promotion + human picker (`N08b–f`) & TalkBack audio (`N23c`); (3) Complete human HR/Transport sign-off ([`phase8-hr-transport-acceptance.md`](../operations/phase8-hr-transport-acceptance.md), blank/unsigned); (4) Capture & restore-test real Free-plan hosted backup of `pbabwsihoffmlujgykdp` (or upgrade backup plan) and clean up legacy keys (`free-plan-backup-and-recovery.md` §5); (5) Confirm final school identity fields before Phase 9 cutover.
+**Single source of truth for Phase 8 closeout (cloud-first — no software installs required on the owner's laptop):**
+
+| Remaining Workstream | Category | Where It Runs / Depends On | Status |
+| :--- | :---: | :--- | :--- |
+| Recovery operator hardening (independent Storage dest, partial vs empty, provenance binding, identity continuity) | **Automated (CI)** | GitHub Actions `Isolated Supabase Integration Tests` | Updating in this pass |
+| HR/Transport `HR-1..HR-5` & `TR-1..TR-6` office UI Playwright review + redacted packet | **Automated (CI)** | GitHub Actions `Isolated Supabase Integration Tests` (private 7-day artifact) | Updating in this pass |
+| Mobile emulator gaps (`N08b–f`, 2-page Hindi `N10b–c`, `N12`/`N14`, `N17–N19`, `N23`) | **Automated (CI)** | GitHub Actions `Mobile Native` API 34 emulator | Updating in this pass |
+| Read-only informational website preview & responsive/a11y check | **Automated (CI)** | GitHub Actions `Isolated Supabase Integration Tests` (opt-in flag OFF on staging/prod) | Updating in this pass |
+| Signed `HR-1..HR-5` / `TR-1..TR-6` acceptance ([`phase8-hr-transport-acceptance.md`](../operations/phase8-hr-transport-acceptance.md)) | **Human** | Trusted operator workstation OR approved private interactive session | Blank / unsigned |
+| TalkBack spoken listening (`N23c`) + physical signed-in `N25` (`iQOO I2011`) | **Human** | Login-screen TalkBack runnable **now** on installed builds; signed-in flows need a loopback host session | Open (no APK reinstall needed) |
+| Actual hosted `pbabwsihoffmlujgykdp` encrypted export + independent restore (or backup-enabled plan) | **Owner-Controlled** | Private encrypted workstation w/ PG17 client + separate empty PG17/Storage target (never in CI) | **`NOT RUN`** (Option B waiver expired) |
+| School identity decisions, legacy key retirement & deferred `000031` authorization | **Owner-Controlled** | [`cutover.md`](cutover.md) & [`free-plan-backup-and-recovery.md`](../operations/free-plan-backup-and-recovery.md) §5 | Open — **STOP before Phase 9** |
+
+- **Gate C (`8aec5d9e`) is closed:** `225/225` remote checks + owner `4/4 PASS` recorded. Do **not** redeploy, roll back, or re-test Gate C.
+- **Phone install is complete:** `iQOO I2011` has `.isolated` `v0.1.11` (`vc=12`) and `.staging` `v0.1.10` (`vc=11`). Do **not** reinstall APKs or run ADB against the owner's phone outside a separately authorized session.
 
 ## Related Living Inventory Docs
 

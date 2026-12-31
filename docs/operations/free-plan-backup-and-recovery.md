@@ -1,6 +1,8 @@
 # Supabase Free-Plan Logical Backup, Effective Grants & Recovery Runbook
 
-> **Status (2026-12-31):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan** (no managed daily backups or PITR). A verified backup of the **actual hosted project** has **NOT** yet been captured or restored.
+> **Current Status:** See [`docs/plan/status.md`](../plan/status.md). Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan** (no managed daily backups or PITR). A verified backup of the **actual hosted project** has **NOT** yet been captured or restored.
+>
+> **Cloud-First Rule:** Do **not** run actual hosted exports in GitHub Actions or install PG17 on the owner's laptop just for automated tests — disposable CI validates the operator script against **separate** empty PG17 + Storage stacks, while an actual hosted export stays strictly **owner-controlled** on a private encrypted workstation.
 >
 > **One-Time Pre-`000030` Staging Waiver (EXPIRED):** Owner selected **Option B** exclusively for `pbabwsihoffmlujgykdp` migration `000030` (`20261231092958`, Worker `7498ed98`, SHA `3dd42ac`, `students=0`, `storage_objects=0`). **It cannot cover `000031+`, real student onboarding, live finance, or production.**
 >
@@ -35,9 +37,13 @@ Choose **one** clean path — never load full schema DDL twice and never blindly
 >
 > **Important:** Do **NOT** use an inline `postgresql://postgres:<ref>.supabase.co:5432/...` URI — copy the **exact** direct or session-pooler host, port, database, and user from the **Supabase Dashboard → Connect** panel privately into separate libpq environment variables or a protected `pg_service.conf` file with `sslmode=require` (see [PostgreSQL 17 connection parameters](https://www.postgresql.org/docs/17/libpq-connect.html)).
 
-**Tool availability on Windows host (checked 2026-12-31):**
-- Installed: `gpg` (`C:\Program Files\Git\usr\bin\gpg.exe`), `openssl`, `node`, `npm`, `pwsh` (`7.6.11`), `bash`, `adb`.
-- Missing: `docker`, `supabase`, `psql`, `pg_dump`, `pg_restore`, `maestro` (install PostgreSQL **17** client tools + Docker Desktop + Supabase CLI before running a hosted capture or local restore).
+**Provenance & Partial vs Full Guards (`skp-backup-operator.ps1`):**
+- `-SourceMode HostedReadOnly` parses `-PgServiceFile` / `-PgServiceName` (`sslmode=require|verify-ca|verify-full` required; passwords never copied) and binds `-ExpectedProjectRef` strictly to BOTH the effective DB host/user (`db.<ref>.supabase.co` or `*.pooler.supabase.com` w/ `.<ref>` user suffix) AND `-SourceStorageUrl` (`https://<ref>.supabase.co`). Mismatches fail before connecting.
+- Full captures require `-SourceStorageUrl` + `-SourceStorageKeyEnvVar` (`archiveKind: "full"`, `listedComplete: true`, `storageComplete: true` with per-object byte sizes and SHA-256). `-DbOnlyPartial` produces `archiveKind: "db_only_partial"` which **refuses** full `VerifyArchive` / `IsolatedRestore` passes.
+- Full `IsolatedRestore` refuses matching source Storage origins (`SAME_STORAGE_ORIGIN_REFUSED`), refuses non-empty target DBs or populated Storage buckets (`NON_EMPTY_TARGET_REFUSED` / `NON_EMPTY_STORAGE_REFUSED`), omits `x-upsert`, recreates bucket privacy flags (including empty buckets), downloads every restored byte back to verify size + SHA-256, and verifies private buckets deny anonymous reads (`!= 200`).
+- **Managed dependencies NOT recreated by any logical archive:** `auth.users` passwords & TOTP MFA factors (users must reset passwords / re-enrol MFA and relink `profiles.auth_user_id`), `storage.objects` RLS policies (replay reviewed migrations), extensions / `supabase_migrations` history, and Cloudflare Worker env/secrets.
+
+**Tool availability (not required for CI):** Windows host lacks `docker`, `supabase`, `psql`, `pg_dump`, `pg_restore`, `maestro` — only needed on the private workstation where an owner-controlled hosted export/restore is executed.
 
 **Tested operator utility:** [`tools/backup/skp-backup-operator.ps1`](../../tools/backup/skp-backup-operator.ps1) (defaults strictly to `SyntheticCapture`; refuses hosted restores, refuses output inside Git/OneDrive/Desktop, refuses failed Storage listings and missing objects, requires explicit `-ConfirmHostedRead` for any hosted read, and has NO `-Password` parameter).
 
