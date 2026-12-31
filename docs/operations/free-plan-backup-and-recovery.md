@@ -1,95 +1,111 @@
-# Supabase Free-Plan Logical Backup & Recovery Runbook
+# Supabase Free-Plan Logical Backup, Effective Grants & Recovery Runbook
 
-> **Status (2026-12-31):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan**, which does **not** include managed daily backups or Point-in-Time Recovery (PITR). A restorable backup of the actual hosted project has **not** yet been created or verified.
+> **Status (2026-12-31):** Hosted Supabase project `pbabwsihoffmlujgykdp` (**SKP SPS Staging**) runs on the **Supabase Free plan** (no managed daily backups or PITR). A verified backup of the **actual hosted project** has **NOT** yet been captured or restored.
 >
-> **One-Time Pre-`000030` Staging Waiver (2026-12-31):** Owner explicitly selected **Option B**, waiving the pre-`000030` backup gate **exclusively** for staging project `pbabwsihoffmlujgykdp`, migration `20261231000030_phase8_school_id_login.sql` (applied as `20261231092958`, `sha256: e60b2787a3e9230b10f74abe9b7a9719bd86e1f10a5bb751abc89f4345ff45b8`), Worker `skp-school-os-staging`, and backend SHA `3dd42ac37cb6d5da51dede242d697cbcda54d327` (`students=0`, `storage_objects=0`). Sanitized pre-`000030` inventory: [`phase8-pre-000030-staging-inventory-2026-12-31.md`](phase8-pre-000030-staging-inventory-2026-12-31.md).
+> **One-Time Pre-`000030` Staging Waiver (EXPIRED):** Owner selected **Option B** exclusively for `pbabwsihoffmlujgykdp` migration `000030` (`20261231092958`, Worker `7498ed98`, SHA `3dd42ac`, `students=0`, `storage_objects=0`). **It cannot cover `000031+`, real student onboarding, live finance, or production.**
 >
-> **Scope Limit:** This waiver does **NOT** apply to production, future migrations (`000031+`), real student onboarding, or live finance. **Encrypted export + isolated restore rehearsal (or upgrading to managed backups/PITR) remain strictly REQUIRED before any real student onboarding or live finance activation.**
->
-> Reference: [Supabase Database Backups](https://supabase.com/docs/guides/platform/backups)
+> References: [PostgreSQL 17 `pg_restore`](https://www.postgresql.org/docs/17/app-pgrestore.html) · [Supabase Backups Coverage](https://supabase.com/docs/guides/platform/backups)
 
-## What Existing Checks Do **Not** Prove
+## 1. Single Reproducible Restore Path (Fixes `--no-privileges` Gap)
 
-- Postgres `pg_stat_archiver` counters confirm WAL archiving inside the host infrastructure only; on the Free plan they do **not** provide owner-downloadable snapshots or PITR.
-- Clean schema replay (`000001..000030`) and CI synthetic T15 `pg_dump`/`pg_restore` prove schema and script mechanics on disposable databases — **never** recoverability of real hosted records.
+Choose **one** clean path — never load full schema DDL twice and never blindly pass `--no-privileges` without reconstructing effective grants:
 
-## Owner-Controlled Export Procedure (Run Privately — Never in CI)
+1. **Clean compatible Supabase baseline** (same Postgres `17.x` major version with `extensions`, `auth`, `storage` managed schemas present).
+2. **Preserve ALL object `GRANT` / `REVOKE` in the logical archive** (`pg_dump --format=custom --no-owner --schema=public --schema=app_private` — **omitting `--no-privileges`**, because cluster roles `anon`, `authenticated`, and `service_role` already exist on Supabase targets; filter **only** managed `DEFAULT ACL ... supabase_admin` lines via `pg_restore --list` so non-superuser `postgres` can run `pg_restore --no-owner --exit-on-error --use-list=skp-restore.list` without `permission denied to change default privileges`, while keeping 100% of table/view/sequence/function `ACL`s intact).
+3. **If performing a data-only import onto a freshly migrated (`000001..000030`) project instead:** Do **NOT** re-run `institution-bootstrap.mjs` over imported school rows (prevents double bootstrap), verify Auth UUID mappings before importing `profiles.auth_user_id`, and run `pg_restore --data-only --disable-triggers --exit-on-error`.
+4. **Restore Storage object bytes separately** (SQL dumps NEVER contain file bytes!) and verify every `<bucket>/<path>` SHA-256 against `storage-SHA256SUMS.txt`.
+5. **Run the mandatory effective-grants SQL audit** (`tools/backup/skp-effective-grants-check.sql`) — proves `anon`/`authenticated`/`service_role` privileges on `public.login_identifiers`, every `app_private.*` table, and all **11** `public.p8_*` `SECURITY DEFINER` RPCs (plus locked `search_path = ''`, zero `anon` writes, and zero `service_role` `DELETE` on `login_identifiers`). **RLS enabled counts alone never pass!**
+6. **Verify application-level recovery checks:** catalog counts (`roles=24`, `permissions=117`, `role_permissions=303` on `000030`), school totals, guardian cross-child isolation, a staff login, and password/MFA re-enrolment.
 
-> **Safety rules:** Never commit dumps to Git, never upload dumps to GitHub Actions artifacts, never store unencrypted dumps inside OneDrive/synced Desktop folders, and never paste secrets or connection strings into chat.
+## 2. Managed vs Uncovered Component Matrix
 
-### 1. Logical Database Export (Application Data, Schema & Roles)
+| Component | Included in Logical `public`/`app_private` Dump? | Recovery Action / Limitation |
+| --- | :---: | :--- |
+| Application tables, rows, indexes, RLS policies, triggers, functions (`public` & `app_private`) | **YES** | Restored directly by `pg_restore --no-owner --exit-on-error` (preserves `GRANT`/`REVOKE`). |
+| Effective table/function privileges (`anon`, `authenticated`, `service_role`) | **YES** *(when `--no-privileges` omitted)* | Verified by `tools/backup/skp-effective-grants-check.sql`. |
+| **Supabase Auth (`auth.users`, password hashes, TOTP MFA factors, active sessions)** | **NO** | Managed schema. After restoring to a fresh project, users must reset passwords / re-accept invites and **re-enrol TOTP MFA** (`provision-first-admin.mjs` for first admin if needed). |
+| **Storage object bytes (`public-media`, private docs, receipts, certificates)** | **NO** | Export/import separately via authenticated Storage API + `storage-SHA256SUMS.txt`. |
+| **Storage bucket definitions & `storage.objects` policies** | **NO** | Recreate from reviewed migrations (`000001..000030`) before restoring object bytes. |
+| **Extensions (`pgcrypto`, `btree_gist`) & `supabase_migrations` history** | **NO** | Provision extensions via baseline Supabase setup; record migration head separately. |
+| **Cloudflare Worker env vars & encrypted secrets** | **NO** | Keep encrypted offline inventory of slot names & public vars (`SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_*`, `ENABLE_LIVE_FINANCE`, `ENABLE_EXTERNAL_DELIVERY`, Auth redirect URLs, active Worker version SHA). |
 
-Connect directly with the Supabase CLI using the owner's direct/session database URL (stored only in a transient shell variable):
+## 3. Private Windows Operator Guide (Owner-Run Only — Never in CI)
 
-```bash
-# 1. Roles (metadata only; excludes managed superuser passwords)
-supabase db dump --db-url "$DIRECT_DB_URL" --role-only -f skp-roles-$(date -u +%Y%m%d).sql
+> **Storage rule:** Run inside a private encrypted directory **outside** this Git repo and **outside** OneDrive/synced Desktop folders (e.g., BitLocker/external drive `E:\skp-vault\`). Never pass database URLs, passwords, or passphrases in command arguments, chat, tickets, or CI artifacts.
 
-# 2. Application schemas (public + app_private) — schema + data
-pg_dump "$DIRECT_DB_URL" --format=custom --no-owner --no-privileges \
-  --schema=public --schema=app_private \
-  -f skp-app-$(date -u +%Y%m%d).dump
+**Tool availability on Windows host (checked 2026-12-31):**
+- Installed: `gpg` (`C:\Program Files\Git\usr\bin\gpg.exe`), `openssl`, `node`, `npm`, `pwsh`, `bash`.
+- Missing: `docker`, `supabase`, `psql`, `pg_dump`, `pg_restore` (install PostgreSQL 17 client tools + Docker Desktop + Supabase CLI before running the hosted capture & offline restore locally).
 
-# 3. Checksum manifest
-sha256sum skp-roles-*.sql skp-app-*.dump > SHA256SUMS.txt
+```powershell
+# 1. Transient env var ONLY (never saved in shell history or repo files!)
+$env:PGPASSWORD = Read-Host "Enter Supabase DB password" -MaskInput
+$env:DIRECT_DB_URL = "postgresql://postgres:<project-ref>.supabase.co:5432/postgres?sslmode=require"
+
+# 2. Export logical archive preserving GRANT/REVOKE (no --no-privileges!)
+pg_dump "$env:DIRECT_DB_URL" --no-password --format=custom --no-owner `
+  --schema=public --schema=app_private -f skp-app-YYYYMMDD.dump
+
+# 2b. Filter ONLY managed supabase_admin DEFAULT ACL entries (keeps 100% of object ACLs!)
+pg_restore --list skp-app-YYYYMMDD.dump | awk '
+  / DEFAULT ACL / && / supabase_admin([[:space:]]|$)/ { next }
+  { print }
+' > skp-restore.list
+
+# 3. Export Storage object bytes separately + SHA-256 manifest -> storage-SHA256SUMS.txt
+# 4. Compute SHA-256 manifest for archive files
+Get-FileHash skp-app-*.dump, storage-SHA256SUMS.txt -Algorithm SHA256 | Out-File SHA256SUMS.txt
+
+# 5. Encrypt symmetrically with AES-256 via stdin FD 0 (prompted safely — never argv!)
+& "C:\Program Files\Git\usr\bin\gpg.exe" --symmetric --cipher-algo AES256 `
+  -o skp-backup-YYYYMMDD.dump.gpg skp-app-YYYYMMDD.dump
+
+# 6. Delete plaintext immediately after verifying decrypted SHA-256 in a SEPARATE disposable local DB!
+Remove-Item -Force skp-app-YYYYMMDD.dump
+Remove-Item Env:\PGPASSWORD, Env:\DIRECT_DB_URL
 ```
 
-### 2. Documented Managed-Schema & Auth Limitations
+**Minimal evidence to record after an owner capture (zero secrets/PII):** date (UTC), target project ref, migration head, archive byte size, SHA-256 prefix (8 chars), Storage object count, restore target DB type, observed restore duration, effective-grants audit result, and `PASS`/`FAIL`.
 
-- **Supabase Auth (`auth.*`):** Password hashes, TOTP MFA factors/secrets, active sessions, and identity rows reside in the managed `auth` schema. A plain `public`/`app_private` dump **does not** restore user passwords or enrolled MFA factors. After restoring to a fresh project, users must re-verify or re-enrol MFA unless Supabase-supported project migration tooling preserves `auth` safely under matching secrets/keys.
-- **Managed extensions/triggers:** `storage.*`, `realtime.*`, and `supabase_migrations.*` are managed by the platform. Restore schema migrations cleanly first before loading application data if rebuilding from scratch.
-- **App configuration outside SQL:** Keep an encrypted inventory (without committing values) of:
-  - Worker environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_APP_ORIGIN`, `ENABLE_EXTERNAL_DELIVERY=false`, `ENABLE_LIVE_FINANCE` state)
-  - Encrypted Worker secret slot names (`SUPABASE_SECRET_KEY`, `FINANCE_VAULT_KEY` if ever enabled)
-  - Supabase Auth redirect URLs and provider settings
-  - Cloudflare Worker deployment ID / Git commit SHA
+## 4. Rehearsal Evidence Status & Proposed Targets
 
-### 3. Storage Object Export & Checksum Manifest
-
-Export every object from **both** public and private buckets (`public-media`, `academic-files`, `certificates`, `payment-proofs`, etc.) via an owner-run script reading `SUPABASE_URL` + `SUPABASE_SECRET_KEY` from local memory only, writing to a private encrypted directory with a matching `storage-SHA256SUMS.txt` manifest mapping `<bucket>/<object_path>` → `sha256` + byte length.
-
-### 4. Encryption, Storage & Retention
-
-- Encrypt the export bundle (`skp-roles-*.sql`, `skp-app-*.dump`, `storage/`, manifests) using `age` or `gpg` with an owner-held key stored separately from the archive.
-- **Note for Windows build host (checked 2026-12-31):** `gpg` is already installed (`C:\Program Files\Git\usr\bin\gpg.exe`), and `openssl` is installed; `pg_dump`, `pg_restore`, `psql`, `supabase`, and `docker` are **not** installed locally. To encrypt an export tarball privately on Windows using symmetric AES-256:
-  ```powershell
-  # Run OUTSIDE this repo and OUTSIDE OneDrive/synced Desktop!
-  & "C:\Program Files\Git\usr\bin\gpg.exe" --symmetric --cipher-algo AES256 -o skp-backup-$(Get-Date -UFormat %Y%m%d).tar.gz.gpg skp-backup.tar.gz
-  ```
-- Store encrypted archives outside this repository and outside synced Desktop/OneDrive folders (e.g., offline encrypted drive + separate private cloud vault).
-- Suggested retention before production onboarding: daily exports (14 days), weekly (8 weeks), monthly (12 months). Verify zero stale plaintext copies remain after encryption.
-
-### 5. Isolated Restore Rehearsal (Never Over Hosted Staging!)
-
-1. Start a disposable local Postgres / Supabase stack (`supabase start` or ephemeral container).
-2. Restore roles/schema/data with `pg_restore --exit-on-error --no-owner --no-privileges`.
-3. Verify table counts (`roles=24`, `permissions=117`, `role_permissions=303` as of `000030`), RLS enabled (`relrowsecurity = true`) on `public.login_identifiers`, `app_private.session_auth_entries`, and all application tables, and an application read via `/api/v1/public/school` + authenticated RLS query.
-4. Re-upload sample Storage objects into the local bucket and compare SHA-256 against `storage-SHA256SUMS.txt`.
-5. Destroy the disposable container and record the date, operator, dump checksum prefix, and pass/fail result.
-
-## Current Rehearsal Gap & Recovery Analysis (2026-12-31)
-
-- **Waiver Expired:** The one-time Option B pre-`000030` staging waiver **expired after `20261231092958`**. Do **not** reuse it for `000031+`, production, real student onboarding, or live finance.
-- **Verified locally (synthetic `gpg` drill — 2026-12-31):** `node tools/backup/verify-local-backup-drill.mjs` passed (`BACKUP_DRILL_PASS: encrypted=4 restored=4 checksumsVerified=3 corruptRejected=true wrongKeyRejected=true wrongTargetRefused=true durationMs=3577` using `C:\Program Files\Git\usr\bin\gpg.exe` AES-256 symmetric encryption with passphrase passed on stdin FD 0, never argv).
-- **Verified in CI (synthetic only):** `supabase-integration.yml` runs `pg_dump --format=custom` → `pg_restore --exit-on-error`, checks restored catalog counts + RLS on `public.login_identifiers` & `app_private.session_auth_entries`, and verifies a synthetic Storage upload/download SHA-256 roundtrip.
-- **Not yet run on hosted staging:** Actual owner-controlled export of `pbabwsihoffmlujgykdp` and offline restore test (Windows host currently lacks `pg_dump`, `pg_restore`, `psql`, `supabase`, and `docker`). Upgrade to a Supabase plan with managed backups/PITR **or** complete and schedule this owner-controlled encrypted export workflow before any live student onboarding or live finance activation.
-
-### Proposed Recovery Targets (For Owner Approval Before Production)
-
-| Metric | Suggested Target | Why |
+| Drill / Artifact | Status | Details |
 | --- | --- | --- |
-| **RPO (Max Data Loss)** | `<= 24 hours` (daily encrypted off-project export) or `<= 5 minutes` (Supabase Pro PITR) | Financial receipts and daily attendance require minimal loss window |
-| **RTO (Restore Time)** | `<= 4 hours` (application DB + Storage + re-configured Worker + Auth re-verification) | Allows same-day office continuity |
-| **Account Recovery Plan** | Re-issue Auth invite / password reset + re-enrol TOTP MFA after restoring `public` + `app_private` | Managed `auth.*` hashes and MFA secrets are excluded from logical `public`/`app_private` dumps |
+| **Synthetic `gpg` AES-256 encrypted drill** (`tools/backup/verify-local-backup-drill.mjs`) | **`PASS` (local)** | `encrypted=4 restored=4 checksumsVerified=3 corruptRejected=true wrongKeyRejected=true wrongTargetRefused=true durationMs=1861` (2026-12-31) |
+| **Synthetic Postgres `T15` + effective grants audit** (`supabase-integration.yml` [`52979605409`](https://github.com/infinity-me/SKP-SPS/actions/runs/52979605409)) | **`PASS` (CI)** | `pg_dump --no-owner` → `pg_restore --list` filter (`T15_DEFAULT_ACL_FILTERED=3`, **`T15_OBJECT_ACL_KEPT=331`**) → `pg_restore --no-owner --exit-on-error --use-list=...` → `tools/backup/skp-effective-grants-check.sql` **`EFFECTIVE_GRANTS_AUDIT_PASS`** on source & restored (`login_identifiers=OK`, `app_private_tables=5`, `p8_rpcs=11`, `rls_all_public=OK`, `anon_writes=0`), **`BACKUP_DRILL_PASS`** (`1968 ms`) + Storage SHA-256 roundtrip (`8f986866...8615`) |
+| **Actual hosted `pbabwsihoffmlujgykdp` export + restore** | **`NOT RUN` (owner prerequisite)** | Free plan has no managed backups; Windows host lacks `pg_dump`/`pg_restore`/`docker`/`supabase`. Mandatory before `000031+`, real student onboarding, live finance, or production. |
 
-### Review of 4 Post-`000030` `unindexed_foreign_keys` (`INFO` Advisor Notes — No Hosted SQL Applied)
+**Proposed Recovery Targets (unapproved until owner measures real hosted restore and accepts):**
+- **RPO:** `<= 24 hours` (scheduled daily off-project encrypted export) **or** `<= 5 minutes` (Supabase Pro PITR — note PITR still excludes Storage object bytes unless backed up separately).
+- **RTO:** `<= 4 hours` (database + Storage bytes + Worker env/secrets + Auth password/MFA re-enrolment).
 
-| Table / Column | Lookup / Join Pattern | Recommendation |
-| --- | --- | --- |
-| `app_private.session_auth_entries(school_id)` | Used only on `ON DELETE RESTRICT` school delete/admin audit; hot path queries PK `session_id` and `idx_sess_entry_user(auth_user_id, issued_at DESC)`. | **Keep deferred** (zero hot-path benefit; add only if school-wide session reporting query appears). |
-| `app_private.id_recovery_tokens(school_id)` | Hot path queries unique `token_hash` or `idx_id_recovery_ident(login_identifier_id, expires_at DESC)`. | **Keep deferred** unless admin token-revocation dashboard filters by `school_id`. |
-| `app_private.id_recovery_tokens(profile_id)` | Helpful if revoking all pending recovery codes for a specific user on account suspension. | **Optional additive index** in a future reviewed `000031` migration (`idx_id_recovery_profile`). |
-| `app_private.id_recovery_tokens(issued_by)` | Rarely queried (`ON DELETE RESTRICT` FK only). | **Keep deferred**. |
+## 5. Legacy Local Environment Inventory (KEY NAMES ONLY — Zero Values Printed!)
 
-- **Existing unused indexes (`542 → 551` `INFO`):** **Do NOT drop** any index based on empty staging telemetry (`students=0`). Re-evaluate only after representative live workload telemetry.
-- **Intentional deny-by-default server-only tables (`rls_enabled_no_policy: 75 → 79` `INFO`):** Retain zero client policies on `public.login_identifiers` and all `app_private.*` tables.
+Checked read-only on 2026-12-31 across `frontend/`, `backend/`, `student-fee-app/`, and `packages/` (no values read, modified, or rotated):
+
+| File | Key Name | Kind | Active Reference | Classification |
+| --- | --- | --- | --- | --- |
+| `frontend/.env.local` | `NEXT_PUBLIC_SUPABASE_URL` | Public URL | Active Supabase SSR/BFF & staging APK build | **`REQUIRED`** |
+| `frontend/.env.local` | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public publishable key | Active Supabase SSR/BFF & staging APK build | **`REQUIRED`** |
+| `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | Public URL (legacy) | Comment only in `frontend/src/lib/api.ts` | **`UNUSED` — retire before P9** |
+| `frontend/.env.local` | `NEXTAUTH_URL` | Public URL (legacy) | Zero active references (`next-auth` removed) | **`UNUSED` — retire before P9** |
+| `frontend/.env.local` | `NEXTAUTH_SECRET` | Secret (legacy) | Zero active references (`next-auth` removed) | **`OWNER-LED RETIREMENT` (delete & rotate if reused)** |
+| `frontend/.env.local` | `GOOGLE_CLIENT_ID` | Public OAuth ID (legacy) | Zero active references in `frontend/` | **`OWNER-LED RETIREMENT`** |
+| `frontend/.env.local` | `GOOGLE_CLIENT_SECRET` | Secret (legacy) | Zero active references in `frontend/` | **`OWNER-LED RETIREMENT` (revoke in Google Cloud)** |
+| `backend/.env.local` | `JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `FRONTEND_URL`, `BACKEND_URL` | Legacy Express secrets/URLs | Used only by legacy `backend/server.js` (to retire at P9) | **`OWNER-LED RETIREMENT` (rotate/revoke at P9)** |
+| `backend/.env` | `JWT_SECRET`, `GOOGLE_CLIENT_*`, `GOOGLE_CALLBACK_URL`, `FRONTEND_URL`, `BACKEND_URL`, `NODE_ENV` | Legacy Express secrets/URLs | Used only by legacy `backend/server.js` | **`OWNER-LED RETIREMENT` (rotate/revoke at P9)** |
+| `backend/.env` | `GROQ_API_KEY` | Secret (retired AI) | Zero active references (external AI disabled) | **`OWNER-LED RETIREMENT` (revoke immediately)** |
+| `backend/.env` | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Secret (legacy SMTP) | Used only by legacy `backend/utils/mailer.js` | **`OWNER-LED RETIREMENT` (revoke App Password at P9)** |
+| `student-fee-app/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_APP_VERSION` | Public config (legacy) | Used only by legacy `student-fee-app/lib/api.ts` | **`UNUSED` after P9 retirement** |
+
+## 6. Post-`000030` `unindexed_foreign_keys` (`INFO` Advisor Notes — No Hosted SQL Applied)
+
+| Table / Column | Recommendation |
+| --- | --- |
+| `app_private.session_auth_entries(school_id)` | **Keep deferred** (hot path queries PK `session_id` / `idx_sess_entry_user`). |
+| `app_private.id_recovery_tokens(school_id)` | **Keep deferred** unless admin revocation dashboard filters by `school_id`. |
+| `app_private.id_recovery_tokens(profile_id)` | **Optional additive index** in a future reviewed `000031` migration (`idx_id_recovery_profile`). |
+| `app_private.id_recovery_tokens(issued_by)` | **Keep deferred** (`ON DELETE RESTRICT` FK only). |
+
+- Existing unused indexes (`542 → 551` `INFO`): **Do NOT drop** on empty staging telemetry (`students=0`).
+- Intentional deny-by-default server-only tables (`rls_enabled_no_policy: 75 → 79` `INFO`): **Retain zero client policies**.
