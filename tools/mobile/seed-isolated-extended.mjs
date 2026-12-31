@@ -240,11 +240,58 @@ const { error: repErr } = await admin.from("report_snapshots").insert([
     revision: 2,
     state: "released",
     revision_reason: "Re-total correction N10",
-    snapshot: { examinationName: "वार्षिक परीक्षा N10", studentName: "आरोही विद्यार्थी N25", percentage: 80, grade: "A" },
+    snapshot: {
+      examinationName: "वार्षिक परीक्षा N10",
+      studentName: "आरोही विद्यार्थी N25",
+      percentage: 80,
+      grade: "A",
+      components: Array.from({ length: 24 }, (_, idx) => ({
+        subjectName: idx % 2 === 0 ? `गणित इकाई ${idx + 1}` : `विज्ञान इकाई ${idx + 1}`,
+        componentCode: `C${String(idx + 1).padStart(2, "0")}`,
+        componentType: "written",
+        weight: 4,
+        maxScore: 100,
+        outcome: "scored",
+        score: 80,
+      })),
+    },
     released_at: new Date().toISOString(),
   },
 ]);
 assert.ifError(repErr);
+
+// 5. N12 Expired Consent + Active Consent + Open PTM Slot (checks UI guards!)
+const { error: consErr } = await admin.from("consent_forms").insert([
+  {
+    school_id: schoolId,
+    title: "Expired Trip Consent N12",
+    activity_details: "Past deadline — buttons must stay hidden.",
+    deadline_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+    section_id: fix.sectionAId,
+    status: "published",
+    created_by: fix.accounts.teacher.profileId,
+  },
+  {
+    school_id: schoolId,
+    title: "Science Fair Consent N12",
+    activity_details: "Open consent for Section A.",
+    deadline_at: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
+    section_id: fix.sectionAId,
+    status: "published",
+    created_by: fix.accounts.teacher.profileId,
+  },
+]);
+if (consErr) console.log(`EXT_CONSENT_SKIP=${consErr.message}`);
+const { error: ptmErr } = await admin.from("ptm_slots").insert({
+  school_id: schoolId,
+  teacher_profile_id: fix.accounts.teacher.profileId,
+  slot_date: todayIst,
+  starts_at: "10:00:00",
+  ends_at: "10:15:00",
+  room_label: "Room N12-A",
+  status: "open",
+});
+if (ptmErr) console.log(`EXT_PTM_SKIP=${ptmErr.message}`);
 
 const ext = {
   quizId: quiz.id,

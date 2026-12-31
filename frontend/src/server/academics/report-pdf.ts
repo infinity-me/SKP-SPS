@@ -61,7 +61,8 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
   pdf.setProducer("SKP School OS 2.0");
   pdf.setCreator("SKP Sainik Public School");
 
-  const page = pdf.addPage([595.28, 841.89]); // A4 portrait (pt)
+  const pages: ReturnType<typeof pdf.addPage>[] = [pdf.addPage([595.28, 841.89])]; // A4 portrait (pt)
+  let page = pages[0];
   const { width, height } = page.getSize();
 
   const latinRegular = await pdf.embedFont(StandardFonts.Helvetica);
@@ -83,11 +84,11 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
     return bold ? latinBold : latinRegular;
   };
 
-  const drawText = (text: string, x: number, y: number, size: number, opts?: { bold?: boolean; color?: ReturnType<typeof rgb> }) => {
+  const drawTextOn = (targetPage: ReturnType<typeof pdf.addPage>, text: string, x: number, y: number, size: number, opts?: { bold?: boolean; color?: ReturnType<typeof rgb> }) => {
     const raw = String(text ?? "");
     const f = pickFont(raw, opts?.bold);
     const cleaned = safeTextForFont(raw, f === devFont);
-    page.drawText(cleaned, {
+    targetPage.drawText(cleaned, {
       x,
       y,
       size,
@@ -95,6 +96,8 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
       color: opts?.color ?? rgb(0.09, 0.17, 0.25),
     });
   };
+  const drawText = (text: string, x: number, y: number, size: number, opts?: { bold?: boolean; color?: ReturnType<typeof rgb> }) =>
+    drawTextOn(page, text, x, y, size, opts);
 
   const navy = rgb(0.094, 0.204, 0.318);
   const gold = rgb(0.831, 0.686, 0.216);
@@ -149,20 +152,36 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
     drawText(`Revision Note: ${input.revisionReason}`, 50, y - 72, 8.5, { color: rgb(0.55, 0.25, 0.08) });
   }
 
-  // Marks table
-  y -= 110;
-  page.drawRectangle({ x: 36, y: y - 22, width: width - 72, height: 24, color: navy });
-  drawText("Subject", 48, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
-  drawText("Component", 220, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
-  drawText("Weight", 318, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
-  drawText("Max Marks", 378, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
-  drawText("Status / Score", 458, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+  const drawTableHeader = () => {
+    page.drawRectangle({ x: 36, y: y - 22, width: width - 72, height: 24, color: navy });
+    drawText("Subject", 48, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+    drawText("Component", 220, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+    drawText("Weight", 318, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+    drawText("Max Marks", 378, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+    drawText("Status / Score", 458, y - 14, 9, { bold: true, color: rgb(1, 1, 1) });
+    y -= 24;
+  };
 
-  y -= 24;
+  const addContinuationPage = () => {
+    page = pdf.addPage([595.28, 841.89]);
+    pages.push(page);
+    page.drawRectangle({ x: 36, y: height - 74, width: width - 72, height: 42, color: navy });
+    page.drawRectangle({ x: 36, y: height - 78, width: width - 72, height: 4, color: gold });
+    drawText(`${schoolName}  |  ${input.snapshot.examinationName || "Report Card"} (Continued)`, 50, height - 56, 11, { bold: true, color: rgb(1, 1, 1) });
+    y = height - 96;
+  };
+
+  // Marks table (paginates cleanly instead of truncating multi-subject reports!)
+  y -= 110;
+  drawTableHeader();
+
   const components = input.snapshot.components ?? [];
   for (let i = 0; i < components.length; i++) {
     const c = components[i];
-    if (y < 140) break;
+    if (y < 140) {
+      addContinuationPage();
+      drawTableHeader();
+    }
     const rowBg = i % 2 === 1 ? rgb(0.975, 0.982, 0.992) : rgb(1, 1, 1);
     page.drawRectangle({ x: 36, y: y - 22, width: width - 72, height: 22, color: rowBg, borderColor: border, borderWidth: 0.5 });
     drawText(c.subjectName || "—", 48, y - 14, 9);
@@ -179,6 +198,11 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
         : "MISSING";
     drawText(valText, 462, y - 14, 9, { bold: true });
     y -= 22;
+  }
+
+  // Ensure summary + signatures fit without colliding with footer
+  if (y < 210) {
+    addContinuationPage();
   }
 
   // Summary total band
@@ -202,20 +226,23 @@ export async function generateReportCardPdf(input: ReportPdfInput): Promise<Uint
     );
   }
 
-  // Signature & immutability footer
+  // Signature & immutability footer on last page; page numbers on every page!
   drawText("Class Teacher Signature", 52, 86, 8.5, { color: muted });
   page.drawLine({ start: { x: 48, y: 98 }, end: { x: 190, y: 98 }, thickness: 0.7, color: border });
   drawText("Principal / Controller Signature", 390, 86, 8.5, { color: muted });
   page.drawLine({ start: { x: 386, y: 98 }, end: { x: 540, y: 98 }, thickness: 0.7, color: border });
 
   const issuedLabel = input.snapshot.issuedAt ? input.snapshot.issuedAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
-  drawText(
-    `Issued: ${issuedLabel}  |  Ref: ${input.reportId}  |  Immutable snapshot generated by SKP School OS 2.0`,
-    36,
-    46,
-    7.5,
-    { color: muted }
-  );
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    drawTextOn(
+      pages[pIdx],
+      `Issued: ${issuedLabel}  |  Ref: ${input.reportId}  |  Page ${pIdx + 1} of ${pages.length}  |  SKP School OS 2.0`,
+      36,
+      46,
+      7.5,
+      { color: muted }
+    );
+  }
 
   return pdf.save();
 }
