@@ -390,34 +390,35 @@ const tchTok = await signInAal1(rev.accounts.ordinaryTeacher, rev.schoolId, "tea
 assert.equal((await fetch(`${APP_URL}/api/v1/staff/hr`, { headers: { Authorization: `Bearer ${tchTok}` } })).status, 403);
 assert.equal((await fetch(`${APP_URL}/api/v1/staff/transport`, { headers: { Authorization: `Bearer ${tchTok}` } })).status, 403);
 
-// HR-1: double conversion of offered applicant creates exactly 1 employee!
+// HR-1: double conversion of offered applicant creates exactly 1 employee (201 then idempotent 200)!
 const hrConv1 = await fetch(`${APP_URL}/api/v1/staff/hr`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${hrTok}` },
-  body: JSON.stringify({ action: "convert_applicant", applicationId: rev.hrApplicantId, designation: "Science Teacher" }),
+  body: JSON.stringify({ action: "convert_application", applicationId: rev.hrApplicantId, designation: "Science Teacher" }),
 });
 const hrConv2 = await fetch(`${APP_URL}/api/v1/staff/hr`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${hrTok}` },
-  body: JSON.stringify({ action: "convert_applicant", applicationId: rev.hrApplicantId, designation: "Science Teacher" }),
+  body: JSON.stringify({ action: "convert_application", applicationId: rev.hrApplicantId, designation: "Science Teacher" }),
 });
-assert.equal(hrConv1.status, 200);
-assert.equal(hrConv2.status, 200);
+assert.equal(hrConv1.status, 201, `hrConv1 expected 201, got ${hrConv1.status}`);
+assert.equal(hrConv2.status, 200, `hrConv2 expected 200 idempotent, got ${hrConv2.status}`);
 const j1 = await hrConv1.json();
 const j2 = await hrConv2.json();
 assert.equal(j1.employee?.id, j2.employee?.id);
+assert.equal(j2.idempotent, true);
 
 // TR-2: two concurrent seat-assignment attempts on capacity-1 route -> EXACTLY ONE wins!
 const [seatA, seatB] = await Promise.all([
   fetch(`${APP_URL}/api/v1/staff/transport`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${tmTok}` },
-    body: JSON.stringify({ action: "assign_student", routeId: rev.routeCapOneId, stopId: rev.stopId, studentId: rev.studentAId, direction: "morning" }),
+    body: JSON.stringify({ action: "assign_seat", routeId: rev.routeCapOneId, stopId: rev.stopId, studentId: rev.studentAId, direction: "morning" }),
   }),
   fetch(`${APP_URL}/api/v1/staff/transport`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${tmTok}` },
-    body: JSON.stringify({ action: "assign_student", routeId: rev.routeCapOneId, stopId: rev.stopId, studentId: rev.studentBId, direction: "morning" }),
+    body: JSON.stringify({ action: "assign_seat", routeId: rev.routeCapOneId, stopId: rev.stopId, studentId: rev.studentBId, direction: "morning" }),
   }),
 ]);
 const seatStatuses = [seatA.status, seatB.status].sort((a, b) => a - b);
@@ -429,7 +430,7 @@ const boardR = await fetch(`${APP_URL}/api/v1/staff/transport`, {
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${drvTok}` },
   body: JSON.stringify({ action: "trip_event", tripId: rev.tripId, studentId: rev.studentAId, eventType: "boarded" }),
 });
-assert.equal(boardR.status, 200);
+assert.equal(boardR.status, 201, `boardR expected 201, got ${boardR.status}`);
 const earlyCloseR = await fetch(`${APP_URL}/api/v1/staff/transport`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${drvTok}` },
@@ -446,8 +447,8 @@ const drop2 = await fetch(`${APP_URL}/api/v1/staff/transport`, {
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${drvTok}` },
   body: JSON.stringify({ action: "trip_event", tripId: rev.tripId, studentId: rev.studentAId, eventType: "dropped" }),
 });
-assert.equal(drop1.status, 200);
-assert.equal(drop2.status, 200);
+assert.equal(drop1.status, 201, `drop1 expected 201, got ${drop1.status}`);
+assert.equal(drop2.status, 200, `drop2 expected 200 idempotent, got ${drop2.status}`);
 const closeR = await fetch(`${APP_URL}/api/v1/staff/transport`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${drvTok}` },
@@ -460,6 +461,6 @@ const gpsR = await fetch(`${APP_URL}/api/v1/staff/transport`, {
   body: JSON.stringify({ action: "location_ping", tripId: rev.tripId, lat: 26.29, lng: 83.92 }),
 });
 assert.equal(gpsR.status, 403);
-pass("REV-01 HR-1..HR-5 & TR-1..TR-6 reviewer prerequisites", "hrDup=sameId seatRace=[201,409] earlyClose=409 dupDrop=200 close=200 gps=403 teacher=403");
+pass("REV-01 HR-1..HR-5 & TR-1..TR-6 reviewer prerequisites", "hrDup=201/200(sameId) seatRace=[201,409] board=201 earlyClose=409 dupDrop=201/200 close=200 gps=403 teacher=403");
 
 console.log(`GATE_C_AND_REVIEW_E2E_PASS: ${results.length}/${results.length}`);
