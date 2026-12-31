@@ -256,7 +256,7 @@ jobs:
             export PATH="/usr/lib/postgresql/17/bin:$PATH"
             echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
           fi
-          # Seed 3 private Storage objects in a private bucket so -StoragePageSize 2 proves multi-page pagination!
+          # Seed 3 private objects (incl. nested ASCII + Unicode filename!) + 1 empty bucket for multi-page/Unicode/empty proof
           curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/bucket" \
             -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
             -H "Content-Type: application/json" -d '{"id":"t15-private","name":"t15-private","public":false}' > /dev/null || true
@@ -269,38 +269,148 @@ jobs:
               -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
               -H "Content-Type: text/plain" -H "x-upsert: true" --data-binary "@/tmp/t15-p${I}.txt" > /dev/null
           done
-          # Confirm anon read on private object is DENIED (400/401/403/404)
+          printf "skp-nested-utf8-proof\n" > "/tmp/t15-nested.txt"
+          curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/object/t15-private/nested/dir/receipt-001.txt" \
+            -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: text/plain" -H "x-upsert: true" --data-binary "@/tmp/t15-nested.txt" > /dev/null
+          # Seed a synthetic linked identity BEFORE capture for identity-continuity relinking proof!
+          T15_SRC_UID=$(curl -sf -X POST "$LOCAL_SUPABASE_URL/auth/v1/admin/users" \
+            -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"email":"t15-id-owner@test.local","password":"T15!SafeSynth99aA","email_confirm":true}' | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(j.id||'');")
+          if [ -z "$T15_SRC_UID" ]; then echo "ERROR: Failed to seed T15 source auth user"; exit 1; fi
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "
+            INSERT INTO public.profiles (auth_user_id, display_name, status) VALUES ('$T15_SRC_UID', 'T15 Identity Proof', 'active');
+            INSERT INTO public.memberships (school_id, profile_id, role_id, status, valid_from)
+              SELECT s.id, p.id, r.id, 'active', '2025-01-01'
+              FROM public.schools s, public.profiles p, public.roles r
+              WHERE p.auth_user_id = '$T15_SRC_UID' AND r.code = 'student' LIMIT 1;
+            INSERT INTO public.login_identifiers (school_id, profile_id, category, identifier_raw, identifier_norm, source_kind, status)
+              SELECT s.id, p.id, 'student', '00T15ID', '00T15ID', 'manual_school_id', 'active'
+              FROM public.schools s, public.profiles p WHERE p.auth_user_id = '$T15_SRC_UID' LIMIT 1;
+          " > /dev/null
+          # Confirm anon read on private object is DENIED on source (400/401/403/404)
           ANON_PRIV_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$LOCAL_SUPABASE_URL/storage/v1/object/public/t15-private/page-1.txt")
-          if [ "$ANON_PRIV_STATUS" = "200" ]; then echo "ERROR: Private bucket object readable by anon!"; exit 1; fi
-          echo "PASS T15-PS: Private bucket anon read denied ($ANON_PRIV_STATUS)"
+          if [ "$ANON_PRIV_STATUS" = "200" ]; then echo "ERROR: Private bucket object readable by anon on source!"; exit 1; fi
+          echo "PASS T15-PS: Source private bucket anon read denied ($ANON_PRIV_STATUS)"
           mkdir -p /tmp/skp-ps-bak
           export SKP_BAK_PASS="$(openssl rand -hex 24)"
           export SKP_BAK_SR_KEY="$LOCAL_SUPABASE_SERVICE_ROLE_KEY"
           echo "::add-mask::$SKP_BAK_PASS"
+          # Capture full bundle from SOURCE (54321/54322)
           pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
             -Mode CaptureBundle -SourceMode LocalDisposable \
             -OutputDir /tmp/skp-ps-bak -BundleName ci-pg17-real \
             -SourceDbHost 127.0.0.1 -SourceDbPort 54322 -SourceDbName postgres -SourceDbUser postgres \
             -SourceStorageUrl "$LOCAL_SUPABASE_URL" -SourceStorageKeyEnvVar SKP_BAK_SR_KEY \
             -StoragePageSize 2 -PassphraseEnvVar SKP_BAK_PASS -ReceiptPath /tmp/skp-ps-bak/capture-receipt.json
+          # Confirm explicit DB-only partial archive refuses full VerifyArchive pass!
+          pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
+            -Mode CaptureBundle -SourceMode LocalDisposable -DbOnlyPartial \
+            -OutputDir /tmp/skp-ps-bak -BundleName ci-pg17-partial \
+            -SourceDbHost 127.0.0.1 -SourceDbPort 54322 -SourceDbName postgres -SourceDbUser postgres \
+            -PassphraseEnvVar SKP_BAK_PASS -ReceiptPath /tmp/skp-ps-bak/partial-receipt.json
+          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath /tmp/skp-ps-bak/ci-pg17-partial.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+            echo "ERROR: Partial DB-only archive passed full VerifyArchive!"; exit 1
+          fi
           pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
             -Mode VerifyArchive -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS
-          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_ps_test;" -c "CREATE DATABASE skp_restore_ps_test;"
-          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';"
+          # Spin up a TRULY INDEPENDENT, initially EMPTY destination Supabase stack (separate project_id, volumes, ports, keys!)
+          mkdir -p /tmp/skp-restore-dest/supabase
+          cat > /tmp/skp-restore-dest/supabase/config.toml <<'EOF'
+          project_id = "skp-restore-dest"
+          [api]
+          enabled = true
+          port = 55321
+          schemas = ["public", "storage"]
+          extra_search_path = ["public", "extensions"]
+          max_rows = 1000
+          [db]
+          port = 55322
+          major_version = 17
+          [auth]
+          enabled = true
+          site_url = "http://localhost:3999"
+          enable_signup = false
+          enable_anonymous_sign_ins = false
+          [storage]
+          enabled = true
+          file_size_limit = "10MiB"
+          [studio]
+          enabled = false
+          [inbucket]
+          enabled = false
+          [analytics]
+          enabled = false
+          [edge_runtime]
+          enabled = false
+          [realtime]
+          enabled = false
+          EOF
+          supabase --workdir /tmp/skp-restore-dest start -x studio,imgproxy,vector,logflare,realtime,inbucket,edge-runtime
+          supabase --workdir /tmp/skp-restore-dest status -o env > /tmp/dest-sb.env
+          DEST_API_URL=$(grep '^API_URL=' /tmp/dest-sb.env | cut -d= -f2- | tr -d '"')
+          DEST_DB_URL=$(grep '^DB_URL=' /tmp/dest-sb.env | cut -d= -f2- | tr -d '"')
+          DEST_SR_KEY=$(grep '^SERVICE_ROLE_KEY=' /tmp/dest-sb.env | cut -d= -f2- | tr -d '"')
+          echo "::add-mask::$DEST_SR_KEY"
+          if [ -z "$DEST_API_URL" ] || [ -z "$DEST_DB_URL" ] || [ -z "$DEST_SR_KEY" ]; then echo "ERROR: Destination Supabase status missing fields"; exit 1; fi
+          if [ "$DEST_API_URL" = "$LOCAL_SUPABASE_URL" ] || [ "$DEST_DB_URL" = "$LOCAL_DB_URL" ]; then echo "ERROR: Destination must differ from source!"; exit 1; fi
+          echo "PASS T15-PS: Independent destination stack verified (src=54321/54322 dest=55321/55322)"
+          export SKP_BAK_DEST_SR_KEY="$DEST_SR_KEY"
+          # Confirm SAME-ORIGIN Storage restore is strictly REFUSED!
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_same_refuse;" -c "CREATE DATABASE skp_restore_same_refuse;"
+          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_same_refuse -TargetDbUser postgres -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -TargetStorageUrl "$LOCAL_SUPABASE_URL" -TargetStorageKeyEnvVar SKP_BAK_SR_KEY -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+            echo "ERROR: Same-origin Storage restore unexpectedly succeeded!"; exit 1
+          fi
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_same_refuse;"
+          # Prepare empty skp_restore_ps_test DB on INDEPENDENT dest (55322)
+          psql "$DEST_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_ps_test;" -c "CREATE DATABASE skp_restore_ps_test;"
+          psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub', ''), NULL)::uuid \$\$; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS \$\$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) \$\$;"
+          # Run REAL independent restore (no source access, no x-upsert, recreates buckets + empty buckets + privacy!)
           pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
-            -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_ps_test -TargetDbUser postgres \
+            -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 55322 -TargetDbName skp_restore_ps_test -TargetDbUser postgres \
             -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg \
-            -TargetStorageUrl "$LOCAL_SUPABASE_URL" -TargetStorageKeyEnvVar SKP_BAK_SR_KEY \
+            -TargetStorageUrl "$DEST_API_URL" -TargetStorageKeyEnvVar SKP_BAK_DEST_SR_KEY \
             -PassphraseEnvVar SKP_BAK_PASS -ReceiptPath /tmp/skp-ps-bak/restore-receipt.json
-          # Confirm wrong passphrase and non-empty target DB are BOTH refused!
+          # Confirm wrong passphrase, non-empty DB, and populated Storage destination are ALL refused!
           if SKP_BAK_PASS="wrong-passphrase-1234" pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
             echo "ERROR: Wrong passphrase unexpectedly succeeded on real PG17 archive!"; exit 1
           fi
-          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_ps_test -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 55322 -TargetDbName skp_restore_ps_test -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -TargetStorageUrl "$DEST_API_URL" -TargetStorageKeyEnvVar SKP_BAK_DEST_SR_KEY -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
             echo "ERROR: Restore onto non-empty DB unexpectedly succeeded!"; exit 1
           fi
-          rm -rf /tmp/skp-ps-bak /tmp/t15-p*.txt
-          echo "PASS T15-PS: Real PowerShell PG17 CaptureBundle + multi-page Storage + empty bucket + VerifyArchive + IsolatedRestore + negative refusals!"
+          psql "$DEST_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_pop_refuse;" -c "CREATE DATABASE skp_restore_pop_refuse;"
+          psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_pop_refuse" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"
+          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 55322 -TargetDbName skp_restore_pop_refuse -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -TargetStorageUrl "$DEST_API_URL" -TargetStorageKeyEnvVar SKP_BAK_DEST_SR_KEY -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+            echo "ERROR: Restore onto populated Storage destination unexpectedly succeeded!"; exit 1
+          fi
+          psql "$DEST_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_pop_refuse;"
+          # Identity continuity proof: real GoTrue users created on DEST (zero inherited sessions), explicit relink, RLS check!
+          DEST_OWNER_UID=$(curl -sf -X POST "$DEST_API_URL/auth/v1/admin/users" \
+            -H "Authorization: Bearer $DEST_SR_KEY" -H "apikey: $DEST_SR_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"email":"t15-dest-owner@test.local","password":"T15!DestSynth88aA","email_confirm":true}' | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(j.id||'');")
+          DEST_OTHER_UID=$(curl -sf -X POST "$DEST_API_URL/auth/v1/admin/users" \
+            -H "Authorization: Bearer $DEST_SR_KEY" -H "apikey: $DEST_SR_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"email":"t15-dest-stranger@test.local","password":"T15!OtherSynth77aA","email_confirm":true}' | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(j.id||'');")
+          if [ -z "$DEST_OWNER_UID" ] || [ -z "$DEST_OTHER_UID" ]; then echo "ERROR: Failed to create DEST GoTrue Auth users"; exit 1; fi
+          psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "
+            INSERT INTO auth.users (id) VALUES ('$DEST_OWNER_UID'), ('$DEST_OTHER_UID');
+            UPDATE public.profiles SET auth_user_id = '$DEST_OWNER_UID' WHERE auth_user_id = '$T15_SRC_UID';
+            DELETE FROM app_private.session_auth_entries;
+          " > /dev/null
+          OWNER_CNT=$(psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -t -A -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '{\"sub\":\"$DEST_OWNER_UID\",\"role\":\"authenticated\"}', true); SELECT count(*) FROM public.profiles WHERE auth_user_id = '$DEST_OWNER_UID'; COMMIT;" | grep -E '^[0-9]+$' | tail -n1)
+          STRANGER_CNT=$(psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -t -A -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '{\"sub\":\"$DEST_OTHER_UID\",\"role\":\"authenticated\"}', true); SELECT count(*) FROM public.profiles WHERE auth_user_id = '$DEST_OWNER_UID'; COMMIT;" | grep -E '^[0-9]+$' | tail -n1)
+          OLD_CNT=$(psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -t -A -v ON_ERROR_STOP=1 -c "BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '{\"sub\":\"$T15_SRC_UID\",\"role\":\"authenticated\"}', true); SELECT count(*) FROM public.profiles WHERE auth_user_id = '$DEST_OWNER_UID'; COMMIT;" | grep -E '^[0-9]+$' | tail -n1)
+          SESS_CNT=$(psql "postgresql://postgres:postgres@127.0.0.1:55322/skp_restore_ps_test" --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM app_private.session_auth_entries;" | tail -n1)
+          echo "T15_IDENTITY_CONTINUITY owner=$OWNER_CNT stranger=$STRANGER_CNT oldUid=$OLD_CNT inheritedSessions=$SESS_CNT"
+          if [ "$OWNER_CNT" != "1" ] || [ "$STRANGER_CNT" != "0" ] || [ "$OLD_CNT" != "0" ] || [ "$SESS_CNT" != "0" ]; then
+            echo "ERROR: Identity continuity check failed!"; exit 1
+          fi
+          supabase --workdir /tmp/skp-restore-dest stop --no-backup || true
+          rm -rf /tmp/skp-restore-dest /tmp/dest-sb.env /tmp/skp-ps-bak /tmp/t15-p*.txt /tmp/t15-nested.txt
+          echo "PASS T15-PS: Independent PG17+Storage CaptureBundle + VerifyArchive + IsolatedRestore + identity relink + all negative refusals!"
 
       - name: Run frontend lint, typecheck, and dual production builds
         working-directory: frontend
@@ -461,6 +571,31 @@ jobs:
           LOCAL_APP_URL=http://127.0.0.1:3000 \
           node frontend/tests/gate-c-login-ids-clerk.spec.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
+      - name: Run HR & Transport office UI Playwright review & emit redacted orientation packet (HR-1..5, TR-1..6)
+        run: |
+          mkdir -p artifacts/review-packet
+          RUN_MARKER=ci_pwrev_${{ github.run_id }} node tools/review/seed-school-review.mjs --out=/tmp/skp-pw-review-fixture.json
+          NODE_PATH=/tmp/pw/node_modules \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          REVIEW_PACKET_DIR=artifacts/review-packet \
+          node tests/browser/hr-transport-review-e2e.mjs --review-fixture=/tmp/skp-pw-review-fixture.json || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+          rm -f /tmp/skp-pw-review-fixture.json
+
+      - name: Run read-only informational website preview check (INFORMATIONAL_PREVIEW_MODE=true on port 3006)
+        run: |
+          mkdir -p artifacts/public-preview
+          (cd frontend && INFORMATIONAL_PREVIEW_MODE=true ENABLE_LIVE_FINANCE=false ENABLE_EXTERNAL_DELIVERY=false NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3006 npx next start -H 127.0.0.1 -p 3006 > /tmp/next-pubro.log 2>&1 &)
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3006/api/v1/health > /dev/null; then break; fi
+            sleep 1
+          done
+          NODE_PATH=/tmp/pw/node_modules \
+          PREVIEW_READONLY_URL=http://127.0.0.1:3006 \
+          PUBLIC_PREVIEW_DIR=artifacts/public-preview \
+          node tests/browser/public-informational-preview-e2e.mjs || (echo "--- NEXT PUBRO LOG ---" && cat /tmp/next-pubro.log && exit 1)
+          pkill -f "next start.*3006" || true
+          rm -f /tmp/next-pubro.log
+
       - name: Run isolated Postgres write rehearsal, interrupt/resume & zero-dup rerun (P2-D / R13)
         run: |
           CONFIRM_DISPOSABLE_REHEARSAL=SKP_ISOLATED_REHEARSAL \
@@ -493,6 +628,7 @@ jobs:
             frontend/tests/p7-closeout-r1-r6.test.mjs \
             frontend/tests/p8-00-contracts.test.mjs \
             frontend/tests/p8-2-target-validation.test.mjs \
+            frontend/tests/informational-preview-policy.test.mjs \
             packages/design/tests/design.test.mjs \
             packages/mobile-core/tests/mobile-core.test.mjs \
             packages/mobile-core/tests/offline-caps.test.mjs \
@@ -524,11 +660,31 @@ jobs:
             artifacts/browser/*
           if-no-files-found: ignore
 
+      - name: Upload private HR & Transport synthetic orientation packet (7-day retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-hr-transport-review-packet
+          path: artifacts/review-packet/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload private read-only informational website preview packet (7-day retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-public-preview-packet
+          path: artifacts/public-preview/*
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Tear down local app and disposable Supabase stack
         if: always()
         run: |
           if [ -n "${NEXT_PID:-}" ]; then kill "$NEXT_PID" 2>/dev/null || true; fi
+          supabase --workdir /tmp/skp-restore-dest stop --no-backup 2>/dev/null || true
           supabase stop --no-backup || true
+          rm -rf /tmp/skp-restore-dest /tmp/dest-sb.env /tmp/skp-ps-bak /tmp/t15-p*.txt /tmp/t15-nested.txt
           rm -f /tmp/local-supabase.env /tmp/skp-bootstrap.sql /tmp/skp-dump.custom /tmp/skp-restore.list /tmp/next-e2e.log /tmp/synth-obj.txt /tmp/synth-obj-dl.txt
 
   rollback-and-typegen-000029:
