@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Hardened loopback-only Windows School Review Launcher (`HR-1..HR-5`, `TR-1..TR-6`, & Login IDs clerk review).
 .DESCRIPTION
@@ -185,13 +185,29 @@ function Remove-OwnedRun {
   if ($manifest.webPid -and [int]$manifest.webPid -gt 0) {
     $proc = Get-Process -Id ([int]$manifest.webPid) -ErrorAction SilentlyContinue
     if ($proc) {
-      # Stop ONLY if we can verify process ownership via command line containing our run marker or loopback port
-      $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$manifest.webPid)" -ErrorAction SilentlyContinue
-      if ($cim -and $cim.CommandLine -match [regex]::Escape([string]$manifest.webPort)) {
-        Stop-Process -Id ([int]$manifest.webPid) -Force -ErrorAction SilentlyContinue
-        Write-SafeLine "CLEANUP_WEB_STOPPED pid=$($manifest.webPid)"
+      # Verify PID + recorded start time + command line match before terminating!
+      $startMatch = $true
+      if ($manifest.webStartTimeUtc) {
+        try {
+          $actualStart = $proc.StartTime.ToUniversalTime()
+          $expectedStart = [DateTime]::Parse([string]$manifest.webStartTimeUtc).ToUniversalTime()
+          if ([Math]::Abs(($actualStart - $expectedStart).TotalSeconds) -gt 5) { $startMatch = $false }
+        } catch { $startMatch = $false }
+      }
+      $cmdMatch = $true
+      if ($IsWindows -or $env:OS -eq "Windows_NT") {
+        $cim = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$manifest.webPid)" -ErrorAction SilentlyContinue
+        $cmdMatch = ($cim -and $cim.CommandLine -match [regex]::Escape([string]$manifest.webPort))
+      }
+      if ($startMatch -and $cmdMatch) {
+        Stop-Process -Id ([int]$manifest.webPid) -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 300
+        if (-not (Test-PortFree -Port ([int]$manifest.webPort))) {
+          throw "CLEANUP_FAILED: Web port $($manifest.webPort) remained occupied after stopping PID $($manifest.webPid); ownership.json preserved."
+        }
+        Write-SafeLine "CLEANUP_WEB_STOPPED pid=$($manifest.webPid) portReleased=$($manifest.webPort)"
       } else {
-        Write-SafeLine "CLEANUP_WEB_SKIPPED: PID $($manifest.webPid) no longer matches review web server."
+        Write-SafeLine "CLEANUP_WEB_SKIPPED: PID $($manifest.webPid) identity/start-time no longer matches review web server."
       }
     }
   }
@@ -310,6 +326,7 @@ $manifestObj = [ordered]@{
   dbPort = $DbPort
   webPort = $WebPort
   webPid = 0
+  webStartTimeUtc = ""
   createdAtUtc = (Get-Date).ToUniversalTime().ToString("o")
 }
 [System.IO.File]::WriteAllText($ManifestPath, ($manifestObj | ConvertTo-Json), $Utf8NoBom)
@@ -362,40 +379,55 @@ try {
   Invoke-CheckedNative -FilePath $tools["node"].Path -Arguments @((Join-Path $RepoRoot "tools\review\seed-school-review.mjs"), "--out=$CredsPath") -Label "seed-school-review"
 
   if (-not $NoStartWeb) {
-    Write-SafeLine "4/5 Starting loopback Next.js review server on http://127.0.0.1:$WebPort (explicit local env, hosted .env.local overridden)..."
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $tools["npm"].Path
-    $psi.WorkingDirectory = (Join-Path $RepoRoot "frontend")
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.ArgumentList.Add("exec")
-    $psi.ArgumentList.Add("--")
-    $psi.ArgumentList.Add("next")
-    $psi.ArgumentList.Add("dev")
-    $psi.ArgumentList.Add("-H")
-    $psi.ArgumentList.Add("127.0.0.1")
-    $psi.ArgumentList.Add("-p")
-    $psi.ArgumentList.Add([string]$WebPort)
-    # Explicit local overrides — neutralizes any hosted frontend/.env.local values!
-    $psi.Environment["NEXT_PUBLIC_SUPABASE_URL"] = $localApi
-    $psi.Environment["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"] = $localAnon
-    $psi.Environment["SUPABASE_SECRET_KEY"] = $localSr
-    $psi.Environment["NEXT_PUBLIC_APP_ORIGIN"] = "http://127.0.0.1:$WebPort"
-    $psi.Environment["ENABLE_EXTERNAL_DELIVERY"] = "false"
-    $psi.Environment["ENABLE_LIVE_FINANCE"] = "false"
-    $psi.Environment["SKP_REVIEW_RUN_MARKER"] = $RunMarker
-    foreach ($legacyKey in @("NEXT_PUBLIC_API_URL", "NEXTAUTH_URL", "NEXTAUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "FINANCE_VAULT_KEY", "GROQ_API_KEY", "GMAIL_USER", "GMAIL_APP_PASSWORD")) {
-      $psi.Environment[$legacyKey] = ""
+    Write-SafeLine "4/5 Starting loopback Next.js review server on http://127.0.0.1:$WebPort (direct node.exe + next bin, log files, explicit local env)..."
+    $nextBin = Join-Path $RepoRoot "frontend\node_modules\next\dist\bin\next"
+    if (-not (Test-Path $nextBin)) {
+      throw "STEP_FAILED: Next.js CLI binary not found at '$nextBin'. Run 'npm ci' inside frontend/ first."
     }
-    $webProc = [System.Diagnostics.Process]::Start($psi)
+    # Start-Process with file redirection avoids Windows npm.cmd/.ps1 shim bugs AND stdout/stderr pipe deadlocks!
+    $prevEnv = @{}
+    $overrideEnv = @{
+      "NEXT_PUBLIC_SUPABASE_URL" = $localApi
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY" = $localAnon
+      "SUPABASE_SECRET_KEY" = $localSr
+      "NEXT_PUBLIC_APP_ORIGIN" = "http://127.0.0.1:$WebPort"
+      "ENABLE_EXTERNAL_DELIVERY" = "false"
+      "ENABLE_LIVE_FINANCE" = "false"
+      "SKP_REVIEW_RUN_MARKER" = $RunMarker
+      "NEXT_PUBLIC_API_URL" = ""
+      "NEXTAUTH_URL" = ""
+      "NEXTAUTH_SECRET" = ""
+      "GOOGLE_CLIENT_ID" = ""
+      "GOOGLE_CLIENT_SECRET" = ""
+      "FINANCE_VAULT_KEY" = ""
+      "GROQ_API_KEY" = ""
+      "GMAIL_USER" = ""
+      "GMAIL_APP_PASSWORD" = ""
+    }
+    foreach ($ek in $overrideEnv.Keys) {
+      $prevEnv[$ek] = [Environment]::GetEnvironmentVariable($ek)
+      [Environment]::SetEnvironmentVariable($ek, $overrideEnv[$ek])
+    }
+    try {
+      $webProc = Start-Process -FilePath $tools["node"].Path `
+        -ArgumentList @($nextBin, "dev", "-H", "127.0.0.1", "-p", [string]$WebPort) `
+        -WorkingDirectory (Join-Path $RepoRoot "frontend") `
+        -RedirectStandardOutput $WebOutLog `
+        -RedirectStandardError $WebErrLog `
+        -PassThru -NoNewWindow
+    } finally {
+      foreach ($ek in $prevEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($ek, $prevEnv[$ek])
+      }
+    }
     $manifestObj.webPid = $webProc.Id
+    $manifestObj.webStartTimeUtc = $webProc.StartTime.ToUniversalTime().ToString("o")
     [System.IO.File]::WriteAllText($ManifestPath, ($manifestObj | ConvertTo-Json), $Utf8NoBom)
 
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
       Start-Sleep -Seconds 1
-      if ($webProc.HasExited) { throw "STEP_FAILED: Review web server exited early (code $($webProc.ExitCode))." }
+      if ($webProc.HasExited) { throw "STEP_FAILED: Review web server exited early (code $($webProc.ExitCode)). See $WebErrLog" }
       try {
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$WebPort/api/v1/health" -TimeoutSec 2
         if ($resp.status -eq "ok" -and $resp.supabaseReachable -eq $true -and $resp.deliveryMode -eq "disabled") {
@@ -405,7 +437,20 @@ try {
       } catch { }
     }
     if (-not $ready) { throw "STEP_FAILED: Review web server did not reach healthy state on http://127.0.0.1:$WebPort." }
-    Write-SafeLine "5/5 Review stack READY -> http://127.0.0.1:$WebPort (api=$localApi deliveryMode=disabled liveFinance=false)"
+
+    # Prove browser/API server and local disposable DB match the EXACT run-specific seeded fixture!
+    $credsObj = Get-Content $CredsPath -Raw | ConvertFrom-Json
+    $shortTag = $RunMarker.Substring([Math]::Max(0, $RunMarker.Length - 4)).ToUpper()
+    $markerVerifySql = "SELECT count(*) FROM public.job_applications WHERE reference_code = 'APP-REV-$shortTag';"
+    $markerCount = (@(& $tools["psql"].Path $localDb "--no-password" "-t" "-A" "-v" "ON_ERROR_STOP=1" "-c" $markerVerifySql 2>&1) -join "").Trim()
+    if ($markerCount -ne "1" -or $credsObj.runMarker -ne $RunMarker) {
+      throw "FIXTURE_VERIFY_FAILED: Expected run-specific fixture APP-REV-$shortTag count=1, got '$markerCount'."
+    }
+    $pubCheck = Invoke-RestMethod -Uri "http://127.0.0.1:$WebPort/api/v1/public/school" -TimeoutSec 5
+    if (-not $pubCheck.success) {
+      throw "FIXTURE_VERIFY_FAILED: Local web server /api/v1/public/school failed."
+    }
+    Write-SafeLine "5/5 Review stack READY -> http://127.0.0.1:$WebPort (marker=$RunMarker fixture=APP-REV-$shortTag api=$localApi deliveryMode=disabled liveFinance=false)"
   } else {
     Write-SafeLine "4/5 -NoStartWeb specified (stack + bootstrap + fixture ready at api=$localApi)."
   }

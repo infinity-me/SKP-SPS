@@ -47,6 +47,17 @@ test("refuses HostedRead without explicit -ConfirmHostedRead", () => {
   assert.match(r.stdout + r.stderr, /ConfirmHostedRead/);
 });
 
+test("refuses CaptureBundle HostedReadOnly without -ConfirmHostedRead and rejects non-skp_restore_ target", () => {
+  const safeOut = path.join(os.tmpdir(), "skp-bak-safe-check2");
+  const r1 = runPs(["-Mode", "CaptureBundle", "-SourceMode", "HostedReadOnly", "-ExpectedProjectRef", "pbabwsihoffmlujgykdp", "-OutputDir", safeOut]);
+  assert.notEqual(r1.status, 0);
+  assert.match(r1.stdout + r1.stderr, /ConfirmHostedRead|PG17|PostgreSQL 17/);
+
+  const r2 = runPs(["-Mode", "IsolatedRestore", "-TargetDbHost", "127.0.0.1", "-TargetDbName", "postgres", "-ArchivePath", "x.gpg"]);
+  assert.notEqual(r2.status, 0);
+  assert.match(r2.stdout + r2.stderr, /WRONG_TARGET_REFUSED/);
+});
+
 test("refuses IsolatedRestore targeting hosted Supabase host or project ref", () => {
   const r1 = runPs(["-Mode", "IsolatedRestore", "-TargetDbHost", "db.pbabwsihoffmlujgykdp.supabase.co", "-TargetDbName", "postgres", "-ArchivePath", "x.gpg"]);
   assert.notEqual(r1.status, 0);

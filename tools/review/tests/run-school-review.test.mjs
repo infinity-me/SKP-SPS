@@ -7,6 +7,16 @@ import os from "node:os";
 import path from "node:path";
 
 const SCRIPT = path.resolve("tools/review/run-school-review.ps1");
+const IS_WIN = process.platform === "win32";
+
+function writeStub(dir, name, winBody, posixBody) {
+  if (IS_WIN) {
+    fs.writeFileSync(path.join(dir, `${name}.cmd`), winBody);
+  } else {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, `#!/usr/bin/env bash\n${posixBody}\n`, { mode: 0o755 });
+  }
+}
 
 function runPs(args, envOverrides = {}) {
   return spawnSync("pwsh", ["-NoProfile", "-File", SCRIPT, ...args], {
@@ -42,8 +52,12 @@ test("detects missing Docker engine (docker stub exits 1)", () => {
   const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "skp-fakebin-"));
   const safeBase = fs.mkdtempSync(path.join(os.tmpdir(), "skp-revbase-"));
   try {
-    // Fake docker.cmd that exists on PATH but whose engine returns non-zero!
-    fs.writeFileSync(path.join(fakeBin, "docker.cmd"), "@echo off\r\necho error during connect 1>&2\r\nexit /b 1\r\n");
+    writeStub(
+      fakeBin,
+      "docker",
+      "@echo off\r\necho error during connect 1>&2\r\nexit /b 1\r\n",
+      "echo 'error during connect' >&2; exit 1"
+    );
     const r = runPs(["-Mode", "Preflight", "-BaseDir", safeBase, "-SkipAdbCheck"], {
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
     });
@@ -124,9 +138,9 @@ test("Start refuses hosted/non-loopback LOCAL_DB_URL and rolls back failed mid-s
   const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "skp-fakebin-mid-"));
   const safeBase = fs.mkdtempSync(path.join(os.tmpdir(), "skp-revmid-"));
   try {
-    fs.writeFileSync(path.join(fakeBin, "docker.cmd"), "@echo off\r\nif \"%1\"==\"info\" (echo 27.5.1 & exit /b 0)\r\necho docker 27.5.1\r\n");
-    fs.writeFileSync(path.join(fakeBin, "supabase.cmd"), "@echo off\r\nif \"%1\"==\"--version\" (echo 3.7.0 & exit /b 0)\r\nif \"%1\"==\"stop\" exit /b 0\r\necho simulated start failure 1>&2\r\nexit /b 1\r\n");
-    fs.writeFileSync(path.join(fakeBin, "psql.cmd"), "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n");
+    writeStub(fakeBin, "docker", "@echo off\r\nif \"%1\"==\"info\" (echo 27.5.1 & exit /b 0)\r\necho docker 27.5.1\r\n", "if [ \"${1:-}\" = \"info\" ]; then echo 27.5.1; else echo 'docker 27.5.1'; fi");
+    writeStub(fakeBin, "supabase", "@echo off\r\nif \"%1\"==\"--version\" (echo 3.7.0 & exit /b 0)\r\nif \"%1\"==\"stop\" exit /b 0\r\necho simulated start failure 1>&2\r\nexit /b 1\r\n", "if [ \"${1:-}\" = \"--version\" ]; then echo 3.7.0; exit 0; fi; if [ \"${1:-}\" = \"stop\" ]; then exit 0; fi; echo 'simulated start failure' >&2; exit 1");
+    writeStub(fakeBin, "psql", "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n", "if [ \"${1:-}\" = \"--version\" ]; then echo 'psql 17.12'; fi; exit 0");
     const rMid = runPs(["-Mode", "Start", "-RunMarker", "rev_midfail_1", "-BaseDir", safeBase, "-NoStartWeb", "-SkipAdbCheck"], {
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
     });
@@ -144,15 +158,18 @@ test("Start aborts on failed bootstrap / missing role count and rolls back clean
   const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "skp-fakebin-boot-"));
   const safeBase = fs.mkdtempSync(path.join(os.tmpdir(), "skp-revboot-"));
   try {
-    fs.writeFileSync(path.join(fakeBin, "docker.cmd"), "@echo off\r\nif \"%1\"==\"info\" (echo 27.5.1 & exit /b 0)\r\necho docker 27.5.1\r\n");
-    fs.writeFileSync(
-      path.join(fakeBin, "supabase.cmd"),
-      "@echo off\r\nif \"%1\"==\"--version\" (echo 3.7.0 & exit /b 0)\r\nif \"%1\"==\"status\" (echo API_URL=\"http://127.0.0.1:54321\"&echo ANON_KEY=\"anon\"&echo SERVICE_ROLE_KEY=\"sr\"&echo DB_URL=\"postgresql://postgres:postgres@127.0.0.1:54322/postgres\"&exit /b 0)\r\nexit /b 0\r\n"
+    writeStub(fakeBin, "docker", "@echo off\r\nif \"%1\"==\"info\" (echo 27.5.1 & exit /b 0)\r\necho docker 27.5.1\r\n", "if [ \"${1:-}\" = \"info\" ]; then echo 27.5.1; else echo 'docker 27.5.1'; fi");
+    writeStub(
+      fakeBin,
+      "supabase",
+      "@echo off\r\nif \"%1\"==\"--version\" (echo 3.7.0 & exit /b 0)\r\nif \"%1\"==\"status\" (echo API_URL=\"http://127.0.0.1:54321\"&echo ANON_KEY=\"anon\"&echo SERVICE_ROLE_KEY=\"sr\"&echo DB_URL=\"postgresql://postgres:postgres@127.0.0.1:54322/postgres\"&exit /b 0)\r\nexit /b 0\r\n",
+      "if [ \"${1:-}\" = \"--version\" ]; then echo 3.7.0; exit 0; fi; if [ \"${1:-}\" = \"status\" ]; then printf 'API_URL=\"http://127.0.0.1:54321\"\\nANON_KEY=\"anon\"\\nSERVICE_ROLE_KEY=\"sr\"\\nDB_URL=\"postgresql://postgres:postgres@127.0.0.1:54322/postgres\"\\n'; fi; exit 0"
     );
-    // Simulate psql returning wrong role/perm counts (e.g. missing role 23 instead of 24)!
-    fs.writeFileSync(
-      path.join(fakeBin, "psql.cmd"),
-      "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\necho %* | findstr /C:\"-t\" >nul && goto cnt\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n:cnt\r\necho 1,23,117,303,19\r\nexit /b 0\r\n"
+    writeStub(
+      fakeBin,
+      "psql",
+      "@echo off\r\nif \"%1\"==\"--version\" goto ver\r\necho %* | findstr /C:\"-t\" >nul && goto cnt\r\nexit /b 0\r\n:ver\r\necho psql 17.12\r\nexit /b 0\r\n:cnt\r\necho 1,23,117,303,19\r\nexit /b 0\r\n",
+      "if [ \"${1:-}\" = \"--version\" ]; then echo 'psql 17.12'; exit 0; fi; case \"$*\" in *-t*) echo '1,23,117,303,19';; esac; exit 0"
     );
     const rBoot = runPs(["-Mode", "Start", "-RunMarker", "rev_badrole_1", "-BaseDir", safeBase, "-NoStartWeb", "-SkipAdbCheck"], {
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,

@@ -12,8 +12,10 @@ EXPECTED_MANIFEST="artifacts/android-isolated/SHA256SUMS.txt"
 EXPECTED_CERT="${EXPECTED_CERT_SHA256:-fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c}"
 EXPECTED_VERSION_CODE=""
 RUN_MARKER="${RUN_MARKER:-}"
-FIXTURE_PATH="/tmp/skp-n25-fixture.json"
+FIXTURE_PATH="${FIXTURE_PATH:-}"
 REQUIRE_TOOLS=1
+SKIP_INSTALL=0
+REUSE_INSTALLED=0
 
 for ARG in "$@"; do
   case "$ARG" in
@@ -27,9 +29,29 @@ for ARG in "$@"; do
     --expected-version-code=*) EXPECTED_VERSION_CODE="${ARG#--expected-version-code=}" ;;
     --run-marker=*) RUN_MARKER="${ARG#--run-marker=}" ;;
     --fixture=*) FIXTURE_PATH="${ARG#--fixture=}" ;;
+    --skip-install) SKIP_INSTALL=1 ;;
+    --reuse-installed) REUSE_INSTALLED=1 ;;
     --no-require-tools) REQUIRE_TOOLS=0 ;;
   esac
 done
+
+PRIV_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/skp-n25-XXXXXX")"
+chmod 700 "$PRIV_TMP_DIR" 2>/dev/null || true
+if [ -z "$FIXTURE_PATH" ]; then
+  FIXTURE_PATH="$PRIV_TMP_DIR/skp-n25-fixture.json"
+fi
+EXT_FIXTURE_PATH="$PRIV_TMP_DIR/skp-ext-fixture.json"
+
+# Emit GitHub Actions mask commands ONLY inside GitHub Actions (never echo secrets to a local terminal!).
+mask_secret() {
+  if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -n "${1:-}" ]; then
+    printf '::add-mask::%s\n' "$1"
+  fi
+}
+
+cleanup_priv_tmp() {
+  rm -rf "$PRIV_TMP_DIR" 2>/dev/null || true
+}
 
 case "$MODE" in
   dry-run|install-only|preflight|full) ;;
@@ -195,7 +217,9 @@ if [ "$MODE" != "preflight" ]; then
 fi
 
 # ── 3. Exit read-only dry-run BEFORE registering ANY modifying cleanup! ───────
+# Exit cleanly BEFORE mutating device on dry-run; clean up empty private dir too.
 if [ "$MODE" = "dry-run" ]; then
+  cleanup_priv_tmp
   echo "DRY_RUN_COMPLETE: zero installs, zero settings mutated, zero tunnels created, zero launches."
   exit 0
 fi
@@ -216,6 +240,7 @@ restore_device() {
   for P in "${CREATED_PORTS[@]:-}"; do
     [ -n "$P" ] && adb_t reverse --remove "tcp:$P" >/dev/null 2>&1 || true
   done
+  cleanup_priv_tmp
   if [ "$CHANGED_FS" -eq 1 ]; then
     if [ "$ORIG_FS_PRESENT" -eq 0 ] || [ -z "$ORIG_FS_VAL" ] || [ "$ORIG_FS_VAL" = "null" ]; then
       # Key was originally absent — delete it; NEVER write literal "null"!
@@ -308,9 +333,26 @@ if [ "$MODE" = "preflight" ]; then
   exit 0
 fi
 
-# Install ONLY .isolated APKs side-by-side (.staging never touched!)
-adb_t install -r "$FAMILY_APK"
-adb_t install -r "$STAFF_APK"
+# Install ONLY .isolated APKs side-by-side (or reuse verified matching installed builds; .staging never touched!)
+install_or_reuse_isolated() {
+  local PKG="$1"
+  local APK="$2"
+  if [ "$SKIP_INSTALL" -eq 1 ]; then
+    echo "APK_INSTALL_SKIPPED pkg=$PKG (--skip-install)"
+    return 0
+  fi
+  if [ "$REUSE_INSTALLED" -eq 1 ] && [ -n "$EXPECTED_VERSION_CODE" ]; then
+    local INST_VC
+    INST_VC="$(adb_t shell dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | sed -n '1p' | tr -d '\r')"
+    if [ "$INST_VC" = "$EXPECTED_VERSION_CODE" ]; then
+      echo "APK_REUSED pkg=$PKG versionCode=$INST_VC"
+      return 0
+    fi
+  fi
+  adb_t install -r "$APK"
+}
+install_or_reuse_isolated "in.skpsps.family.isolated" "$FAMILY_APK"
+install_or_reuse_isolated "in.skpsps.staff.isolated" "$STAFF_APK"
 
 read_fix() {
   FIXTURE_PATH="$FIXTURE_PATH" node -e "const f=JSON.parse(require('fs').readFileSync(process.env.FIXTURE_PATH,'utf8')); console.log($1);"
@@ -322,10 +364,10 @@ GUARDIAN_EMAIL="$(read_fix 'f.accounts.guardian.email')"
 GUARDIAN_PASSWORD="$(read_fix 'f.accounts.guardian.password')"
 PUPIL_REG_NO="$(read_fix 'f.accounts.pupilA.registrationNo')"
 PUPIL_PASSWORD="$(read_fix 'f.accounts.pupilA.password')"
-echo "::add-mask::$STAFF_PASSWORD"
-echo "::add-mask::$STAFF_TOTP_SECRET"
-echo "::add-mask::$GUARDIAN_PASSWORD"
-echo "::add-mask::$PUPIL_PASSWORD"
+mask_secret "$STAFF_PASSWORD"
+mask_secret "$STAFF_TOTP_SECRET"
+mask_secret "$GUARDIAN_PASSWORD"
+mask_secret "$PUPIL_PASSWORD"
 
 make_totp() {
   node -e "
@@ -460,7 +502,7 @@ if maestro --device "$TARGET_SERIAL" test \
   REM=$(( 30 - ( $(date +%s) % 30 ) ))
   if [ "$REM" -lt 10 ]; then sleep "$(( REM + 1 ))"; fi
   STAFF_TOTP="$(make_totp "$STAFF_TOTP_SECRET")"
-  echo "::add-mask::$STAFF_TOTP"
+  mask_secret "$STAFF_TOTP"
   echo "=== N25 Step 1b-2: Staff MFA (aal2) + Attendance + Publish Compass N25 ==="
   if maestro --device "$TARGET_SERIAL" test \
     -e STAFF_TOTP="$STAFF_TOTP" \
@@ -572,14 +614,14 @@ fi
 # ── 6b. Post-N25 Extended Native Android Suite (N09, N12, N14, N16, N20, N21, N22, N23 sign-out-all) ──
 if [ "$OVERALL_RC" -eq 0 ] && [ -f "tools/mobile/seed-isolated-extended.mjs" ]; then
   echo "=== Seeding post-N25 extended fixtures (quiz N09, library 000901, transport trip GPS-off) ==="
-  node tools/mobile/seed-isolated-extended.mjs --fixture="$FIXTURE_PATH" --out=/tmp/skp-ext-fixture.json
-  EXT_TODAY="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).todayIst)")"
-  DRIVER_ID="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.driver.teacherId)")"
-  DRIVER_PASSWORD="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.driver.password)")"
-  LIBRARIAN_ID="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.librarian.teacherId)")"
-  LIBRARIAN_PASSWORD="$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/skp-ext-fixture.json','utf8')).accounts.librarian.password)")"
-  echo "::add-mask::$DRIVER_PASSWORD"
-  echo "::add-mask::$LIBRARIAN_PASSWORD"
+  node tools/mobile/seed-isolated-extended.mjs --fixture="$FIXTURE_PATH" --out="$EXT_FIXTURE_PATH"
+  EXT_TODAY="$(FIX="$EXT_FIXTURE_PATH" node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.FIX,'utf8')).todayIst)")"
+  DRIVER_ID="$(FIX="$EXT_FIXTURE_PATH" node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.FIX,'utf8')).accounts.driver.teacherId)")"
+  DRIVER_PASSWORD="$(FIX="$EXT_FIXTURE_PATH" node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.FIX,'utf8')).accounts.driver.password)")"
+  LIBRARIAN_ID="$(FIX="$EXT_FIXTURE_PATH" node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.FIX,'utf8')).accounts.librarian.teacherId)")"
+  LIBRARIAN_PASSWORD="$(FIX="$EXT_FIXTURE_PATH" node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.FIX,'utf8')).accounts.librarian.password)")"
+  mask_secret "$DRIVER_PASSWORD"
+  mask_secret "$LIBRARIAN_PASSWORD"
 
   if maestro --device "$TARGET_SERIAL" test \
     -e PUPIL_REG_NO="$PUPIL_REG_NO" \
@@ -598,8 +640,14 @@ if [ "$OVERALL_RC" -eq 0 ] && [ -f "tools/mobile/seed-isolated-extended.mjs" ]; 
     if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-open.yaml; then
       echo "MAESTRO_EXT_N16_OPEN=PASS"
       echo "=== N16 Step 2 (OFFLINE): Remove tcp:3000 reverse tunnel & save UNSENT draft ==="
-      adb_t reverse --remove tcp:3000 >/dev/null 2>&1 || true
-      N16_OFFLINE=1
+      # Only drop tcp:3000 when it was mapped by this run (never break unrelated developer ADB mappings!)
+      if printf '%s\n' "${CREATED_PORTS[@]:-}" | grep -qx '3000'; then
+        adb_t reverse --remove tcp:3000 >/dev/null 2>&1 || true
+        N16_OFFLINE=1
+      else
+        echo "ABORT: tcp:3000 was NOT created by this run — refusing to alter an unrelated ADB reverse mapping for N16 offline simulation."
+        OVERALL_RC=1
+      fi
       if maestro --device "$TARGET_SERIAL" test tests/mobile/maestro-n25-extended-staff-n16-save.yaml; then
         echo "MAESTRO_EXT_N16_SAVE_OFFLINE=PASS"
         echo "=== N16 Step 3 (OFFLINE FORCE-STOP): Kill & relaunch offline, resume UNSENT draft ==="
@@ -651,7 +699,7 @@ if [ "$OVERALL_RC" -eq 0 ] && [ -f "tools/mobile/seed-isolated-extended.mjs" ]; 
       dump_diag "ext-staff-depts"
     fi
   fi
-  rm -f /tmp/skp-ext-fixture.json
+  rm -f "$EXT_FIXTURE_PATH"
 fi
 
 # ── 7. Distinct Live font_scale Captures (baseline / 1.3 / 1.5 / return / cold 1.3 / cold 1.5) ──

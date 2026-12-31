@@ -60,31 +60,39 @@ $env:PGSERVICEFILE = "E:\skp-vault\pg_service.conf"
 $env:PGSERVICE     = "skp_staging_ro"
 $env:PGPASSWORD    = Read-Host "Enter Supabase DB password" -MaskInput
 
-# 3. Verify PG17 tools, TLS & target identity, then export logical archive preserving object GRANT/REVOKE
-pg_dump --no-password --format=custom --no-owner `
-  --schema=public --schema=app_private -f E:\skp-vault\skp-app-YYYYMMDD.dump
+# 3. Put app.dump, filtered restore.list, buckets.json, storage/, storage-SHA256SUMS.txt,
+#    migrations.json, config-inventory.json & SHA256SUMS.txt inside ONE protected bundle root!
+#    Prefer running the operational script directly (handles ALL steps, pagination, encryption & cleanup):
+.\tools\backup\skp-backup-operator.ps1 -Mode CaptureBundle -SourceMode HostedReadOnly `
+  -ConfirmHostedRead -ExpectedProjectRef pbabwsihoffmlujgykdp `
+  -PgServiceFile E:\skp-vault\pg_service.conf -PgServiceName skp_staging_ro `
+  -OutputDir E:\skp-vault\archives -BundleName skp-staging-YYYYMMDD `
+  -ReceiptPath E:\skp-vault\archives\receipt-YYYYMMDD.json
 
-# 3b. Filter ONLY managed supabase_admin DEFAULT ACL entries (keeps 100% of object ACLs!)
-pg_restore --list E:\skp-vault\skp-app-YYYYMMDD.dump | awk '
+#    (Or manually inside ONE E:\skp-vault\bundle\ directory — never leave dump/list beside it!)
+New-Item -ItemType Directory -Force E:\skp-vault\bundle\storage | Out-Null
+pg_dump --no-password --format=custom --no-owner `
+  --schema=public --schema=app_private -f E:\skp-vault\bundle\app.dump
+pg_restore --list E:\skp-vault\bundle\app.dump | awk '
   / DEFAULT ACL / && / supabase_admin([[:space:]]|$)/ { next }
   { print }
-' > E:\skp-vault\restore.list
+' > E:\skp-vault\bundle\restore.list
 
-# 4. Export Storage object bytes separately + complete bucket listing (listedComplete=true required!)
-#    + buckets.json + migrations.json + config-inventory.json (names/types only, ZERO secret values)
-#    + storage-SHA256SUMS.txt + SHA256SUMS.txt
+# 4. Export Storage object bytes into E:\skp-vault\bundle\storage\ + paginated complete listing
+#    (buckets.json listedComplete=true even for empty buckets!) + storage-SHA256SUMS.txt + SHA256SUMS.txt
 
-# 5. Bundle & encrypt symmetrically with AES-256 via stdin FD 0 (prompted safely — never argv!)
+# 5. Archive & encrypt the SINGLE bundle root symmetrically with AES-256 via stdin FD 0
 tar -czf E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz -C E:\skp-vault\bundle .
 & "C:\Program Files\Git\usr\bin\gpg.exe" --symmetric --cipher-algo AES256 `
-  -o E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz
+  -o E:\skp-vault\archives\skp-bundle-YYYYMMDD.tar.gz.gpg E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz
 
-# 6. Verify encrypted bundle & test restore into a SEPARATE disposable local Postgres 17 DB
-.\tools\backup\skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg
-.\tools\backup\skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_test -ArchivePath E:\skp-vault\skp-bundle-YYYYMMDD.tar.gz.gpg
+# 6. Verify encrypted bundle & test restore into a NEW EMPTY disposable local DB (`skp_restore_*` prefix required!)
+.\tools\backup\skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath E:\skp-vault\archives\skp-bundle-YYYYMMDD.tar.gz.gpg
+.\tools\backup\skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_verify -ArchivePath E:\skp-vault\archives\skp-bundle-YYYYMMDD.tar.gz.gpg
 
 # 7. Delete ALL plaintext immediately after verifying decrypted checksums & effective-grants audit!
-Remove-Item -Force E:\skp-vault\skp-app-*.dump, E:\skp-vault\skp-bundle-*.tar.gz
+Remove-Item -Recurse -Force E:\skp-vault\bundle
+Remove-Item -Force E:\skp-vault\skp-bundle-*.tar.gz
 Remove-Item Env:\PGPASSWORD, Env:\PGSERVICE, Env:\PGSERVICEFILE
 ```
 

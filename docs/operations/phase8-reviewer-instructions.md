@@ -4,26 +4,30 @@ Use these instructions alongside [`phase8-hr-transport-acceptance.md`](phase8-hr
 
 ## 1. Local Isolated Review Launcher (`tools/review/run-school-review.ps1`)
 
-**Windows Host Prerequisite Check (verified 2026-12-31):** `pwsh=7.6.11`, `node=v24.22.3`, `npm=11.12.1`, `gpg=OK`, `openssl=OK`, `adb=OK`; **`docker=MISSING`, `supabase=MISSING`, `psql=MISSING`, `pg_dump=MISSING`, `pg_restore=MISSING`, `maestro=MISSING`**. Unit/negative tests (`tools/review/tests/run-school-review.test.mjs`) **`8/8 PASS`** (non-loopback refusal, repo/OneDrive refusal, Docker engine-not-running detection, busy port conflict, ownership-manifest cleanup safety, idempotent cleanup, mid-start rollback, and failed bootstrap/missing-role rollback).
+**Windows Host Prerequisite Check (verified 2026-12-31):** `pwsh=7.6.11`, `node=v24.22.3`, `npm=11.12.1`, `java=25.0.1 LTS`, `scoop=v0.6.0 (main bucket only)`, `gpg=OK`, `openssl=OK`, `adb=OK`; **`docker=MISSING`, `supabase=MISSING`, `psql=MISSING`, `pg_dump=MISSING`, `pg_restore=MISSING`, `maestro=MISSING`**. Unit/negative tests (`tools/review/tests/run-school-review.test.mjs`) verify non-loopback refusal, repo/OneDrive refusal, Docker engine-not-running detection, busy port conflict, ownership-manifest cleanup safety, idempotent cleanup, mid-start rollback, and failed bootstrap/missing-role rollback.
 
-**Exact Windows install commands for missing tools (user-approved; run only when ready):**
+**Verified Windows install IDs (read-only `winget show` checked 2026-12-31; NOT installed automatically):**
 ```powershell
-winget install --id Docker.DockerDesktop -e
-winget install --id PostgreSQL.PostgreSQL.17 -e   # adds psql, pg_dump, pg_restore (17.x) to PATH
-winget install --id Supabase.CLI -e
+winget install --id Docker.DockerDesktop -e         # verified: 4.103.0 (launch once & confirm `docker info`)
+winget install --id PostgreSQL.PostgreSQL.17 -e     # verified: 17.12-4 (ensure PG17 bin/ is on PATH)
+winget install --id Supabase.CLI -e                 # verified: 3.8.0 (or add Scoop bucket: scoop bucket add supabase https://github.com/supabase/scoop-bucket.git && scoop install supabase)
 ```
-*(After installing Docker Desktop, launch it once and wait until `docker info` succeeds before running `-Mode Start`.)*
+*(Open a fresh PowerShell 7 window after installing so updated `PATH` entries load.)*
 
-**Single copyable sequence (same `-RunMarker`, disposable project outside OneDrive, explicit local child web env overriding `frontend/.env.local`):**
+**Startup sequence (run from repo root; stops on any error; keeps session alive for reviewers):**
 ```powershell
-$m = "rev_20261231_s1"
+$m = "rev_" + (Get-Date -Format "yyyyMMdd_HHmmss")
 .\tools\review\run-school-review.ps1 -Mode Preflight -RunMarker $m
-.\tools\review\run-school-review.ps1 -Mode Start     -RunMarker $m   # starts local stack + --emit-sql + psql ON_ERROR_STOP=1 + seeds + child Next.js on http://127.0.0.1:3000
-.\tools\review\run-school-review.ps1 -Mode Status    -RunMarker $m
-# Private sign-in credentials saved (ACL-locked to current user) at:
-#   %LOCALAPPDATA%\SKP-School-Review\$m\skp-review-credentials.json
-# Cleanup ONLY this run's owned PID, disposable Supabase project, and temp directory:
-.\tools\review\run-school-review.ps1 -Mode Cleanup   -RunMarker $m
+if ($LASTEXITCODE -ne 0) { throw "Review Preflight failed. Stop here and check the reported issue." }
+.\tools\review\run-school-review.ps1 -Mode Start -RunMarker $m
+if ($LASTEXITCODE -ne 0) { throw "Review Start failed. Stop here and check the reported issue." }
+.\tools\review\run-school-review.ps1 -Mode Status -RunMarker $m
+if ($LASTEXITCODE -ne 0) { throw "Review Status failed. Stop here and check the reported issue." }
+```
+
+**Separate cleanup command (run ONLY AFTER reviewers finish — never part of startup):**
+```powershell
+.\tools\review\run-school-review.ps1 -Mode Cleanup -RunMarker "<exact-marker-from-start>"
 ```
 
 ## 2. HR Reviewer (`hr_enabled = true`, `/staff/hr`)

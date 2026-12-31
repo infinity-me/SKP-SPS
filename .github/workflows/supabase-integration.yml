@@ -246,6 +246,61 @@ jobs:
             exit 1
           fi
           echo "PASS T15: Storage checksum matched ($ACTUAL_SHA)"
+          # 4. Real PowerShell operator end-to-end against disposable PG17 + multi-page private Storage + empty bucket!
+          if ! pg_dump --version | grep -qE '\b17(\.|\b)'; then
+            echo "Installing postgresql-client-17 to match Supabase PG17 major version..."
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+            export PATH="/usr/lib/postgresql/17/bin:$PATH"
+            echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          fi
+          # Seed 3 private Storage objects in a private bucket so -StoragePageSize 2 proves multi-page pagination!
+          curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/bucket" \
+            -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" -d '{"id":"t15-private","name":"t15-private","public":false}' > /dev/null || true
+          curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/bucket" \
+            -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" -d '{"id":"t15-empty","name":"t15-empty","public":false}' > /dev/null || true
+          for I in 1 2 3; do
+            printf "skp-private-page-obj-%s\n" "$I" > "/tmp/t15-p${I}.txt"
+            curl -sf -X POST "$LOCAL_SUPABASE_URL/storage/v1/object/t15-private/page-${I}.txt" \
+              -H "Authorization: Bearer $LOCAL_SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $LOCAL_SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Content-Type: text/plain" -H "x-upsert: true" --data-binary "@/tmp/t15-p${I}.txt" > /dev/null
+          done
+          # Confirm anon read on private object is DENIED (400/401/403/404)
+          ANON_PRIV_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$LOCAL_SUPABASE_URL/storage/v1/object/public/t15-private/page-1.txt")
+          if [ "$ANON_PRIV_STATUS" = "200" ]; then echo "ERROR: Private bucket object readable by anon!"; exit 1; fi
+          echo "PASS T15-PS: Private bucket anon read denied ($ANON_PRIV_STATUS)"
+          mkdir -p /tmp/skp-ps-bak
+          export SKP_BAK_PASS="$(openssl rand -hex 24)"
+          export SKP_BAK_SR_KEY="$LOCAL_SUPABASE_SERVICE_ROLE_KEY"
+          echo "::add-mask::$SKP_BAK_PASS"
+          pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
+            -Mode CaptureBundle -SourceMode LocalDisposable \
+            -OutputDir /tmp/skp-ps-bak -BundleName ci-pg17-real \
+            -SourceDbHost 127.0.0.1 -SourceDbPort 54322 -SourceDbName postgres -SourceDbUser postgres \
+            -SourceStorageUrl "$LOCAL_SUPABASE_URL" -SourceStorageKeyEnvVar SKP_BAK_SR_KEY \
+            -StoragePageSize 2 -PassphraseEnvVar SKP_BAK_PASS -ReceiptPath /tmp/skp-ps-bak/capture-receipt.json
+          pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
+            -Mode VerifyArchive -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS
+          psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_restore_ps_test;" -c "CREATE DATABASE skp_restore_ps_test;"
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/skp_restore_ps_test" --no-password -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA extensions; CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY); CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'; CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';"
+          pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 \
+            -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_ps_test -TargetDbUser postgres \
+            -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg \
+            -TargetStorageUrl "$LOCAL_SUPABASE_URL" -TargetStorageKeyEnvVar SKP_BAK_SR_KEY \
+            -PassphraseEnvVar SKP_BAK_PASS -ReceiptPath /tmp/skp-ps-bak/restore-receipt.json
+          # Confirm wrong passphrase and non-empty target DB are BOTH refused!
+          if SKP_BAK_PASS="wrong-passphrase-1234" pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode VerifyArchive -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+            echo "ERROR: Wrong passphrase unexpectedly succeeded on real PG17 archive!"; exit 1
+          fi
+          if pwsh -NoProfile -File tools/backup/skp-backup-operator.ps1 -Mode IsolatedRestore -TargetDbHost 127.0.0.1 -TargetDbPort 54322 -TargetDbName skp_restore_ps_test -ArchivePath /tmp/skp-ps-bak/ci-pg17-real.tar.gz.gpg -PassphraseEnvVar SKP_BAK_PASS >/dev/null 2>&1; then
+            echo "ERROR: Restore onto non-empty DB unexpectedly succeeded!"; exit 1
+          fi
+          rm -rf /tmp/skp-ps-bak /tmp/t15-p*.txt
+          echo "PASS T15-PS: Real PowerShell PG17 CaptureBundle + multi-page Storage + empty bucket + VerifyArchive + IsolatedRestore + negative refusals!"
 
       - name: Run frontend lint, typecheck, and dual production builds
         working-directory: frontend
@@ -443,6 +498,9 @@ jobs:
             packages/mobile-core/tests/offline-caps.test.mjs \
             tools/mobile/tests/version-consistency.test.mjs \
             tools/mobile/tests/pdf-plugin.test.mjs \
+            tools/mobile/tests/run-ci-n25-safety.test.mjs \
+            tools/review/tests/run-school-review.test.mjs \
+            tools/backup/tests/skp-backup-operator.test.mjs \
             tools/migration/tests/rehearsal.test.mjs
 
       - name: Verify Phase 7 preview script on enabled local app (port 3000) and fresh disabled app (port 3005)

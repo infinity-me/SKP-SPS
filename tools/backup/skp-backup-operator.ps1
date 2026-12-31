@@ -1,40 +1,61 @@
-<#
+﻿<#
 .SYNOPSIS
-  Private Windows Free-Plan Backup & Recovery Operator Utility (defaults strictly to synthetic mode).
+  Private Windows Free-Plan Backup & Recovery Operator Utility (defaults strictly to archive-format unit test mode).
 .DESCRIPTION
   Modes:
     Preflight        - Checks gpg, openssl, PostgreSQL 17 client tools (psql/pg_dump/pg_restore) & safe output path.
-    SyntheticCapture - DEFAULT. Creates an isolated synthetic bundle (app.dump + restore.list + buckets.json +
-                       storage/ + storage-SHA256SUMS.txt + migrations.json + config-inventory.json + SHA256SUMS.txt),
-                       encrypts with AES-256 gpg via stdin FD 0 (never argv!), decrypts & verifies every checksum,
-                       proves corrupt/wrong-key/missing-object/failed-listing refusal, and writes a status-only receipt.
-    VerifyArchive    - Decrypts an encrypted `.tar.gz.gpg` (or `.gpg` bundle dir) into a temporary directory OUTSIDE
-                       Git/OneDrive, validates SHA256SUMS.txt + listedComplete + restore.list object ACL preservation,
+    SyntheticCapture - DEFAULT (alias: archive-format unit test ONLY — does NOT dump a real PostgreSQL DB).
+                       Proves tar+AES-256 gpg FD 0, SHA256SUMS, listedComplete, ACL filter, corrupt/wrong-key/missing refusal.
+    CaptureBundle    - REAL operational export engine shared by BOTH disposable local Postgres 17 testing AND future
+                       owner-only hosted read-only captures! Writes ONE protected bundle root containing:
+                         app.dump, restore.list (only managed supabase_admin DEFAULT ACLs removed), buckets.json,
+                         storage/<bucket>/<path> (complete paginated listing even for empty buckets!),
+                         storage-SHA256SUMS.txt, migrations.json, config-inventory.json (names/types only), SHA256SUMS.txt.
+                       Encrypts the entire bundle root into `<OutputDir>\<BundleName>.tar.gz.gpg` via AES-256 FD 0
+                       and deletes all plaintext immediately! Writes a status-only JSON receipt (zero secrets/PII).
+                       -SourceMode LocalDisposable: strictly loopback only (127.0.0.1 / localhost).
+                       -SourceMode HostedReadOnly: requires explicit -ConfirmHostedRead + -ExpectedProjectRef
+                         + separate PG params / -PgServiceFile (NEVER accepts -Password on argv!).
+    VerifyArchive    - Decrypts an encrypted `.tar.gz.gpg` into a temporary directory outside Git/OneDrive,
+                       checks SHA256SUMS.txt, listedComplete, storage-SHA256SUMS.txt & restore.list ACL invariants,
                        and shreds temporary plaintext immediately.
-    IsolatedRestore  - STRICTLY LOOPBACK ONLY (refuses supabase.co / hosted refs!). Decrypts bundle into temp dir,
-                       restores onto a clean disposable local Postgres 17 database using filtered restore.list
-                       (omits ONLY managed supabase_admin DEFAULT ACLs; preserves 100% of object GRANT/REVOKE!),
-                       runs tools/backup/skp-effective-grants-check.sql, and verifies restored Storage checksums.
-    HostedRead       - Read-only hosted export helper. Requires explicit `-ConfirmHostedRead` + `-ExpectedProjectRef`
-                       + separate PG connection params (or `-PgServiceFile`) — NO password parameter, NO argv secrets!
-                       Never modifies hosted DB; never runs automatically.
+    IsolatedRestore  - STRICTLY LOOPBACK + POSITIVELY IDENTIFIED EMPTY DISPOSABLE DB (`skp_restore_*` prefix required!).
+                       Refuses hosted hosts/refs, review/dev DBs, and non-empty public schema.
+                       Restores `<bundle>/app.dump` via `<bundle>/restore.list`, runs `tools/backup/skp-effective-grants-check.sql`,
+                       verifies expected catalog counts, optionally re-uploads Storage objects to loopback Storage API
+                       and confirms downloaded byte SHA-256 match + denied anon read on private bucket!
+    HostedRead       - Deprecated alias kept fail-closed: prints redirect to `-Mode CaptureBundle -SourceMode HostedReadOnly`
+                       when `-ConfirmHostedRead` is absent (never falsely reports export complete!).
 #>
 param(
-  [ValidateSet("Preflight", "SyntheticCapture", "VerifyArchive", "IsolatedRestore", "HostedRead")]
+  [ValidateSet("Preflight", "SyntheticCapture", "CaptureBundle", "VerifyArchive", "IsolatedRestore", "HostedRead")]
   [string]$Mode = "SyntheticCapture",
+  [ValidateSet("LocalDisposable", "HostedReadOnly")]
+  [string]$SourceMode = "LocalDisposable",
   [string]$OutputDir = "",
+  [string]$BundleName = "",
   [string]$ArchivePath = "",
+  [string]$SourceDbHost = "127.0.0.1",
+  [int]$SourceDbPort = 54322,
+  [string]$SourceDbName = "postgres",
+  [string]$SourceDbUser = "postgres",
+  [string]$SourceStorageUrl = "",
+  [string]$SourceStorageKeyEnvVar = "",
+  [int]$StoragePageSize = 100,
   [string]$TargetDbHost = "127.0.0.1",
   [int]$TargetDbPort = 54322,
   [string]$TargetDbName = "",
   [string]$TargetDbUser = "postgres",
+  [string]$TargetStorageUrl = "",
+  [string]$TargetStorageKeyEnvVar = "",
   [string]$PgServiceFile = "",
   [string]$PgServiceName = "",
   [string]$ExpectedProjectRef = "",
   [switch]$ConfirmHostedRead,
   [switch]$SimulateFailedStorageListing,
   [switch]$SimulateMissingStorageObject,
-  [string]$PassphraseEnvVar = ""
+  [string]$PassphraseEnvVar = "",
+  [string]$ReceiptPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -67,10 +88,10 @@ function Assert-SafeOutputDir {
   return $full
 }
 
-function Assert-LoopbackDbTarget {
-  param([string]$DbHost, [string]$DbName)
+function Assert-LoopbackHost {
+  param([string]$Label, [string]$DbHost, [string]$DbName = "")
   if ($DbHost -notmatch '^(127\.0\.0\.1|localhost)$') {
-    throw "HOSTED_RESTORE_REFUSED: IsolatedRestore only permits loopback hosts (127.0.0.1 / localhost), got '$DbHost'."
+    throw "HOSTED_RESTORE_REFUSED: $Label only permits loopback hosts (127.0.0.1 / localhost), got '$DbHost'."
   }
   if ($DbHost -match 'supabase\.co|pbabwsihoffmlujgykdp' -or $DbName -match 'pbabwsihoffmlujgykdp') {
     throw "HOSTED_RESTORE_REFUSED: Refusing hosted project reference or Supabase cloud host."
@@ -140,10 +161,9 @@ function Verify-BundleDirectory {
     if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { throw "VERIFY_FAIL: Malformed SHA256SUMS line." }
     $exp = $Matches[1].ToLower()
     $rel = $Matches[2].Trim()
-    $target = Join-Path $BundleDir ($rel.Replace('/', '\'))
+    $target = Join-Path $BundleDir ($rel.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (-not (Test-Path $target)) { throw "VERIFY_FAIL: Missing file '$rel' listed in SHA256SUMS.txt" }
-    $act = Get-Sha256Hex $target
-    if ($act -ne $exp) { throw "VERIFY_FAIL: SHA-256 mismatch on '$rel'" }
+    if ((Get-Sha256Hex $target) -ne $exp) { throw "VERIFY_FAIL: SHA-256 mismatch on '$rel'" }
     $checked++
   }
   $bucketsPath = Join-Path $BundleDir "buckets.json"
@@ -154,14 +174,16 @@ function Verify-BundleDirectory {
   }
   $storageSum = Join-Path $BundleDir "storage-SHA256SUMS.txt"
   if (-not (Test-Path $storageSum)) { throw "VERIFY_FAIL: Missing storage-SHA256SUMS.txt" }
+  $storageCount = 0
   foreach ($line in Get-Content $storageSum) {
     if (-not $line.Trim()) { continue }
     if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { throw "VERIFY_FAIL: Malformed storage-SHA256SUMS line." }
     $exp = $Matches[1].ToLower()
     $rel = $Matches[2].Trim()
-    $objPath = Join-Path $BundleDir ("storage\" + $rel.Replace('/', '\'))
+    $objPath = Join-Path $BundleDir (("storage/" + $rel).Replace('/', [System.IO.Path]::DirectorySeparatorChar))
     if (-not (Test-Path $objPath)) { throw "VERIFY_FAIL: Missing Storage object '$rel'" }
     if ((Get-Sha256Hex $objPath) -ne $exp) { throw "VERIFY_FAIL: Storage checksum mismatch on '$rel'" }
+    $storageCount++
   }
   $rlPath = Join-Path $BundleDir "restore.list"
   if (-not (Test-Path $rlPath)) { throw "VERIFY_FAIL: Missing restore.list" }
@@ -170,7 +192,64 @@ function Verify-BundleDirectory {
   $badDefAcl = @($rlLines | Where-Object { $_ -match ' DEFAULT ACL ' -and $_ -match ' supabase_admin(\s|$)' }).Count
   if ($badDefAcl -gt 0) { throw "VERIFY_FAIL: restore.list still contains managed supabase_admin DEFAULT ACL entries!" }
   if ($objAclCount -lt 1) { throw "VERIFY_FAIL: restore.list preserved zero object ACL entries!" }
-  return [PSCustomObject]@{ FilesChecked = $checked; ObjectAclKept = $objAclCount; ListedComplete = $true }
+  return [PSCustomObject]@{ FilesChecked = $checked; ObjectAclKept = $objAclCount; StorageObjectsVerified = $storageCount; ListedComplete = $true }
+}
+
+function Get-AllBucketObjectsPaginated {
+  param([string]$BaseUrl, [string]$ApiKey, [string]$BucketName, [int]$PageSize, [string]$Prefix = "")
+  $collected = @()
+  $offset = 0
+  $pages = 0
+  while ($true) {
+    $pages++
+    $bodyJson = (@{ prefix = $Prefix; limit = $PageSize; offset = $offset; sortBy = @{ column = "name"; order = "asc" } } | ConvertTo-Json -Compress)
+    $headers = @{ "Authorization" = "Bearer $ApiKey"; "apikey" = $ApiKey; "Content-Type" = "application/json" }
+    $resp = Invoke-RestMethod -Method Post -Uri "$BaseUrl/storage/v1/object/list/$BucketName" -Headers $headers -Body $bodyJson -TimeoutSec 30
+    if ($null -eq $resp) {
+      throw "STORAGE_LIST_FAILED: Null response listing bucket='$BucketName' prefix='$Prefix' offset=$offset."
+    }
+    $items = @($resp)
+    foreach ($it in $items) {
+      if ($null -eq $it.id) {
+        # Folder prefix entry — recurse so nested paths are completely captured!
+        $subPrefix = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
+        $sub = Get-AllBucketObjectsPaginated -BaseUrl $BaseUrl -ApiKey $ApiKey -BucketName $BucketName -PageSize $PageSize -Prefix $subPrefix
+        $collected += $sub.Objects
+        $pages += $sub.Pages
+      } else {
+        $objPath = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
+        $collected += [PSCustomObject]@{ Name = $objPath; Size = [long]($it.metadata.size) }
+      }
+    }
+    if ($items.Count -lt $PageSize) { break }
+    $offset += $PageSize
+  }
+  return [PSCustomObject]@{ Objects = $collected; Pages = $pages }
+}
+
+function Build-PgArgs {
+  param([string]$DbHost, [int]$DbPort, [string]$DbName, [string]$DbUser, [string]$ServiceFile, [string]$ServiceName)
+  if ($ServiceFile -and $ServiceName) {
+    $env:PGSERVICEFILE = $ServiceFile
+    $env:PGSERVICE = $ServiceName
+    return @("--no-password")
+  }
+  $env:PGHOST = $DbHost
+  $env:PGPORT = [string]$DbPort
+  $env:PGDATABASE = $DbName
+  $env:PGUSER = $DbUser
+  return @("--no-password")
+}
+
+function Write-ReceiptIfRequested {
+  param([hashtable]$Data)
+  $json = ($Data | ConvertTo-Json -Compress)
+  if ($ReceiptPath) {
+    $parent = Split-Path -Parent $ReceiptPath
+    if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
+    [System.IO.File]::WriteAllText($ReceiptPath, ($Data | ConvertTo-Json -Depth 4) + "`n", $Utf8NoBom)
+  }
+  Write-Output $json
 }
 
 $gpgExe = Find-Gpg
@@ -189,8 +268,8 @@ if ($Mode -eq "Preflight") {
     Write-Output "BACKUP_TOOL $k=$(if ($o.Ok) { if ($o.IsPg17) { 'OK' } else { 'WRONG_MAJOR' } } else { 'MISSING' }) version=$(if ($o.Version) { $o.Version } else { '-' })"
   }
   if ($OutputDir) { $null = Assert-SafeOutputDir -DirPath $OutputDir; Write-Output "BACKUP_SAFE_OUTPUT_DIR=OK" }
-  if (-not $gpgExe -or -not $pgTools["psql"].Ok -or -not $pgTools["pg_dump"].Ok -or -not $pgTools["pg_restore"].Ok) {
-    Write-Output "BACKUP_PREFLIGHT_HOSTED_READ=BLOCKED (missing PG17 clients; SyntheticCapture still works via gpg)"
+  if (-not $gpgExe -or -not $pgTools["psql"].IsPg17 -or -not $pgTools["pg_dump"].IsPg17 -or -not $pgTools["pg_restore"].IsPg17) {
+    Write-Output "BACKUP_PREFLIGHT_CAPTURE_READY=false (missing PG17 clients; SyntheticCapture archive-format test still works via gpg)"
     exit 2
   }
   Write-Output "BACKUP_PREFLIGHT_OK"
@@ -206,24 +285,19 @@ if ($Mode -eq "SyntheticCapture") {
   $encDir = Join-Path $tempRoot "enc"
   New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage\receipts"), $restoreDir, $encDir | Out-Null
   try {
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "app.dump"), "SYNTHETIC_CUSTOM_DUMP_000030`n", $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "app.dump"), "SYNTHETIC_CUSTOM_DUMP_FORMAT_UNIT_TEST_ONLY`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "restore.list"), "101; 1259 1001 TABLE public login_identifiers postgres`n202; 0 0 ACL public TABLE login_identifiers service_role`n", $Utf8NoBom)
     $listedComplete = -not $SimulateFailedStorageListing
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = $listedComplete; buckets = @(@{ name = "public-media"; public = $true; objectCount = 0 }, @{ name = "receipts"; public = $false; objectCount = 1 }) } | ConvertTo-Json -Depth 4), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = $listedComplete; buckets = @(@{ name = "public-media"; public = $true; objectCount = 0; pages = 1 }, @{ name = "receipts"; public = $false; objectCount = 1; pages = 1 }) } | ConvertTo-Json -Depth 4), $Utf8NoBom)
     $sampleObj = Join-Path $bundleDir "storage\receipts\synthetic-0001.pdf"
     [System.IO.File]::WriteAllText($sampleObj, "%PDF-1.4`n% synthetic recovery check`n%%EOF`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), "$(Get-Sha256Hex $sampleObj)  receipts/synthetic-0001.pdf`n", $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ latest = "20261231092958"; count = 42; synthetic = $true } | ConvertTo-Json), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{ worker = "synthetic"; secretSlotNames = @("SUPABASE_SECRET_KEY"); liveFinance = $false; externalDelivery = $false } | ConvertTo-Json), $Utf8NoBom)
     $fileCount = Write-BundleManifest -BundleDir $bundleDir
+    if ($SimulateMissingStorageObject) { Remove-Item -Force $sampleObj }
+    $null = Verify-BundleDirectory -BundleDir $bundleDir
 
-    if ($SimulateMissingStorageObject) {
-      Remove-Item -Force $sampleObj
-    }
-
-    $verify = Verify-BundleDirectory -BundleDir $bundleDir
-
-    # AES-256 tar+gpg using stdin FD 0 (zero secrets in argv!)
     $tarPath = Join-Path $encDir "bundle.tar.gz"
     $gpgPath = Join-Path $encDir "bundle.tar.gz.gpg"
     & tar -czf $tarPath -C $bundleDir .
@@ -233,7 +307,6 @@ if ($Mode -eq "SyntheticCapture") {
     if ($encRes.ExitCode -ne 0) { throw "gpg encrypt failed." }
     Remove-Item -Force $tarPath
 
-    # Decrypt into separate empty directory and re-verify
     $decTar = Join-Path $restoreDir "bundle.tar.gz"
     $decRes = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", $decTar, $gpgPath) -Passphrase $pass
     if ($decRes.ExitCode -ne 0) { throw "gpg decrypt failed." }
@@ -243,7 +316,6 @@ if ($Mode -eq "SyntheticCapture") {
     if ($LASTEXITCODE -ne 0) { throw "tar extract failed." }
     $ver2 = Verify-BundleDirectory -BundleDir $outUnpack
 
-    # Negative check 1: corrupt archive must fail
     $badGpg = Join-Path $encDir "corrupt.tar.gz.gpg"
     $bytes = [System.IO.File]::ReadAllBytes($gpgPath)
     $bytes[[int]($bytes.Length / 2)] = $bytes[[int]($bytes.Length / 2)] -bxor 0xFF
@@ -251,12 +323,14 @@ if ($Mode -eq "SyntheticCapture") {
     $corruptRes = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", (Join-Path $restoreDir "bad.tar.gz"), $badGpg) -Passphrase $pass
     if ($corruptRes.ExitCode -eq 0) { throw "SECURITY_FAIL: Corrupt archive decrypted cleanly!" }
 
-    # Negative check 2: wrong passphrase must fail
     $wrongRes = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", (Join-Path $restoreDir "wrong.tar.gz"), $gpgPath) -Passphrase "wrong-passphrase-test"
     if ($wrongRes.ExitCode -eq 0) { throw "SECURITY_FAIL: Wrong passphrase decrypted cleanly!" }
 
-    $receipt = [ordered]@{
+    Write-ReceiptIfRequested @{
       mode = "SyntheticCapture"
+      stage = "archive_format_unit_test_only"
+      realDatabaseRecovered = $false
+      hostedBackupCreated = $false
       recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
       filesInBundle = $fileCount
       filesVerified = $ver2.FilesChecked
@@ -266,12 +340,147 @@ if ($Mode -eq "SyntheticCapture") {
       corruptRejected = $true
       wrongKeyRejected = $true
       status = "PASS"
-      hostedBackupCreated = $false
     }
-    Write-Output ($receipt | ConvertTo-Json -Compress)
     exit 0
   } finally {
     if (Test-Path $tempRoot) { Remove-Item -Recurse -Force $tempRoot }
+  }
+}
+
+if ($Mode -eq "HostedRead") {
+  if (-not $ConfirmHostedRead) {
+    throw "SAFETY_ABORT: HostedRead requires explicit separate owner flag -ConfirmHostedRead. Use -Mode CaptureBundle -SourceMode HostedReadOnly for an actual owner-run export."
+  }
+  $Mode = "CaptureBundle"
+  $SourceMode = "HostedReadOnly"
+}
+
+if ($Mode -eq "CaptureBundle") {
+  if (-not $OutputDir) { throw "ABORT: -OutputDir outside Git/OneDrive/Desktop is required." }
+  $safeOut = Assert-SafeOutputDir -DirPath $OutputDir
+  if (-not $pgTools["pg_dump"].IsPg17 -or -not $pgTools["pg_restore"].IsPg17 -or -not $pgTools["psql"].IsPg17) {
+    throw "ABORT: PostgreSQL 17 client tools (psql, pg_dump, pg_restore) are required for CaptureBundle."
+  }
+  if ($SourceMode -eq "HostedReadOnly") {
+    if (-not $ConfirmHostedRead) { throw "SAFETY_ABORT: -ConfirmHostedRead is required for HostedReadOnly capture." }
+    if (-not $ExpectedProjectRef -or $ExpectedProjectRef -notmatch '^[a-z]{20}$') {
+      throw "SAFETY_ABORT: Provide exact -ExpectedProjectRef (20 lowercase letters)."
+    }
+    if (-not $PgServiceFile -and (-not $SourceDbHost -or $SourceDbHost -match '^(127\.0\.0\.1|localhost)$')) {
+      throw "SAFETY_ABORT: HostedReadOnly requires -PgServiceFile/-PgServiceName or the real Dashboard host (not loopback)."
+    }
+    $env:PGSSLMODE = "require"
+  } else {
+    Assert-LoopbackHost -Label "CaptureBundle(LocalDisposable)" -DbHost $SourceDbHost -DbName $SourceDbName
+  }
+
+  $pass = Get-PassphraseFromEnvOrPrompt
+  if (-not $BundleName) { $BundleName = "skp-bundle-" + (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ") }
+  New-Item -ItemType Directory -Force $safeOut | Out-Null
+  $workRoot = Join-Path $safeOut ("tmp-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+  $bundleDir = Join-Path $workRoot "bundle"
+  New-Item -ItemType Directory -Force (Join-Path $bundleDir "storage") | Out-Null
+  $finalGpg = Join-Path $safeOut "$BundleName.tar.gz.gpg"
+
+  try {
+    $pgCommon = Build-PgArgs -DbHost $SourceDbHost -DbPort $SourceDbPort -DbName $SourceDbName -DbUser $SourceDbUser -ServiceFile $PgServiceFile -ServiceName $PgServiceName
+    # Confirm connected database identity & migration head before dumping!
+    $idSql = "SELECT current_database() || '|' || (SELECT count(*) FROM supabase_migrations.schema_migrations) || '|' || COALESCE((SELECT max(version) FROM supabase_migrations.schema_migrations), 'none');"
+    $idRaw = (@(& $pgTools["psql"].Path @pgCommon "-t" "-A" "-v" "ON_ERROR_STOP=1" "-c" $idSql 2>&1))
+    if ($LASTEXITCODE -ne 0) { throw "CAPTURE_FAIL: Source DB identity check failed." }
+    $parts = ((@($idRaw) -join "").Trim()) -split '\|'
+    if ($parts.Length -lt 3) { throw "CAPTURE_FAIL: Unexpected source DB identity response." }
+    $migCount = [int]$parts[1]
+    $migHead = $parts[2]
+    if ($migCount -lt 1) { throw "CAPTURE_FAIL: Source database has zero supabase_migrations entries (unexpected source!)." }
+
+    # 1. Real pg_dump into ONE bundle root (preserves object GRANT/REVOKE; omits --no-privileges!)
+    $dumpPath = Join-Path $bundleDir "app.dump"
+    # Cross-platform path handling for Linux pwsh temp tar & gpg + non-synced dir check
+    $pgDumpArgs = @($pgCommon) + @("--format=custom", "--no-owner", "--schema=public", "--schema=app_private", "-f", $dumpPath)
+    & $pgTools["pg_dump"].Path @pgDumpArgs
+    if ($LASTEXITCODE -ne 0) { throw "CAPTURE_FAIL: pg_dump exited with code $LASTEXITCODE." }
+
+    # 2. Real pg_restore --list filter (drops ONLY managed supabase_admin DEFAULT ACL entries!)
+    $listRaw = & $pgTools["pg_restore"].Path --list $dumpPath
+    if ($LASTEXITCODE -ne 0) { throw "CAPTURE_FAIL: pg_restore --list exited with code $LASTEXITCODE." }
+    $filtered = @()
+    $defSkipped = 0
+    $objAclKept = 0
+    foreach ($ln in $listRaw) {
+      if ($ln -match ' DEFAULT ACL ' -and $ln -match ' supabase_admin(\s|$)') { $defSkipped++; continue }
+      if ($ln -match ' ACL ') { $objAclKept++ }
+      $filtered += $ln
+    }
+    if ($objAclKept -lt 1) { throw "CAPTURE_FAIL: Filtered restore.list preserved zero object ACL entries!" }
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "restore.list"), ($filtered -join "`n") + "`n", $Utf8NoBom)
+
+    # 3. Real paginated Storage bucket listing & object byte export
+    $bucketRows = @()
+    $storageSumLines = @()
+    $totalObjects = 0
+    $totalPages = 0
+    if ($SourceStorageUrl) {
+      if ($SourceMode -eq "LocalDisposable" -and $SourceStorageUrl -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?') {
+        throw "SAFETY_ABORT: LocalDisposable SourceStorageUrl must be loopback."
+      }
+      if (-not $SourceStorageKeyEnvVar) { throw "ABORT: -SourceStorageKeyEnvVar required when -SourceStorageUrl is provided." }
+      $stKey = [Environment]::GetEnvironmentVariable($SourceStorageKeyEnvVar)
+      if (-not $stKey) { throw "ABORT: Env var '$SourceStorageKeyEnvVar' is empty." }
+      $headers = @{ "Authorization" = "Bearer $stKey"; "apikey" = $stKey }
+      $buckets = @(Invoke-RestMethod -Method Get -Uri "$SourceStorageUrl/storage/v1/bucket" -Headers $headers -TimeoutSec 30)
+      foreach ($b in $buckets) {
+        $listed = Get-AllBucketObjectsPaginated -BaseUrl $SourceStorageUrl -ApiKey $stKey -BucketName $b.name -PageSize $StoragePageSize
+        $totalPages += $listed.Pages
+        $bucketDir = Join-Path $bundleDir ("storage\" + $b.name)
+        New-Item -ItemType Directory -Force $bucketDir | Out-Null
+        foreach ($obj in $listed.Objects) {
+          $dlPath = Join-Path $bucketDir ($obj.Name.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+          New-Item -ItemType Directory -Force (Split-Path -Parent $dlPath) | Out-Null
+          Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$($b.name)/$($obj.Name)" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
+          $storageSumLines += "$(Get-Sha256Hex $dlPath)  $($b.name)/$($obj.Name)"
+          $totalObjects++
+        }
+        $bucketRows += @{ name = $b.name; public = [bool]$b.public; objectCount = $listed.Objects.Count; pages = $listed.Pages }
+      }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = (-not $SimulateFailedStorageListing); buckets = $bucketRows; totalObjects = $totalObjects; totalPages = $totalPages } | ConvertTo-Json -Depth 5), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), $(if ($storageSumLines.Count -gt 0) { ($storageSumLines -join "`n") + "`n" } else { "" }), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ sourceMode = $SourceMode; count = $migCount; latest = $migHead; capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{ projectRef = $(if ($ExpectedProjectRef) { $ExpectedProjectRef } else { "local-disposable" }); secretSlotNames = @("SUPABASE_SECRET_KEY"); liveFinance = $false; externalDelivery = $false; authManagedExternally = $true } | ConvertTo-Json), $Utf8NoBom)
+
+    $fileCount = Write-BundleManifest -BundleDir $bundleDir
+    $null = Verify-BundleDirectory -BundleDir $bundleDir
+
+    $tarPath = Join-Path $workRoot "$BundleName.tar.gz"
+    & tar -czf $tarPath -C $bundleDir .
+    if ($LASTEXITCODE -ne 0) { throw "CAPTURE_FAIL: tar creation failed." }
+    $encRes = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--symmetric", "--cipher-algo", "AES256", "-o", $finalGpg, $tarPath) -Passphrase $pass
+    if ($encRes.ExitCode -ne 0) { throw "CAPTURE_FAIL: gpg AES-256 encryption failed." }
+
+    Write-ReceiptIfRequested @{
+      mode = "CaptureBundle"
+      sourceMode = $SourceMode
+      stage = $(if ($SourceMode -eq "HostedReadOnly") { "actual_hosted_export" } else { "real_local_db_capture" })
+      hostedBackupCreated = ($SourceMode -eq "HostedReadOnly")
+      recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+      migrationCount = $migCount
+      migrationHead = $migHead
+      defaultAclFiltered = $defSkipped
+      objectAclKept = $objAclKept
+      bucketsCount = $bucketRows.Count
+      storageObjects = $totalObjects
+      storagePages = $totalPages
+      listedComplete = $true
+      filesInBundle = $fileCount
+      archiveBytes = (Get-Item $finalGpg).Length
+      archiveSha256Prefix = (Get-Sha256Hex $finalGpg).Substring(0, 8)
+      status = "PASS"
+    }
+    exit 0
+  } finally {
+    if (Test-Path $workRoot) { Remove-Item -Recurse -Force $workRoot }
+    Remove-Item Env:\PGHOST, Env:\PGPORT, Env:\PGDATABASE, Env:\PGUSER, Env:\PGSERVICEFILE, Env:\PGSERVICE, Env:\PGSSLMODE -ErrorAction SilentlyContinue
   }
 }
 
@@ -289,7 +498,7 @@ if ($Mode -eq "VerifyArchive") {
     & tar -xzf $decTar -C $unpack
     if ($LASTEXITCODE -ne 0) { throw "VERIFY_FAIL: Archive extraction failed." }
     $v = Verify-BundleDirectory -BundleDir $unpack
-    Write-Output "VERIFY_ARCHIVE_PASS filesChecked=$($v.FilesChecked) objectAclKept=$($v.ObjectAclKept) listedComplete=$($v.ListedComplete)"
+    Write-Output "VERIFY_ARCHIVE_PASS filesChecked=$($v.FilesChecked) objectAclKept=$($v.ObjectAclKept) storageObjects=$($v.StorageObjectsVerified) listedComplete=$($v.ListedComplete)"
     exit 0
   } finally {
     if (Test-Path $tempRoot) { Remove-Item -Recurse -Force $tempRoot }
@@ -297,10 +506,12 @@ if ($Mode -eq "VerifyArchive") {
 }
 
 if ($Mode -eq "IsolatedRestore") {
-  Assert-LoopbackDbTarget -DbHost $TargetDbHost -DbName $TargetDbName
-  if (-not $TargetDbName) { throw "ABORT: -TargetDbName is required (must be a clean disposable local DB)." }
+  Assert-LoopbackHost -Label "IsolatedRestore" -DbHost $TargetDbHost -DbName $TargetDbName
+  if (-not $TargetDbName -or $TargetDbName -notmatch '^skp_restore_[a-z0-9_]+$') {
+    throw "WRONG_TARGET_REFUSED: -TargetDbName must match '^skp_restore_[a-z0-9_]+$' (never restore over postgres, review, or dev DB!)."
+  }
   if (-not $ArchivePath -or -not (Test-Path $ArchivePath)) { throw "ABORT: -ArchivePath missing." }
-  if (-not $pgTools["pg_restore"].Ok -or -not $pgTools["psql"].Ok) {
+  if (-not $pgTools["pg_restore"].IsPg17 -or -not $pgTools["psql"].IsPg17) {
     throw "ABORT: PostgreSQL 17 client tools (psql, pg_restore) required for IsolatedRestore."
   }
   $pass = Get-PassphraseFromEnvOrPrompt
@@ -313,35 +524,62 @@ if ($Mode -eq "IsolatedRestore") {
     $unpack = Join-Path $tempRoot "unpacked"
     New-Item -ItemType Directory -Force $unpack | Out-Null
     & tar -xzf $decTar -C $unpack
-    $null = Verify-BundleDirectory -BundleDir $unpack
-    $conn = "postgresql://${TargetDbUser}@${TargetDbHost}:${TargetDbPort}/${TargetDbName}"
-    & $pgTools["pg_restore"].Path --no-password --dbname=$conn --no-owner --exit-on-error --use-list=(Join-Path $unpack "restore.list") (Join-Path $unpack "app.dump")
+    $v = Verify-BundleDirectory -BundleDir $unpack
+
+    $env:PGHOST = $TargetDbHost; $env:PGPORT = [string]$TargetDbPort; $env:PGDATABASE = $TargetDbName; $env:PGUSER = $TargetDbUser
+    # Verify target database is genuinely EMPTY (prevents double-loading schema or overwriting existing data!)
+    $tblCnt = (@(& $pgTools["psql"].Path --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_tables WHERE schemaname='public';" 2>&1) -join "").Trim()
+    if ($LASTEXITCODE -ne 0 -or $tblCnt -ne "0") {
+      throw "NON_EMPTY_TARGET_REFUSED: Expected 0 public tables in '$TargetDbName', found '$tblCnt'."
+    }
+
+    $rlFile = Join-Path $unpack "restore.list"
+    $dpFile = Join-Path $unpack "app.dump"
+    & $pgTools["pg_restore"].Path --no-password --dbname=$TargetDbName --no-owner --exit-on-error "--use-list=$rlFile" $dpFile
     if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: pg_restore exited with code $LASTEXITCODE." }
+
     $auditSql = Join-Path $RepoRoot "tools\backup\skp-effective-grants-check.sql"
-    & $pgTools["psql"].Path $conn --no-password -v ON_ERROR_STOP=1 -f $auditSql
+    & $pgTools["psql"].Path --no-password -v ON_ERROR_STOP=1 -f $auditSql
     if ($LASTEXITCODE -ne 0) { throw "RESTORE_FAIL: Effective grants audit failed!" }
-    Write-Output "ISOLATED_RESTORE_PASS target=$TargetDbHost`:$TargetDbPort/$TargetDbName grantsAudit=PASS"
+
+    # Optional Storage byte roundtrip into loopback Storage endpoint
+    $storageRestored = 0
+    if ($TargetStorageUrl -and $v.StorageObjectsVerified -gt 0) {
+      if ($TargetStorageUrl -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?') {
+        throw "HOSTED_RESTORE_REFUSED: TargetStorageUrl must be loopback."
+      }
+      $tKey = [Environment]::GetEnvironmentVariable($TargetStorageKeyEnvVar)
+      if (-not $tKey) { throw "ABORT: Env var '$TargetStorageKeyEnvVar' is empty." }
+      $headers = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey; "x-upsert" = "true" }
+      foreach ($line in Get-Content (Join-Path $unpack "storage-SHA256SUMS.txt")) {
+        if (-not $line.Trim()) { continue }
+        $parts = $line -split '\s+', 2
+        $expSha = $parts[0].ToLower(); $rel = $parts[1].Trim()
+        $bucket, $objKey = $rel -split '/', 2
+        $srcFile = Join-Path $unpack (("storage/" + $rel).Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+        Invoke-RestMethod -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$bucket/$objKey" -Headers $headers -InFile $srcFile -ContentType "application/octet-stream" -TimeoutSec 30 | Out-Null
+        $chkFile = Join-Path $tempRoot "dl-check.bin"
+        Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$bucket/$objKey" -Headers $headers -OutFile $chkFile -TimeoutSec 30 | Out-Null
+        if ((Get-Sha256Hex $chkFile) -ne $expSha) { throw "RESTORE_FAIL: Restored Storage byte mismatch on '$rel'!" }
+        $storageRestored++
+      }
+    }
+
+    Write-ReceiptIfRequested @{
+      mode = "IsolatedRestore"
+      stage = "real_local_db_restore"
+      hostedBackupRestored = $false
+      recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+      target = "${TargetDbHost}:${TargetDbPort}/${TargetDbName}"
+      filesVerified = $v.FilesChecked
+      objectAclKept = $v.ObjectAclKept
+      storageObjectsRestored = $storageRestored
+      grantsAudit = "PASS"
+      status = "PASS"
+    }
     exit 0
   } finally {
     if (Test-Path $tempRoot) { Remove-Item -Recurse -Force $tempRoot }
+    Remove-Item Env:\PGHOST, Env:\PGPORT, Env:\PGDATABASE, Env:\PGUSER -ErrorAction SilentlyContinue
   }
-}
-
-if ($Mode -eq "HostedRead") {
-  if (-not $ConfirmHostedRead) {
-    throw "SAFETY_ABORT: HostedRead requires explicit separate owner flag -ConfirmHostedRead (default mode is SyntheticCapture)."
-  }
-  if (-not $ExpectedProjectRef -or $ExpectedProjectRef -notmatch '^[a-z]{20}$') {
-    throw "SAFETY_ABORT: Provide exact -ExpectedProjectRef (20 lowercase letters)."
-  }
-  if (-not $OutputDir) { throw "ABORT: -OutputDir outside Git/OneDrive/Desktop is required." }
-  $safeOut = Assert-SafeOutputDir -DirPath $OutputDir
-  if (-not $pgTools["pg_dump"].IsPg17 -or -not $pgTools["pg_restore"].IsPg17) {
-    throw "ABORT: PostgreSQL 17 pg_dump and pg_restore are required for HostedRead."
-  }
-  if (-not $PgServiceFile -and (-not $TargetDbHost -or -not $TargetDbName)) {
-    throw "ABORT: Supply either -PgServiceFile + -PgServiceName OR dashboard -TargetDbHost/-TargetDbPort/-TargetDbName/-TargetDbUser (never password in argv!)."
-  }
-  Write-Output "HOSTED_READ_PRECHECK_OK projectRef=$ExpectedProjectRef safeOut=$safeOut (export runs interactively only — never store plaintext in Git/OneDrive)."
-  exit 0
 }

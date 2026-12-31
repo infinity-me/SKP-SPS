@@ -1,6 +1,6 @@
 # Cloudflare Workers Staging Deployment Runbook
 
-> **Live Staging Updated (2026-12-31 — Gate C `32d54c6` / Worker `8aec5d9e`):** Live Worker `skp-school-os-staging` runs **`8aec5d9e-b6ca-4e29-a188-fb4169921f03`** (Deployment **`41dea36f-5fc0-4bfc-b726-bb0ff837d9c0`**, built from clean detached worktree pinned to **`32d54c681cc0122be9d030d680bf57dd6a410427`**) over unchanged hosted Supabase `pbabwsihoffmlujgykdp` migration **`20261231092958` `phase8_school_id_login`** (`42` entries, `208/208` public RLS ON, zero SQL changes). Owner private 4 checks on **`8aec5d9e`** are **`PENDING OWNER VERIFICATION`** (`7498ed98`'s `4/4 PASS` belongs strictly to that prior version).
+> **Live Staging Updated (2026-12-31 — Gate C `32d54c6` / Worker `8aec5d9e`, Owner `4/4 PASS`):** Live Worker `skp-school-os-staging` runs **`8aec5d9e-b6ca-4e29-a188-fb4169921f03`** (Deployment **`41dea36f-5fc0-4bfc-b726-bb0ff837d9c0`**, clean detached **`32d54c681cc0122be9d030d680bf57dd6a410427`**) over unchanged hosted Supabase `pbabwsihoffmlujgykdp` migration **`20261231092958` `phase8_school_id_login`** (`42` entries, `208/208` public RLS ON, zero SQL changes). **Owner private 4 checks on `8aec5d9e`: `4/4 PASS`** (Admin MFA, `server-status 5/5`, `/admin/login-ids`, logout `401`). Historical `7498ed98` (`3dd42ac`) `4/4 PASS` retained separately below as rollback baseline.
 
 ## Latest Deployed Version (2026-12-31 — Gate C Hardened Login IDs Worker, No Migration)
 
@@ -10,7 +10,7 @@
 - **Diff vs Previous `7498ed98` (`3dd42ac`):** Only **4** runtime files (`frontend/src/app/admin/login-ids/page.tsx`, `frontend/src/app/api/v1/admin/login-identifiers/route.ts`, `frontend/src/lib/auth/login-id-eligibility.ts`, `frontend/src/server/operations/db.ts`) + **1** Playwright spec. Zero SQL changes.
 - **Remote Non-Writing Verification on `8aec5d9e` (`225/225 PASS`, `0` retries):** **`193/193`** Phase 7 (`--expect-live-finance-off`, cold `/api/v1/health` `3,322ms`, warm `443ms`/`1,623ms`; re-probe `498ms`/`472ms`), **`21/21`** `verify-phase8-remote-guards.mjs`, **`11/11`** explicit Gate C probes (`anon list`/`auditOnly`/`profilesOnly`/`linkedRecordsFor` `401 private, no-store`, `limit=999` `422 private, no-store`, `/admin/login-ids` `307`, `school-id-login` x-origin `403` & email `422`, `learning` malformed anon `401`, `outbox` `503`, `payment-instructions` `403`), `GATE_C_LIVE_CHUNKS=17 BAD_HITS=0`.
 - **Safe Rollback Target (if incident recovery explicitly authorized):** Restore **exact** immediately preceding **`7498ed98-aee7-4b37-a6af-403504e50114`** (`3dd42ac`). **NEVER** roll back to `f8670956` or `a6799908`.
-- **Owner Private Checks on `8aec5d9e`:** **`PENDING OWNER VERIFICATION`** (Admin Email+MFA login → `server-status 5/5` → `/admin/login-ids` EN/HI/search/no UUID input → logout fresh `401`).
+- **Owner Private Checks on `8aec5d9e` (2026-12-31): `4/4 PASS`** — Admin Email + MFA `PASS`, `server-status 5/5` `PASS`, `/admin/login-ids` `PASS`, logout fresh `401` `PASS`.
 - **Known Deferred Risks (NOT applied; require future `000031` + hosted backup first):** Atomic write+audit RPC (`writeAuditEventStrict` reports `auditWarning` separately today) and revoking unused recovery tokens on suspend/reactivate.
 
 ## Previous Deployed Version (2026-12-31 — Phase 8 `000030` / Worker `7498ed98`)
