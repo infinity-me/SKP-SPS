@@ -138,20 +138,27 @@ for (const [key, enabled] of [
   await admin.from("feature_flags").upsert({ school_id: schoolId, key, enabled }, { onConflict: "school_id,key" });
 }
 
+const must = (res, label) => {
+  assert.ifError(res.error, `${label}: ${res.error?.message}`);
+  assert.ok(res.data, `${label}: missing returned row`);
+  return res.data;
+};
+
 // Academic core + two eligible students + dual-role parent/employee
-const { data: ay } = await admin.from("academic_years").insert({
-  school_id: schoolId, code: `REV-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true,
-}).select("id").single();
-const { data: term } = await admin.from("terms").insert({
+// is_active: false avoids clashing with the school's single active academic year unique index
+const ay = must(await admin.from("academic_years").insert({
+  school_id: schoolId, code: `REV-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false,
+}).select("id").single(), "academic_years");
+const term = must(await admin.from("terms").insert({
   school_id: schoolId, academic_year_id: ay.id, name: `Term 1 ${shortTag}`, starts_on: "2026-04-01", ends_on: "2026-09-30", sort_order: 1,
-}).select("id").single();
-const { data: gv } = await admin.from("grading_versions").insert({
+}).select("id").single(), "terms");
+const gv = must(await admin.from("grading_versions").insert({
   school_id: schoolId, code: `GV-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, rules: { bands: [{ min: 80, grade: "A" }, { min: 60, grade: "B" }] }, effective_from: "2026-04-01",
-}).select("id").single();
-const { data: cls } = await admin.from("classes").insert({
+}).select("id").single(), "grading_versions");
+const cls = must(await admin.from("classes").insert({
   school_id: schoolId, code: `RC-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, name: `Class R-${shortTag}`, sort_order: 88,
-}).select("id").single();
-const { data: sec } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
+}).select("id").single(), "classes");
+const sec = must(await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single(), "sections");
 
 const hrOfficer = await createAccount(schoolId, ["hr"], `HR Reviewer ${shortTag}`, { enrollMfa: true, idRaw: `HR-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
 const transportMgr = await createAccount(schoolId, ["transport_manager"], `Transport Manager ${shortTag}`, { enrollMfa: true, idRaw: `TM-${shortTag}`, idCategory: "staff", sourceKind: "manual_school_id" });
@@ -190,57 +197,57 @@ assert.ifError((await admin.from("guardian_student_links").insert([
 ])).error);
 
 // HR-1..HR-4 prerequisites: approved applicant + dual-role employee + private doc metadata
-const { data: vac } = await admin.from("job_vacancies").insert({
+const vac = must(await admin.from("job_vacancies").insert({
   school_id: schoolId, title: `Science Teacher Review ${shortTag}`, department: "Academics", description: "Synthetic review vacancy", status: "open", created_by: hrOfficer.profileId,
-}).select("id").single();
-const { data: appRow } = await admin.from("job_applications").insert({
+}).select("id").single(), "job_vacancies");
+const appRow = must(await admin.from("job_applications").insert({
   school_id: schoolId, vacancy_id: vac.id, reference_code: `APP-REV-${shortTag}`, applicant_name: `Synthetic Applicant ${shortTag}`, contact_phone: "9000000000", status: "offered",
-}).select("id").single();
-const { data: dualEmp } = await admin.from("employees").insert({
+}).select("id").single(), "job_applications");
+const dualEmp = must(await admin.from("employees").insert({
   school_id: schoolId, employee_no: `DUAL-${shortTag}`, profile_id: dualEmpGuardian.profileId, full_name: `Dual Emp Parent ${shortTag}`, designation: "Teacher", status: "active", joined_on: "2025-04-01",
-}).select("id").single();
+}).select("id").single(), "employees");
 dualEmpGuardian.schoolId = `DUAL-${shortTag}`;
 assert.ifError((await admin.from("login_identifiers").insert({
   school_id: schoolId, profile_id: dualEmpGuardian.profileId, category: "staff", identifier_raw: `DUAL-${shortTag}`, identifier_norm: `DUAL-${shortTag}`, source_kind: "employee_no", source_record_id: dualEmp.id, has_personal_email: true, status: "active",
 })).error);
 const samplePdf = Buffer.from("%PDF-1.4\n% synthetic review doc\n%%EOF\n");
 const sampleSha = crypto.createHash("sha256").update(samplePdf).digest("hex");
-const { data: docMeta } = await admin.from("employee_documents").insert({
+const docMeta = must(await admin.from("employee_documents").insert({
   school_id: schoolId, employee_id: dualEmp.id, doc_type: "appointment_letter", file_name: "synthetic-review-doc.pdf", object_key: `review/${RUN_MARKER}/synthetic-doc.pdf`, mime_type: "application/pdf", byte_size: samplePdf.length, sha256_hex: sampleSha, uploaded_by: hrOfficer.profileId,
-}).select("id").single();
+}).select("id").single(), "employee_documents");
 
 // TR-1..TR-5 prerequisites: capacity=1 vehicle/route + stop + active trip with GPS OFF
-const { data: veh } = await admin.from("transport_vehicles").insert({
+const veh = must(await admin.from("transport_vehicles").insert({
   school_id: schoolId, vehicle_no: `UP52RV${Math.floor(1000 + Math.random() * 8999)}`, label: `Review Van ${shortTag}`, capacity: 1, status: "active",
-}).select("id").single();
-const { data: stop } = await admin.from("transport_stops").insert({
+}).select("id").single(), "transport_vehicles");
+const stop = must(await admin.from("transport_stops").insert({
   school_id: schoolId, code: `RV-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, name: `Manihari Review Stop ${shortTag}`, landmark: "Deoria Road", status: "active",
-}).select("id").single();
-const { data: route } = await admin.from("transport_routes").insert({
+}).select("id").single(), "transport_stops");
+const route = must(await admin.from("transport_routes").insert({
   school_id: schoolId, route_code: `RR-${shortTag}-${crypto.randomUUID().slice(0, 3)}`, name: `Route Cap-1 Review ${shortTag}`, direction: "morning", vehicle_id: veh.id, driver_profile_id: driver.profileId, effective_capacity: 1, effective_from: todayIst, status: "active",
-}).select("id").single();
+}).select("id").single(), "transport_routes");
 assert.ifError((await admin.from("transport_route_stops").insert({ school_id: schoolId, route_id: route.id, stop_id: stop.id, stop_order: 1 })).error);
-const { data: trip } = await admin.from("transport_trips").insert({
+const trip = must(await admin.from("transport_trips").insert({
   school_id: schoolId, route_id: route.id, vehicle_id: veh.id, driver_profile_id: driver.profileId, trip_date: todayIst, direction: "morning", status: "active",
   roster_snapshot: [{ studentId: stuA.id, name: `आरोही समीक्षा ${shortTag}`, stop: `Manihari Review Stop ${shortTag}` }],
   roster_expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
   started_at: new Date().toISOString(),
-}).select("id").single();
+}).select("id").single(), "transport_trips");
 
 // N10 report card revisions (86% superseded -> 80% released) for Hindi PDF verification
-const { data: exam } = await admin.from("examinations").insert({
+const exam = must(await admin.from("examinations").insert({
   school_id: schoolId, academic_year_id: ay.id, term_id: term.id, grading_version_id: gv.id, name: `समीक्षा परीक्षा ${shortTag}`, state: "published", published_at: new Date().toISOString(),
-}).select("id").single();
-const { data: rep1 } = await admin.from("report_snapshots").insert({
+}).select("id").single(), "examinations");
+const rep1 = must(await admin.from("report_snapshots").insert({
   school_id: schoolId, examination_id: exam.id, enrolment_id: enrA.id, revision: 1, state: "superseded",
   snapshot: { examinationName: `समीक्षा परीक्षा ${shortTag}`, studentName: `आरोही समीक्षा ${shortTag}`, percentage: 86, grade: "A" },
   released_at: new Date(Date.now() - 86400_000).toISOString(),
-}).select("id").single();
-const { data: rep2 } = await admin.from("report_snapshots").insert({
+}).select("id").single(), "report_snapshots_r1");
+const rep2 = must(await admin.from("report_snapshots").insert({
   school_id: schoolId, examination_id: exam.id, enrolment_id: enrA.id, revision: 2, state: "released",
   snapshot: { examinationName: `समीक्षा परीक्षा ${shortTag}`, studentName: `आरोही समीक्षा ${shortTag}`, percentage: 80, grade: "A" },
   released_at: new Date().toISOString(),
-}).select("id").single();
+}).select("id").single(), "report_snapshots_r2");
 
 const outParent = path.dirname(path.resolve(OUT_FILE));
 fs.mkdirSync(outParent, { recursive: true });

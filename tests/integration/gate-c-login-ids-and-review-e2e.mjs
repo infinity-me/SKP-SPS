@@ -194,7 +194,9 @@ const { data: otherStu } = await admin.from("students").insert({
 }).select("id").single();
 
 // Create TWO pupils in School A with the EXACT SAME Hindi name, distinguished by class/section + Admission No!
-const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolAId, code: `GCY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
+// is_active: false avoids clashing with the school's single active academic year unique index
+const { data: ay, error: ayErr } = await admin.from("academic_years").insert({ school_id: schoolAId, code: `GCY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayErr);
 const { data: cls } = await admin.from("classes").insert({ school_id: schoolAId, code: `GCC-${tag}`, name: `Class GC-${tag}`, sort_order: 91 }).select("id").single();
 const { data: secA } = await admin.from("sections").insert({ school_id: schoolAId, class_id: cls.id, name: "A" }).select("id").single();
 const { data: secB } = await admin.from("sections").insert({ school_id: schoolAId, class_id: cls.id, name: "B" }).select("id").single();

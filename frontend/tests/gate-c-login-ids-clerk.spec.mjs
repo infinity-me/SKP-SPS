@@ -61,7 +61,8 @@ const { data: admP } = await admin.from("profiles").insert({ auth_user_id: admU.
 const { data: admRole } = await admin.from("roles").select("id").eq("code", "admin").single();
 await admin.from("memberships").insert({ school_id: schoolId, profile_id: admP.id, role_id: admRole.id, status: "active", valid_from: "2025-01-01" });
 
-const { data: ay } = await admin.from("academic_years").insert({ school_id: schoolId, code: `PWY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: true }).select("id").single();
+const { data: ay, error: ayErr } = await admin.from("academic_years").insert({ school_id: schoolId, code: `PWY-${tag}`, starts_on: "2026-04-01", ends_on: "2027-03-31", is_active: false }).select("id").single();
+assert.ifError(ayErr);
 const { data: cls } = await admin.from("classes").insert({ school_id: schoolId, code: `PWC-${tag}`, name: `Class PW-${tag}`, sort_order: 92 }).select("id").single();
 const { data: secA } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "A" }).select("id").single();
 const { data: secB } = await admin.from("sections").insert({ school_id: schoolId, class_id: cls.id, name: "B" }).select("id").single();
