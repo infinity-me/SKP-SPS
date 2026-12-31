@@ -581,7 +581,7 @@ const fixedTs = "2026-01-15T10:00:00.000Z";
 const hindiName = `आरोही खोज ${tag}`;
 const hindiUser = await mkUser(schoolId, ["student"], hindiName);
 const expUser = await mkUser(schoolId, ["student"], `P84 Expired ${tag}`);
-await admin.from("memberships").update({ valid_to: "2024-12-31" }).eq("school_id", schoolId).eq("profile_id", expUser.profileId);
+assert.ifError((await admin.from("memberships").update({ valid_from: "2024-01-01", valid_to: "2024-12-31" }).eq("school_id", schoolId).eq("profile_id", expUser.profileId)).error);
 
 // Create a dedicated clerk with ONLY roles.assign (NO audit.read!) to prove ?auditOnly=1 returns 403!
 const { data: raPerm } = await admin.from("permissions").select("id").eq("code", "roles.assign").single();
