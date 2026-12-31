@@ -195,37 +195,67 @@ function Verify-BundleDirectory {
   return [PSCustomObject]@{ FilesChecked = $checked; ObjectAclKept = $objAclCount; StorageObjectsVerified = $storageCount; ListedComplete = $true }
 }
 
+function Invoke-JsonArray {
+  param([string]$Method, [string]$Uri, [hashtable]$Headers, [string]$Body = "", [int]$TimeoutSec = 30)
+  $req = @{ Method = $Method; Uri = $Uri; Headers = $Headers; TimeoutSec = $TimeoutSec }
+  if ($Body) { $req["Body"] = $Body }
+  $resp = Invoke-WebRequest @req
+  $raw = [string]$resp.Content
+  if ([string]::IsNullOrWhiteSpace($raw)) {
+    throw "STORAGE_LIST_FAILED: Empty JSON response from $Method $Uri"
+  }
+  $parsed = $raw | ConvertFrom-Json -Depth 20
+  $out = [System.Collections.Generic.List[object]]::new()
+  if ($parsed -is [System.Array]) {
+    foreach ($x in $parsed) {
+      if ($x -is [System.Array]) {
+        foreach ($sub in $x) { if ($null -ne $sub) { $out.Add($sub) } }
+      } elseif ($null -ne $x) {
+        $out.Add($x)
+      }
+    }
+  } elseif ($null -ne $parsed) {
+    $out.Add($parsed)
+  }
+  return $out.ToArray()
+}
+
 function Get-AllBucketObjectsPaginated {
   param([string]$BaseUrl, [string]$ApiKey, [string]$BucketName, [int]$PageSize, [string]$Prefix = "")
-  $collected = @()
+  $cleanBucket = ([string]$BucketName).Trim()
+  if (-not $cleanBucket -or $cleanBucket -notmatch '^[a-z0-9][a-z0-9._-]{0,62}$') {
+    throw "STORAGE_LIST_FAILED: Invalid bucket name '$cleanBucket'."
+  }
+  $collected = [System.Collections.Generic.List[object]]::new()
   $offset = 0
   $pages = 0
   while ($true) {
     $pages++
     $bodyJson = (@{ prefix = $Prefix; limit = $PageSize; offset = $offset; sortBy = @{ column = "name"; order = "asc" } } | ConvertTo-Json -Compress)
     $headers = @{ "Authorization" = "Bearer $ApiKey"; "apikey" = $ApiKey; "Content-Type" = "application/json" }
-    $resp = Invoke-RestMethod -Method Post -Uri "$BaseUrl/storage/v1/object/list/$BucketName" -Headers $headers -Body $bodyJson -TimeoutSec 30
-    if ($null -eq $resp) {
-      throw "STORAGE_LIST_FAILED: Null response listing bucket='$BucketName' prefix='$Prefix' offset=$offset."
+    $escBucket = [uri]::EscapeDataString($cleanBucket)
+    try {
+      $items = @(Invoke-JsonArray -Method Post -Uri "$BaseUrl/storage/v1/object/list/$escBucket" -Headers $headers -Body $bodyJson -TimeoutSec 30)
+    } catch {
+      throw "STORAGE_LIST_FAILED: bucket='$cleanBucket' prefix='$Prefix' offset=$offset err=$($_.Exception.Message)"
     }
-    $items = @($resp)
     foreach ($it in $items) {
       if (-not $it.PSObject.Properties['id'] -or $null -eq $it.id) {
         # Folder prefix entry — recurse so nested paths are completely captured!
         $subPrefix = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
-        $sub = Get-AllBucketObjectsPaginated -BaseUrl $BaseUrl -ApiKey $ApiKey -BucketName $BucketName -PageSize $PageSize -Prefix $subPrefix
-        $collected += @($sub.Objects)
+        $sub = Get-AllBucketObjectsPaginated -BaseUrl $BaseUrl -ApiKey $ApiKey -BucketName $cleanBucket -PageSize $PageSize -Prefix $subPrefix
+        foreach ($so in @($sub.Objects)) { $collected.Add($so) }
         $pages += $sub.Pages
       } else {
         $objPath = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
         $sz = if ($it.PSObject.Properties['metadata'] -and $it.metadata -and $it.metadata.PSObject.Properties['size']) { [long]$it.metadata.size } else { 0L }
-        $collected += [PSCustomObject]@{ Name = $objPath; Size = $sz }
+        $collected.Add([PSCustomObject]@{ Name = $objPath; Size = $sz })
       }
     }
     if ($items.Count -lt $PageSize) { break }
     $offset += $PageSize
   }
-  return [PSCustomObject]@{ Objects = $collected; Pages = $pages }
+  return [PSCustomObject]@{ Objects = $collected.ToArray(); Pages = $pages }
 }
 
 function Build-PgArgs {
@@ -444,20 +474,25 @@ if ($Mode -eq "CaptureBundle") {
       $stKey = [Environment]::GetEnvironmentVariable($SourceStorageKeyEnvVar)
       if (-not $stKey) { throw "ABORT: Env var '$SourceStorageKeyEnvVar' is empty." }
       $headers = @{ "Authorization" = "Bearer $stKey"; "apikey" = $stKey }
-      $buckets = @(Invoke-RestMethod -Method Get -Uri "$SourceStorageUrl/storage/v1/bucket" -Headers $headers -TimeoutSec 30)
+      $buckets = @(Invoke-JsonArray -Method Get -Uri "$SourceStorageUrl/storage/v1/bucket" -Headers $headers -TimeoutSec 30)
       foreach ($b in $buckets) {
-        $listed = Get-AllBucketObjectsPaginated -BaseUrl $SourceStorageUrl -ApiKey $stKey -BucketName $b.name -PageSize $StoragePageSize
+        $bName = [string]$b.name
+        if (-not $bName -or $bName -notmatch '^[a-z0-9][a-z0-9._-]{0,62}$') {
+          throw "CAPTURE_FAIL: Invalid bucket entry from Storage API ('$bName')."
+        }
+        $listed = Get-AllBucketObjectsPaginated -BaseUrl $SourceStorageUrl -ApiKey $stKey -BucketName $bName -PageSize $StoragePageSize
         $totalPages += $listed.Pages
-        $bucketDir = Join-Path $bundleDir "storage" $b.name
+        $bucketDir = Join-Path $bundleDir "storage" $bName
         New-Item -ItemType Directory -Force $bucketDir | Out-Null
         foreach ($obj in @($listed.Objects)) {
           $dlPath = Join-Path $bucketDir ($obj.Name.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
           New-Item -ItemType Directory -Force (Split-Path -Parent $dlPath) | Out-Null
-          Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$($b.name)/$($obj.Name)" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
-          $storageSumLines += "$(Get-Sha256Hex $dlPath)  $($b.name)/$($obj.Name)"
+          $escObj = (($obj.Name -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
+          Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$([uri]::EscapeDataString($bName))/$escObj" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
+          $storageSumLines += "$(Get-Sha256Hex $dlPath)  $bName/$($obj.Name)"
           $totalObjects++
         }
-        $bucketRows += @{ name = $b.name; public = [bool]$b.public; objectCount = $listed.Objects.Count; pages = $listed.Pages }
+        $bucketRows += @{ name = $bName; public = [bool]$b.public; objectCount = @($listed.Objects).Count; pages = $listed.Pages }
       }
     }
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "buckets.json"), (@{ listedComplete = (-not $SimulateFailedStorageListing); buckets = $bucketRows; totalObjects = $totalObjects; totalPages = $totalPages } | ConvertTo-Json -Depth 5), $Utf8NoBom)
@@ -573,9 +608,11 @@ if ($Mode -eq "IsolatedRestore") {
         $expSha = $parts[0].ToLower(); $rel = $parts[1].Trim()
         $bucket, $objKey = $rel -split '/', 2
         $srcFile = Join-Path $unpack (("storage/" + $rel).Replace('/', [System.IO.Path]::DirectorySeparatorChar))
-        Invoke-RestMethod -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$bucket/$objKey" -Headers $headers -InFile $srcFile -ContentType "application/octet-stream" -TimeoutSec 30 | Out-Null
+        $escObjKey = (($objKey -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
+        $escBucket = [uri]::EscapeDataString($bucket)
+        Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$escBucket/$escObjKey" -Headers $headers -InFile $srcFile -ContentType "application/octet-stream" -TimeoutSec 30 | Out-Null
         $chkFile = Join-Path $tempRoot "dl-check.bin"
-        Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$bucket/$objKey" -Headers $headers -OutFile $chkFile -TimeoutSec 30 | Out-Null
+        Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$escBucket/$escObjKey" -Headers $headers -OutFile $chkFile -TimeoutSec 30 | Out-Null
         if ((Get-Sha256Hex $chkFile) -ne $expSha) { throw "RESTORE_FAIL: Restored Storage byte mismatch on '$rel'!" }
         $storageRestored++
       }
