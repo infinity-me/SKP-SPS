@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import { privateJson } from "@/lib/auth/admin-guard";
+import { getSchoolTodayIso } from "@/lib/school";
 import { getOpsAdminClient, isDepartmentEnabled, loadStaffLookup, loadStudentLookup, mapOpsError, requireOpsStaffApi } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
@@ -116,6 +117,8 @@ export async function POST(request: NextRequest) {
 
   if (action === "create_route") {
     if (!guard.hasPerm("transport.manage") && !guard.hasPerm("transport.assign")) return privateJson(errorEnvelope({ code: "FORBIDDEN", message: "Transport setup permission required.", requestId: guard.requestId }), 403, guard.requestId, guard.routeCtx);
+    const effectiveFromRaw = typeof body?.effectiveFrom === "string" ? body.effectiveFrom.trim() : "";
+    const effectiveFrom = /^\d{4}-\d{2}-\d{2}$/.test(effectiveFromRaw) ? effectiveFromRaw : getSchoolTodayIso();
     const { data, error } = await admin.from("transport_routes").insert({
       school_id: guard.schoolId,
       route_code: String(body?.routeCode || "").trim().toUpperCase(),
@@ -125,6 +128,7 @@ export async function POST(request: NextRequest) {
       driver_profile_id: body?.driverProfileId ? String(body.driverProfileId) : null,
       effective_capacity: Math.max(1, Number(body?.effectiveCapacity || 30)),
       monthly_fee_paise: Math.max(0, Math.round(Number(body?.monthlyFeePaise || 0))),
+      effective_from: effectiveFrom,
       status: "active",
     }).select("*").single();
     if (error) { const m = mapOpsError(error); return privateJson(errorEnvelope({ code: m.code, message: m.message, requestId: guard.requestId }), m.status, guard.requestId, guard.routeCtx); }
