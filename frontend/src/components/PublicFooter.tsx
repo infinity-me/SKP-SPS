@@ -7,12 +7,14 @@ import { usePublicLocale } from "@/context/PublicLocaleContext";
 import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
 import { isPreviewAllowedHref } from "@/lib/preview-policy";
 import { PUBLIC_COPY } from "@/lib/i18n/public-locale";
+import { formatBoardAffiliationLabel } from "@/lib/school";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 
 export function PublicFooter() {
   const s = useSiteSettings();
   const { informationalPreview } = usePublicCapabilities();
-  const { tr } = usePublicLocale();
+  const { locale, tr } = usePublicLocale();
+  const affiliationLabel = formatBoardAffiliationLabel(s.affiliationCode, locale);
   const allow = (href: string) => !informationalPreview || isPreviewAllowedHref(href);
   const socialEntries = Object.entries(s.socialLinks ?? {}).filter(
     ([, url]) => typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))
@@ -26,12 +28,8 @@ export function PublicFooter() {
             <BrandLogo variant="transparent" size={52} alt="" className="h-13 w-13" />
             <div>
               <h2 className="font-heading text-xl font-bold text-white">{s.schoolName}</h2>
-              {s.affiliationCode && (
-                <p className="text-xs text-white/75">
-                  {/^affiliated\b/i.test(s.affiliationCode.trim())
-                    ? s.affiliationCode
-                    : `${tr("Board affiliation", "बोर्ड संबद्धता")}: ${s.affiliationCode}`}
-                </p>
+              {affiliationLabel && (
+                <p className="text-xs text-white/75">{affiliationLabel}</p>
               )}
               {s.academicSession && (
                 <p className="text-xs text-[#e5c158]">

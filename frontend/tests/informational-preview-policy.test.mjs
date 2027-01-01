@@ -11,6 +11,7 @@ import {
 } from "../src/lib/preview-policy.ts";
 import {
   CONFIRMED_SCHOOL_INFO,
+  formatBoardAffiliationLabel,
   sanitizePublishedAffiliationCode,
   sanitizePublishedEmail,
   sanitizePublishedPhone,
@@ -82,6 +83,13 @@ test("school identity sanitizers suppress disproven/unverified affiliation numbe
   assert.equal(sanitizePublishedAffiliationCode("   "), null);
   assert.equal(sanitizePublishedAffiliationCode("VERIFIED-TEST-CODE"), "VERIFIED-TEST-CODE");
   assert.equal(sanitizePublishedAffiliationCode("Affiliated to UP Board"), "Affiliated to UP Board");
+  assert.equal(formatBoardAffiliationLabel("Affiliated to UP Board", "en"), "Affiliated to UP Board");
+  assert.equal(formatBoardAffiliationLabel("Affiliated to UP Board", "hi"), "UP Board से संबद्ध");
+  assert.equal(formatBoardAffiliationLabel("2131950", "en"), null);
+  assert.equal(formatBoardAffiliationLabel("1031234", "hi"), null);
+  assert.equal(formatBoardAffiliationLabel("2260123", "en"), null);
+  assert.equal(formatBoardAffiliationLabel("VERIFIED-CODE", "en"), "Board affiliation: VERIFIED-CODE");
+  assert.equal(formatBoardAffiliationLabel("VERIFIED-CODE", "hi"), "बोर्ड संबद्धता: VERIFIED-CODE");
 
   assert.equal(sanitizePublishedPhone("+910000000000"), null);
   assert.equal(sanitizePublishedPhone("0000000000"), null);

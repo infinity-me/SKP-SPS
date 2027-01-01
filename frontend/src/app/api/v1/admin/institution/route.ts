@@ -26,6 +26,7 @@ const InstitutionPatchSchema = z.object({
   affiliation_code: z.string().trim().max(80).nullable().optional(),
   academic_session: z.string().trim().max(40).nullable().optional(),
   status: z.enum(["draft", "published"]).default("draft"),
+  action: z.enum(["save_draft", "publish", "unpublish", "discard_draft"]).optional(),
   expected_version: z.number().int().positive().optional(),
 });
 
@@ -164,6 +165,9 @@ export async function PATCH(request: NextRequest) {
     academic_session: normalizeNull(parsed.data.academic_session),
   };
 
+  const effectiveAction: "save_draft" | "publish" | "unpublish" | "discard_draft" =
+    parsed.data.action ?? (parsed.data.status === "published" ? "publish" : "save_draft");
+
   const nowIso = new Date().toISOString();
   const selectCols =
     "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at";
@@ -175,7 +179,7 @@ export async function PATCH(request: NextRequest) {
       .insert({
         school_id: guard.schoolId,
         ...cleanFields,
-        status: parsed.data.status,
+        status: effectiveAction === "publish" ? "published" : "draft",
         draft_payload: null,
         draft_updated_at: null,
         draft_updated_by: null,
@@ -183,7 +187,22 @@ export async function PATCH(request: NextRequest) {
       })
       .select(selectCols)
       .single();
-  } else if (parsed.data.status === "draft" && existing.status === "published") {
+  } else if (effectiveAction === "discard_draft") {
+    let upd = supabase
+      .from("school_settings_public")
+      .update({
+        draft_payload: null,
+        draft_updated_at: null,
+        draft_updated_by: null,
+        updated_by: guard.identity.profile?.id ?? null,
+      })
+      .eq("id", existing.id)
+      .eq("school_id", guard.schoolId);
+    if (parsed.data.expected_version !== undefined) {
+      upd = upd.eq("version", parsed.data.expected_version);
+    }
+    result = await upd.select(selectCols).maybeSingle();
+  } else if (effectiveAction === "save_draft" && existing.status === "published") {
     // Preserve live published values untouched while saving a separate draft!
     let upd = supabase
       .from("school_settings_public")
@@ -199,12 +218,30 @@ export async function PATCH(request: NextRequest) {
       upd = upd.eq("version", parsed.data.expected_version);
     }
     result = await upd.select(selectCols).maybeSingle();
+  } else if (effectiveAction === "unpublish") {
+    // Explicitly withdraw from public website while keeping saved values safely in draft columns.
+    let upd = supabase
+      .from("school_settings_public")
+      .update({
+        ...cleanFields,
+        status: "draft",
+        draft_payload: null,
+        draft_updated_at: null,
+        draft_updated_by: null,
+        updated_by: guard.identity.profile?.id ?? null,
+      })
+      .eq("id", existing.id)
+      .eq("school_id", guard.schoolId);
+    if (parsed.data.expected_version !== undefined) {
+      upd = upd.eq("version", parsed.data.expected_version);
+    }
+    result = await upd.select(selectCols).maybeSingle();
   } else {
     let upd = supabase
       .from("school_settings_public")
       .update({
         ...cleanFields,
-        status: parsed.data.status,
+        status: effectiveAction === "publish" ? "published" : "draft",
         draft_payload: null,
         draft_updated_at: null,
         draft_updated_by: null,
@@ -249,7 +286,8 @@ export async function PATCH(request: NextRequest) {
       success: true,
       requestId: guard.requestId,
       publicSettings: result.data,
-      draftSeparated: parsed.data.status === "draft" && existing?.status === "published",
+      draftSeparated: effectiveAction === "save_draft" && existing?.status === "published",
+      action: effectiveAction,
     },
     200,
     guard.requestId,

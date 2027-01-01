@@ -4,6 +4,7 @@ import { createSupabasePublicClient } from "@/lib/supabase/server";
 import { fetchPublicSchool } from "@/lib/public-data";
 import { getServerPublicLocale } from "@/lib/i18n/public-locale-server";
 import { pText } from "@/lib/i18n/public-locale";
+import { formatBoardAffiliationLabel } from "@/lib/school";
 import { isInformationalPreviewMode } from "@/lib/preview-policy";
 
 export const metadata: Metadata = {
@@ -43,15 +44,9 @@ export default async function AboutPage() {
               "SKP Sainik Public School मनिहारी, सलेमपुर और देवरिया ज़िले के आस-पास के परिवारों को सेवा देता है। हमारा मुख्य लक्ष्य निरंतर शिक्षण, स्पष्ट संवाद, सुरक्षित देखभाल और अच्छे दैनिक संस्कार हैं।"
             )}
           </p>
-          {school.affiliationCode && (
+          {formatBoardAffiliationLabel(school.affiliationCode, locale) && (
             <p className="text-sm text-slate-700">
-              {/^affiliated\b/i.test(school.affiliationCode.trim()) ? (
-                <strong>{school.affiliationCode}</strong>
-              ) : (
-                <>
-                  <strong>{pText(locale, "Board affiliation", "बोर्ड संबद्धता")}:</strong> {school.affiliationCode}
-                </>
-              )}
+              <strong>{formatBoardAffiliationLabel(school.affiliationCode, locale)}</strong>
             </p>
           )}
           {school.principalName && (

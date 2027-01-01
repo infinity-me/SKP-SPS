@@ -579,6 +579,14 @@ jobs:
           node tests/browser/hr-transport-review-e2e.mjs --review-fixture=/tmp/skp-pw-review-fixture.json || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
           rm -f /tmp/skp-pw-review-fixture.json
 
+      - name: Run School Identity Draft-to-Public Publication E2E (Section 2, schema 000030)
+        run: |
+          mkdir -p artifacts/institution-proof
+          NODE_PATH=/tmp/pw/node_modules \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          INST_PROOF_DIR=artifacts/institution-proof \
+          node tests/browser/institution-publication-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
       - name: Run read-only informational website preview check (INFORMATIONAL_PREVIEW_MODE=true on port 3006)
         run: |
           mkdir -p artifacts/public-preview
@@ -682,6 +690,15 @@ jobs:
         with:
           name: skp-public-preview-packet
           path: artifacts/public-preview/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload private institution publication proof packet (7-day retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skp-institution-proof-packet
+          path: artifacts/institution-proof/*
           retention-days: 7
           if-no-files-found: ignore
 

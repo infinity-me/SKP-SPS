@@ -112,6 +112,25 @@ export function sanitizePublishedAffiliationCode(raw: string | null | undefined)
   return clean;
 }
 
+/**
+ * Formats an approved board affiliation string cleanly without duplicating prefixes.
+ * Preserves Hindi meaning for "Affiliated to <Board>" phrasing generically without
+ * hardcoding any institution-specific value.
+ */
+export function formatBoardAffiliationLabel(
+  raw: string | null | undefined,
+  locale: "en" | "hi"
+): string | null {
+  const clean = sanitizePublishedAffiliationCode(raw);
+  if (!clean) return null;
+  const affiliatedMatch = clean.match(/^affiliated\s+to\s+(.+)$/i);
+  if (affiliatedMatch) {
+    const board = affiliatedMatch[1].trim();
+    return locale === "hi" ? `${board} से संबद्ध` : clean;
+  }
+  return locale === "hi" ? `बोर्ड संबद्धता: ${clean}` : `Board affiliation: ${clean}`;
+}
+
 export function sanitizePublishedPhone(raw: string | null | undefined): string | null {
   const clean = typeof raw === "string" ? raw.trim() : "";
   if (!clean) return null;

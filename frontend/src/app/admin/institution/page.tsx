@@ -33,6 +33,9 @@ interface PublicSettingsForm {
   academic_session: string;
   status: "draft" | "published";
   updated_at?: string | null;
+  version?: number;
+  draft_payload?: Record<string, string | null> | null;
+  draft_updated_at?: string | null;
 }
 
 interface Branch {
@@ -70,6 +73,9 @@ export default function AdminInstitutionPage() {
   const { locale, t } = useOfficeLocale();
   const [form, setForm] = useState<PublicSettingsForm>(EMPTY_FORM);
   const [initialStatus, setInitialStatus] = useState<"draft" | "published">("draft");
+  const [version, setVersion] = useState<number | undefined>(undefined);
+  const [hasSeparateDraft, setHasSeparateDraft] = useState(false);
+  const [draftUpdatedAt, setDraftUpdatedAt] = useState<string | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -77,8 +83,47 @@ export default function AdminInstitutionPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Array<{ fieldId: string; message: string }>>([]);
   const [success, setSuccess] = useState("");
-  const [pendingVisibility, setPendingVisibility] = useState<"draft" | "published" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"publish" | "unpublish" | "discard_draft" | null>(null);
   const [dirty, setDirty] = useState(false);
+
+  const hydrateFromRow = useCallback((p: Partial<PublicSettingsForm>) => {
+    const st = p.status === "published" ? "published" : "draft";
+    const draft =
+      st === "published" && p.draft_payload && typeof p.draft_payload === "object" && !Array.isArray(p.draft_payload)
+        ? (p.draft_payload as Record<string, string | null>)
+        : null;
+    const pick = (key: keyof PublicSettingsForm, fallback = "") => {
+      if (draft && Object.prototype.hasOwnProperty.call(draft, key)) {
+        return draft[key] ?? "";
+      }
+      const val = p[key];
+      return typeof val === "string" ? val : fallback;
+    };
+    setInitialStatus(st);
+    setVersion(typeof p.version === "number" ? p.version : undefined);
+    setHasSeparateDraft(Boolean(draft));
+    setDraftUpdatedAt(draft ? p.draft_updated_at ?? null : null);
+    setForm({
+      school_name: pick("school_name"),
+      short_name: pick("short_name"),
+      domain: pick("domain"),
+      village: pick("village"),
+      road: pick("road"),
+      block_city: pick("block_city"),
+      district: pick("district"),
+      state: pick("state"),
+      pin_code: pick("pin_code"),
+      country: pick("country", "India") || "India",
+      phone: pick("phone"),
+      email: pick("email"),
+      office_hours: pick("office_hours"),
+      principal_name: pick("principal_name"),
+      affiliation_code: pick("affiliation_code"),
+      academic_session: pick("academic_session"),
+      status: st,
+      updated_at: p.updated_at ?? null,
+    });
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,30 +153,13 @@ export default function AdminInstitutionPage() {
       }
 
       const p = inst.publicSettings;
-      const st = p?.status === "published" ? "published" : "draft";
-      setInitialStatus(st);
       if (p) {
-        setForm({
-          school_name: p.school_name ?? "",
-          short_name: p.short_name ?? "",
-          domain: p.domain ?? "",
-          village: p.village ?? "",
-          road: p.road ?? "",
-          block_city: p.block_city ?? "",
-          district: p.district ?? "",
-          state: p.state ?? "",
-          pin_code: p.pin_code ?? "",
-          country: p.country ?? "India",
-          phone: p.phone ?? "",
-          email: p.email ?? "",
-          office_hours: p.office_hours ?? "",
-          principal_name: p.principal_name ?? "",
-          affiliation_code: p.affiliation_code ?? "",
-          academic_session: p.academic_session ?? "",
-          status: st,
-          updated_at: p.updated_at ?? null,
-        });
+        hydrateFromRow(p);
       } else if (inst.school?.name) {
+        setInitialStatus("draft");
+        setVersion(undefined);
+        setHasSeparateDraft(false);
+        setDraftUpdatedAt(null);
         setForm({ ...EMPTY_FORM, school_name: inst.school.name });
       }
       setBranches(inst.branches ?? []);
@@ -141,7 +169,7 @@ export default function AdminInstitutionPage() {
     } finally {
       setLoading(false);
     }
-  }, [locale]);
+  }, [locale, hydrateFromRow]);
 
   useEffect(() => {
     load();
@@ -168,11 +196,12 @@ export default function AdminInstitutionPage() {
     return errs.length === 0;
   };
 
-  const persist = async (targetStatus: "draft" | "published") => {
+  const persist = async (action: "save_draft" | "publish" | "unpublish" | "discard_draft") => {
     setSaving(true);
     setSaveError(null);
     setSuccess("");
     try {
+      const targetStatus = action === "publish" ? "published" : "draft";
       const res = await fetch("/api/v1/admin/institution", {
         method: "PATCH",
         credentials: "same-origin",
@@ -195,13 +224,16 @@ export default function AdminInstitutionPage() {
           affiliation_code: form.affiliation_code.trim() || null,
           academic_session: form.academic_session.trim() || null,
           status: targetStatus,
+          action,
+          ...(version !== undefined ? { expected_version: version } : {}),
         }),
       });
       const json = (await res.json().catch(() => null)) as {
         success?: boolean;
         code?: string;
+        draftSeparated?: boolean;
         fieldErrors?: Record<string, string>;
-        publicSettings?: { status: "draft" | "published"; updated_at?: string | null };
+        publicSettings?: Partial<PublicSettingsForm>;
       } | null;
       if (!res.ok || !json?.success || !json.publicSettings) {
         if (json?.fieldErrors) {
@@ -215,28 +247,58 @@ export default function AdminInstitutionPage() {
         setSaveError(humanizeApiError(json?.code, locale));
         return;
       }
-      setInitialStatus(json.publicSettings.status);
-      setForm((prev) => ({ ...prev, status: json.publicSettings!.status, updated_at: json.publicSettings!.updated_at }));
+      hydrateFromRow(json.publicSettings);
       setDirty(false);
       setFieldErrors([]);
-      setSuccess(
-        json.publicSettings.status === "published"
-          ? t("School profile saved and published on the public website.", "स्कूल विवरण सहेजा गया और सार्वजनिक वेबसाइट पर प्रकाशित हुआ।")
-          : t("Draft saved. These details remain hidden from the public website until published.", "ड्राफ़्ट सहेजा गया। प्रकाशित होने तक यह विवरण वेबसाइट पर सार्वजनिक नहीं होगा।")
-      );
+      if (action === "discard_draft") {
+        setSuccess(
+          t(
+            "Unpublished draft discarded. The live public profile was not changed.",
+            "अप्रकाशित ड्राफ़्ट हटा दिया गया। लाइव सार्वजनिक विवरण में कोई बदलाव नहीं हुआ।"
+          )
+        );
+      } else if (action === "publish") {
+        setSuccess(
+          t(
+            "School profile saved and published on the public website. Cached API replies refresh within 5 minutes.",
+            "स्कूल विवरण सहेजा गया और सार्वजनिक वेबसाइट पर प्रकाशित हुआ। कैश किए गए API उत्तर 5 मिनट में ताज़ा हो जाते हैं।"
+          )
+        );
+      } else if (action === "unpublish") {
+        setSuccess(
+          t(
+            "School profile moved to draft and hidden from the public website.",
+            "स्कूल विवरण ड्राफ़्ट में रखा गया और सार्वजनिक वेबसाइट से छुपा दिया गया।"
+          )
+        );
+      } else if (json.draftSeparated) {
+        setSuccess(
+          t(
+            "Draft saved privately. The live public website still shows the previously published profile until you click Publish changes.",
+            "ड्राफ़्ट निजी रूप से सहेजा गया। जब तक आप बदलाव प्रकाशित करें पर क्लिक नहीं करते, सार्वजनिक वेबसाइट पर पहले वाला प्रकाशित विवरण ही दिखेगा।"
+          )
+        );
+      } else {
+        setSuccess(
+          t(
+            "Draft saved. These details remain hidden from the public website until published.",
+            "ड्राफ़्ट सहेजा गया। प्रकाशित होने तक यह विवरण वेबसाइट पर सार्वजनिक नहीं होगा।"
+          )
+        );
+      }
     } catch {
       setSaveError(humanizeApiError("NETWORK_ERROR", locale));
     } finally {
       setSaving(false);
-      setPendingVisibility(null);
+      setPendingAction(null);
     }
   };
 
   const handleSaveDraft = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateClient()) return;
-    // Saving details preserves current visibility without silently publishing!
-    persist(initialStatus);
+    // Saving draft NEVER publishes live — when already published, it saves to draft_payload!
+    persist("save_draft");
   };
 
   const fieldErrorFor = (id: string) => fieldErrors.find((e) => e.fieldId === id)?.message;
@@ -276,7 +338,19 @@ export default function AdminInstitutionPage() {
       {form.updated_at && (
         <p className="text-[13px] text-[#64748B]">
           {t("Last saved", "अंतिम बार सहेजा गया")}: {formatIndiaDateTime(form.updated_at, locale)}
+          {hasSeparateDraft && draftUpdatedAt ? (
+            <> · {t("Draft updated", "ड्राफ़्ट अपडेट")}: {formatIndiaDateTime(draftUpdatedAt, locale)}</>
+          ) : null}
         </p>
+      )}
+
+      {hasSeparateDraft && (
+        <InlineNotice tone="warn">
+          {t(
+            "You have unpublished draft changes saved over the live public profile. Public visitors still see the previously published details until you click Publish changes.",
+            "लाइव सार्वजनिक विवरण के ऊपर अप्रकाशित ड्राफ़्ट बदलाव सहेजे गए हैं। बदलाव प्रकाशित करें पर क्लिक करने तक सार्वजनिक वेबसाइट पर पहले वाला विवरण ही दिखेगा।"
+          )}
+        </InlineNotice>
       )}
 
       {saveError && <InlineNotice tone="bad">{saveError}</InlineNotice>}
@@ -368,14 +442,37 @@ export default function AdminInstitutionPage() {
               disabled={saving}
               onClick={() => {
                 if (!validateClient()) return;
-                setPendingVisibility(initialStatus === "published" ? "draft" : "published");
+                setPendingAction("publish");
               }}
               className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-[15px] font-semibold text-[#183451] hover:bg-[#F3F6FA] disabled:opacity-50"
             >
               {initialStatus === "published"
-                ? t("Switch back to draft", "वापस ड्राफ़्ट करें")
+                ? t("Publish changes", "बदलाव प्रकाशित करें")
                 : t("Publish to public website", "सार्वजनिक वेबसाइट पर प्रकाशित करें")}
             </button>
+            {hasSeparateDraft && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setPendingAction("discard_draft")}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-[15px] font-semibold text-[#475569] hover:bg-[#F3F6FA] disabled:opacity-50"
+              >
+                {t("Discard draft", "ड्राफ़्ट हटाएँ")}
+              </button>
+            )}
+            {initialStatus === "published" && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  if (!validateClient()) return;
+                  setPendingAction("unpublish");
+                }}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-red-200 bg-white px-5 py-2.5 text-[15px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                {t("Hide from public website", "सार्वजनिक वेबसाइट से छुपाएँ")}
+              </button>
+            )}
           </div>
         </div>
       </form>
@@ -398,27 +495,40 @@ export default function AdminInstitutionPage() {
       </section>
 
       <ConfirmDialog
-        open={pendingVisibility !== null}
+        open={pendingAction !== null}
         title={
-          pendingVisibility === "published"
+          pendingAction === "publish"
             ? t("Publish school details publicly?", "स्कूल विवरण सार्वजनिक रूप से प्रकाशित करें?")
+            : pendingAction === "discard_draft"
+            ? t("Discard unpublished draft?", "अप्रकाशित ड्राफ़्ट हटाएँ?")
             : t("Hide school details from the public website?", "स्कूल विवरण सार्वजनिक वेबसाइट से छुपाएँ?")
         }
         description={
-          pendingVisibility === "published"
+          pendingAction === "publish"
             ? t(
                 "Everyone visiting the school website will be able to see these details. Leave unconfirmed fields blank before publishing.",
                 "वेबसाइट पर आने वाले सभी लोग यह जानकारी देख सकेंगे। प्रकाशन से पहले अज्ञात जानकारी खाली रखें।"
+              )
+            : pendingAction === "discard_draft"
+            ? t(
+                "Your unpublished draft edits will be removed. The currently published school profile will stay unchanged.",
+                "आपके अप्रकाशित ड्राफ़्ट बदलाव हट जाएंगे। वर्तमान में प्रकाशित विवरण सुरक्षित रहेगा।"
               )
             : t(
                 "Your saved details will stay safe as a private draft and stop appearing publicly.",
                 "आपका सहेजा गया विवरण निजी ड्राफ़्ट के रूप में सुरक्षित रहेगा।"
               )
         }
-        confirmLabel={pendingVisibility === "published" ? t("Confirm and publish", "प्रकाशित करें") : t("Move to draft", "ड्राफ़्ट में रखें")}
+        confirmLabel={
+          pendingAction === "publish"
+            ? t("Confirm and publish", "प्रकाशित करें")
+            : pendingAction === "discard_draft"
+            ? t("Discard draft", "ड्राफ़्ट हटाएँ")
+            : t("Move to draft", "ड्राफ़्ट में रखें")
+        }
         busy={saving}
-        onCancel={() => setPendingVisibility(null)}
-        onConfirm={() => pendingVisibility && persist(pendingVisibility)}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={() => pendingAction && persist(pendingAction)}
       />
     </div>
   );
