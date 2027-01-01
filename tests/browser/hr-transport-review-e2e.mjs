@@ -222,14 +222,20 @@ try {
   const tchPage = await tchCtx.newPage();
   await loginBrowser(tchPage, rev.accounts.ordinaryTeacher, "staff");
   await tchPage.goto(`${APP_URL}/staff/hr`, { waitUntil: "networkidle" });
-  await tchPage.waitForSelector('text=/requires permission|denied|not author|forbidden|403|insufficient/i', { timeout: 15000 });
+  const hrAlert = await tchPage.locator('[role="alert"]').first().textContent({ timeout: 15000 });
+  assert.match(hrAlert || "", /do not have permission|requires permission|denied|not author|forbidden/i, `Expected HR 403 alert, got: ${hrAlert}`);
+  const hrBody = await tchPage.evaluate(() => document.body.innerText);
+  assert.equal(hrBody.includes(`Dual Emp Parent ${shortTag}`), false, "HR directory must not leak to ordinary teacher");
   await tchPage.screenshot({ path: path.join(PACKET_DIR, "hr-5-denied.png"), fullPage: true });
-  recordRow("HR-5", "Browser UI", "Ordinary teacher opens /staff/hr", "Access denied (403)", "Denied banner shown; HR directory hidden", "hr-5-denied.png");
+  recordRow("HR-5", "Browser UI", "Ordinary teacher opens /staff/hr", "Access denied (403)", "Denied alert shown; HR directory hidden", "hr-5-denied.png");
 
   await tchPage.goto(`${APP_URL}/staff/transport`, { waitUntil: "networkidle" });
-  await tchPage.waitForSelector('text=/Transport access denied|denied|not author/i', { timeout: 15000 });
+  const trAlert = await tchPage.locator('[role="alert"]').first().textContent({ timeout: 15000 });
+  assert.match(trAlert || "", /do not have permission|Transport access denied|denied|not author|forbidden/i, `Expected Transport 403 alert, got: ${trAlert}`);
+  const trBody = await tchPage.evaluate(() => document.body.innerText);
+  assert.equal(trBody.includes(`Route Cap-1 Review ${shortTag}`), false, "Transport trips must not leak to ordinary teacher");
   await tchPage.screenshot({ path: path.join(PACKET_DIR, "tr-6-denied.png"), fullPage: true });
-  recordRow("TR-6", "Browser UI", "Ordinary teacher opens /staff/transport", "Access denied (403)", "Transport access denied banner shown", "tr-6-denied.png");
+  recordRow("TR-6", "Browser UI", "Ordinary teacher opens /staff/transport", "Access denied (403)", "Transport access denied alert shown; trips hidden", "tr-6-denied.png");
   await tchCtx.close();
 
   // ── Transport Manager (MFA) — TR-1, TR-2 (API concurrency), TR-3, TR-4, TR-5 ──
