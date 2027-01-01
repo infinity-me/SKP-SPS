@@ -49,7 +49,7 @@ jobs:
           ss -ltnp 2>/dev/null | grep -E '5432[0-9]|5532[0-9]' || true
           docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' || true
           supabase stop --no-backup >/dev/null 2>&1 || true
-          supabase start -x studio,imgproxy,vector,logflare || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare)
+          supabase start -x studio,imgproxy,vector,logflare,mailpit || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare,mailpit)
           supabase status -o env > /tmp/local-supabase.env
           source /tmp/local-supabase.env
           echo "::add-mask::$ANON_KEY"
@@ -713,7 +713,7 @@ jobs:
       - name: Start isolated local Supabase stack & stop schema at 000028 (pre-000029)
         run: |
           supabase stop --no-backup >/dev/null 2>&1 || true
-          supabase start -x studio,imgproxy,vector,logflare || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare)
+          supabase start -x studio,imgproxy,vector,logflare,mailpit || (sleep 5 && supabase stop --no-backup >/dev/null 2>&1 || true && supabase start -x studio,imgproxy,vector,logflare,mailpit)
           supabase status -o env > /tmp/local-sb2.env
           source /tmp/local-sb2.env
           echo "::add-mask::$ANON_KEY"

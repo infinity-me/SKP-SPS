@@ -95,7 +95,8 @@ async function signInBearer(acc, schoolId, entryMode, useMfa = false) {
     tok = v.access_token;
   }
   const sid = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString("utf8")).session_id;
-  await admin.rpc("p8_record_session_entry", { p_session_id: sid, p_auth_user_id: acc.userId, p_school_id: schoolId, p_entry_mode: entryMode });
+  const { error: recErr } = await admin.rpc("p8_record_session_entry", { p_session_id: sid, p_auth_user_id: acc.userId, p_school_id: schoolId, p_entry_mode: entryMode });
+  assert.ifError(recErr);
   return tok;
 }
 
@@ -206,13 +207,13 @@ try {
   await hrPage.click('button:has-text("Complete exit")');
   await hrPage.waitForSelector('text=Staff exit completed. Protected family roles preserved.', { timeout: 15000 });
   await hrPage.screenshot({ path: path.join(PACKET_DIR, "hr-4-exit-done.png"), fullPage: true });
-  const dualTok = await signInBearer(rev.accounts.dualEmpGuardian, rev.schoolId, "guardian", false);
+  const dualTok = await signInBearer(rev.accounts.dualEmpGuardian, rev.schoolId, "guardian_email", false);
   const dualStaffHr = await fetch(`${APP_URL}/api/v1/staff/hr`, { headers: { Authorization: `Bearer ${dualTok}` } });
   assert.equal(dualStaffHr.status, 403);
   const dualChildren = await fetch(`${APP_URL}/api/v1/me/children`, { headers: { Authorization: `Bearer ${dualTok}` } });
   assert.equal(dualChildren.status, 200);
   const dualCj = await dualChildren.json();
-  assert.equal((dualCj.children ?? []).length, 1, "Exited employee must retain legitimate guardian child access");
+  assert.equal((dualCj.items ?? []).length, 1, "Exited employee must retain legitimate guardian child access");
   recordRow("HR-4", "Browser UI + API verification", "Complete exit and re-check dual-role access", "Staff 403; guardian still sees 1 linked child", "UI exit succeeded; /api/v1/staff/hr=403; /api/v1/me/children=200 (1 child preserved)", "hr-4-exit-done.png");
   await hrCtx.close();
 
