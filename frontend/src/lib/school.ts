@@ -1,7 +1,8 @@
 /**
  * Confirmed official school identity for SKP Sainik Public School.
- * Unconfirmed fields (phone, email, principal name, CBSE affiliation code) MUST remain null
- * until approved and published in `public.school_settings_public`.
+ * Fields published from `public.school_settings_public` (phone, email, principal name,
+ * board affiliation) remain null in the unpublished draft fallback until approved and
+ * published in the database.
  */
 
 export const SCHOOL_TIMEZONE = "Asia/Kolkata" as const;

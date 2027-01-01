@@ -45,7 +45,13 @@ export default async function AboutPage() {
           </p>
           {school.affiliationCode && (
             <p className="text-sm text-slate-700">
-              <strong>{pText(locale, "Affiliation reference", "संबद्धता संदर्भ")}:</strong> {school.affiliationCode}
+              {/^affiliated\b/i.test(school.affiliationCode.trim()) ? (
+                <strong>{school.affiliationCode}</strong>
+              ) : (
+                <>
+                  <strong>{pText(locale, "Board affiliation", "बोर्ड संबद्धता")}:</strong> {school.affiliationCode}
+                </>
+              )}
             </p>
           )}
           {school.principalName && (

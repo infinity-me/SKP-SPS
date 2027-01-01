@@ -81,11 +81,13 @@ test("school identity sanitizers suppress disproven/unverified affiliation numbe
   assert.equal(sanitizePublishedAffiliationCode("2260123"), null);
   assert.equal(sanitizePublishedAffiliationCode("   "), null);
   assert.equal(sanitizePublishedAffiliationCode("VERIFIED-TEST-CODE"), "VERIFIED-TEST-CODE");
+  assert.equal(sanitizePublishedAffiliationCode("Affiliated to UP Board"), "Affiliated to UP Board");
 
   assert.equal(sanitizePublishedPhone("+910000000000"), null);
   assert.equal(sanitizePublishedPhone("0000000000"), null);
   assert.equal(sanitizePublishedPhone(""), null);
   assert.equal(sanitizePublishedPhone("+91 98765 43210"), "+91 98765 43210");
+  assert.equal(sanitizePublishedPhone("+91 9454331861"), "+91 9454331861");
 
   assert.equal(sanitizePublishedEmail("support@skp.com"), null);
   assert.equal(sanitizePublishedEmail("test@example.com"), null);

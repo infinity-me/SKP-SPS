@@ -71,18 +71,20 @@ Confirmed address: **Vill. Manihari, Deoria Road, Salempur, Dist. Deoria, Uttar 
 
 | Item | Proposed / Found Values | Repo Source | Discrepancy / Action |
 | :--- | :--- | :--- | :--- |
-| **Official Phone** | *(Unconfirmed — leave unpublished until supplied)* | `status.md` §"Decisions" #1 | Owner must confirm official school office phone |
+| **Official Phone** | **`+91 9454331861`** *(owner-confirmed `2027-01-01`)* | Owner message `2027-01-01` | Editable now in `/admin/institution` (`phone`); **not yet written to hosted `pbabwsihoffmlujgykdp`** |
 | **Official Email** | *(Unconfirmed — leave unpublished until supplied)* | `status.md` §"Decisions" #1 | Owner must confirm official email (Google Workspace MX intact) |
-| **Principal Name** | `Mrs. Shobha Sharma` vs `Dr. Rajendra Prasad Maurya` vs `Dr. Ravi Kumar` | `data-map.md` L130, `status.md` L61 | **Conflict — NOT guessed.** Keep unpublished until owner confirms |
-| **CBSE Affiliation No.** | Unverified — suppressed in code (`2131950` = M.D. International Bijnor, `1031234` = Aditya World Gwalior in CBSE SARAS; `2260123` unverified for SKP) | `school.ts` blocklist, `data-map.md` L131, `status.md` L60 | **Disproven/unverified — NOT guessed or rendered.** Owner must supply verified SKP affiliation or omit |
-| **UDISE Code** | *(Not confirmed in repo)* | `status.md` §"Decisions" #1 | Owner must supply verified UDISE code |
+| **Director Name** | **`Shri. Satyadev Kushwaha`** *(owner-confirmed `2027-01-01`)* | Owner message `2027-01-01` | **Schema gap:** `school_settings_public` has no `director_name` column yet (needs approved additive `000031` migration for admin-editable DB persistence) |
+| **Principal Name** | **`Ms Shobha Sharma`** *(owner-confirmed `2027-01-01`)* | Owner message `2027-01-01` | Prior conflict vs `Dr. Rajendra Prasad Maurya` / `Dr. Ravi Kumar` **resolved**. Editable now in `/admin/institution` (`principal_name`); not yet written to hosted DB |
+| **Board Affiliation** | **`Affiliated to UP Board`** *(owner-confirmed `2027-01-01` — NOT CBSE)* | Owner message `2027-01-01`, `school.ts` blocklist | Disproven CBSE codes `2131950` (M.D. International Bijnor), `1031234` (Aditya World Gwalior) & unverified `2260123` stay **permanently suppressed**. Editable now in `/admin/institution` (`affiliation_code`); not yet written to hosted DB |
+| **UDISE Code** | *(Owner will enter/edit via admin panel)* | Owner message `2027-01-01` | **Schema gap:** `school_settings_public` has no `udise_code` column yet (needs approved additive `000031` migration for admin-editable DB persistence; do NOT invent) |
 | **Mandatory Disclosures** | *(PDFs/docs unconfirmed)* | `frontend/src/app/(public)/disclosures` | Publish only owner-approved current PDFs |
-| **Campus / Pupil Photos** | *(Consent required before publishing)* | `status.md` §"Decisions" #9 | Written parent/guardian consent required for any pupil photo |
+| **Campus / Pupil Photos** | Attached photo `2027-01-01`: **`225 × 224 px` (`14.2 KB`, square thumbnail)** | Owner attachment `media_1798820497644_af8123f4.jpg` | **Too low-res** to replace existing `campus-hero-1920.webp` (`1920×1057`), `campus-hero-1280.webp` (`1280×705`), or `campus-front-1280.webp` (`1280×720`). Request high-res landscape original (`≥ 1280 px` wide) if replacing; written parent/guardian consent required for any pupil photo |
 
-- [ ] **School phone & email confirmed** (replace any unconfirmed placeholder/legacy values in CMS).
-- [ ] **Principal name confirmed** (resolve legacy conflict before publishing leadership page).
-- [ ] **CBSE affiliation / UDISE code confirmed** (disproven `2131950`/`1031234` and unverified `2260123` are suppressed in code until owner confirms or omits).
-- [ ] **Consented campus & topper photos approved** (written parent/guardian consent on file for pupil photos).
+- [x] **School phone confirmed (`+91 9454331861`)** — ready to enter in `/admin/institution` (official **email** still pending).
+- [x] **Director (`Shri. Satyadev Kushwaha`) & Principal (`Ms Shobha Sharma`) confirmed** — legacy principal conflict resolved; `director_name` column needs approved `000031` migration before admin editing.
+- [x] **Board affiliation confirmed (`Affiliated to UP Board`, NOT CBSE)** — disproven `2131950`/`1031234` and unverified `2260123` remain permanently suppressed; `udise_code` column needs approved `000031` migration so owner can edit it in `/admin/institution`.
+- [ ] **Official public email confirmed** (still pending; Google Workspace MX intact).
+- [ ] **Consented campus & topper photos approved** (attached `225×224` thumbnail kept out of `public/images/`; written parent/guardian consent on file for pupil photos).
 - [ ] **Domain & Google Workspace mail records preserved** (`MX`, `SPF`, `DKIM`, `DMARC`, `google-site-verification` intact in Cloudflare zone `d548e117b511dbfcedb6168db74a8063`; full GoDaddy export reviewed).
 - [ ] **Planned cutover window approved** (apex/`www` TLS check, rollback owner named, keep sensitive forms/payments/imports disabled).
 

@@ -297,7 +297,7 @@ export default function AdminInstitutionPage() {
             <FormField id="inst-principal_name" label={t("Principal name", "प्रधानाचार्य का नाम")} hint={t("Leave blank until confirmed.", "पुष्टि होने तक खाली रखें।")}>
               <input id="inst-principal_name" value={form.principal_name} onChange={(e) => updateField("principal_name", e.target.value)} className={INPUT_CLASS} />
             </FormField>
-            <FormField id="inst-affiliation_code" label={t("Board affiliation number", "बोर्ड संबद्धता संख्या")} hint={t("Leave blank until confirmed.", "पुष्टि होने तक खाली रखें।")}>
+            <FormField id="inst-affiliation_code" label={t("Board affiliation / recognition", "बोर्ड संबद्धता / मान्यता")} hint={t("Example: Affiliated to UP Board. Leave blank until confirmed.", "उदाहरण: Affiliated to UP Board. पुष्टि होने तक खाली रखें।")}>
               <input id="inst-affiliation_code" value={form.affiliation_code} onChange={(e) => updateField("affiliation_code", e.target.value)} className={INPUT_CLASS} />
             </FormField>
           </div>

@@ -127,6 +127,6 @@
 ## Data Discrepancies Pending Owner Confirmation
 
 1. Official address: **CONFIRMED (2026-12-20)** as `SKP Sainik Public School, Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509, India` (reconcile any stale Kannauj/Indore/`274001` rows during migration).
-2. Principal name: `Mrs. Shobha Sharma` vs `Dr. Rajendra Prasad Maurya` vs `Dr. Ravi Kumar`.
-3. CBSE Affiliation No.: `2131950` vs `1031234` vs `2260123`.
+2. Official phone, leadership & board affiliation: **CONFIRMED (2027-01-01)** — Phone **`+91 9454331861`**, Director **`Shri. Satyadev Kushwaha`**, Principal **`Ms Shobha Sharma`** (resolves prior conflict vs `Dr. Rajendra Prasad Maurya` / `Dr. Ravi Kumar`), Board **`Affiliated to UP Board`** (**NOT CBSE** — `2131950`/`1031234`/`2260123` stay permanently blocked in `school.ts`). **Not yet written to hosted `pbabwsihoffmlujgykdp`**; owner can enter `phone`, `principal_name`, and `affiliation_code` directly in `/admin/institution` today, while **`director_name`** and **`udise_code`** require an approved additive `000031` migration before admin-editable persistence.
+3. Still pending from owner: **official public email**, **UDISE code** (owner plans to edit from admin panel once `udise_code` column exists), and a **high-resolution landscape campus photo** (the `2027-01-01` attachment is `225×224 px` / `14.2 KB`, too small to replace existing `1280`–`1920 px` WebP hero/front photos).
 4. Existing `User.profilePic` base64 Data URIs → migrate bytes to private/public Supabase Storage buckets with hash verification.

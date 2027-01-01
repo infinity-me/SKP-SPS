@@ -699,7 +699,7 @@ const FIELD_LABELS: Record<string, BiText> = {
   email: { en: "Official email", hi: "आधिकारिक ईमेल" },
   office_hours: { en: "Office hours", hi: "कार्यालय समय" },
   principal_name: { en: "Principal name", hi: "प्रधानाचार्य नाम" },
-  affiliation_code: { en: "Affiliation number", hi: "संबद्धता संख्या" },
+  affiliation_code: { en: "Board affiliation", hi: "बोर्ड संबद्धता" },
   academic_session: { en: "School year label", hi: "शैक्षणिक सत्र" },
   status: { en: "Status", hi: "स्थिति" },
   full_name: { en: "Full name", hi: "पूरा नाम" },

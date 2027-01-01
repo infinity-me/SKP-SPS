@@ -28,7 +28,9 @@ export function PublicFooter() {
               <h2 className="font-heading text-xl font-bold text-white">{s.schoolName}</h2>
               {s.affiliationCode && (
                 <p className="text-xs text-white/75">
-                  {tr("Affiliation", "संबद्धता")}: {s.affiliationCode}
+                  {/^affiliated\b/i.test(s.affiliationCode.trim())
+                    ? s.affiliationCode
+                    : `${tr("Board affiliation", "बोर्ड संबद्धता")}: ${s.affiliationCode}`}
                 </p>
               )}
               {s.academicSession && (

@@ -46,7 +46,6 @@ const FORBIDDEN_STRINGS = [
   "2131950",
   "1031234",
   "2260123",
-  "Mrs. Shobha Sharma",
   "Dr. Rajendra Prasad Maurya",
   "Dr. Ravi Kumar",
 ];

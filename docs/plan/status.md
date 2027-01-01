@@ -53,12 +53,14 @@
 - **Official School Address (2026-12-20):** `Vill: Manihari, Deoria Road, Salempur, Dist: Deoria, Uttar Pradesh, 274509` (updated across code/defaults; still verify legacy DB rows during migration).
 - **Target Hosting & Domain (2026-12-20):** **Cloudflare Workers (`vinext` + `cf`) on `skpsps.in`** — remove Vercel completely from repo/target architecture ([ADR 0001](../decisions/0001-cloudflare-over-vercel.md)). Live Vercel `skp-sps` remains untouched only until Cloudflare DNS cutover is approved and verified.
 
+- **Official School Identity (`2027-01-01`):** Phone **`+91 9454331861`**, Director **`Shri. Satyadev Kushwaha`**, Principal **`Ms Shobha Sharma`**, Board **`Affiliated to UP Board`** (**NOT CBSE**; disproven `2131950`/`1031234` & unverified `2260123` remain permanently blocked in `school.ts`). **Not yet written to hosted `pbabwsihoffmlujgykdp`**; `phone`/`principal_name`/`affiliation_code` are already editable in `/admin/institution`, while `director_name` and `udise_code` need an approved additive `000031` migration. Official **email** and high-res landscape campus photo remain pending (attached `2027-01-01` JPEG is `225×224 px` / `14.2 KB`, kept out of `public/images/`).
+
 ## Decisions Requiring School Owner Approval
 
 Do not guess or hardcode answers to any of these items:
 
-1. **Remaining Official School Identity Fields:** Confirm phone, email, and exact CBSE affiliation / UDISE code (conflicts exist between `2131950`, `1031234`, `2260123`).
-2. **Official Principal Name:** `Mrs. Shobha Sharma` vs `Dr. Rajendra Prasad Maurya` vs `Dr. Ravi Kumar`.
+1. **Remaining Official School Identity Fields:** Confirm official public **email**; enter/edit **UDISE code** from `/admin/institution` once approved additive `000031` adds `udise_code` and `director_name` columns (or approve writing confirmed `+91 9454331861`, `Ms Shobha Sharma`, `Affiliated to UP Board` via `/admin/institution` after staging deploy).
+2. **Official Principal & Director Names:** **Resolved (`2027-01-01`)** — Director **`Shri. Satyadev Kushwaha`**, Principal **`Ms Shobha Sharma`**.
 3. **Approved Bank Receiving Account / UPI Destination** and second-person approvers for manual payment verification.
 4. **Chart of Accounts, Receipt Number Series, Refund Policy & Partial Payment Rules.**
 5. **Grading Formula, Pass Marks, Component Weights & Attendance Policy** (treatment of `late` and `leave`).
