@@ -26,8 +26,8 @@ export async function GET(request: NextRequest) {
     isDriverOnly ? Promise.resolve({ data: [] }) : admin.from("transport_vehicles").select("id, vehicle_no, label, capacity, insurance_expires_on, fitness_expires_on, permit_expires_on, status").eq("school_id", guard.schoolId).order("vehicle_no"),
     admin.from("transport_stops").select("id, code, name, landmark, status").eq("school_id", guard.schoolId).order("name"),
     isDriverOnly
-      ? admin.from("transport_routes").select("id, route_code, name, direction, effective_capacity, status").eq("school_id", guard.schoolId).eq("driver_profile_id", guard.profileId)
-      : admin.from("transport_routes").select("id, route_code, version_no, name, direction, vehicle_id, driver_profile_id, effective_capacity, monthly_fee_paise, status").eq("school_id", guard.schoolId).order("route_code"),
+      ? admin.from("transport_routes").select("id, route_code, name, direction, effective_capacity, effective_from, status").eq("school_id", guard.schoolId).eq("driver_profile_id", guard.profileId)
+      : admin.from("transport_routes").select("id, route_code, version_no, name, direction, vehicle_id, driver_profile_id, effective_capacity, monthly_fee_paise, effective_from, status").eq("school_id", guard.schoolId).order("route_code"),
     isDriverOnly
       ? Promise.resolve({ data: [] })
       : admin.from("transport_assignments").select("id, student_id, route_id, stop_id, direction, effective_from, status").eq("school_id", guard.schoolId).eq("status", "active").limit(500),
