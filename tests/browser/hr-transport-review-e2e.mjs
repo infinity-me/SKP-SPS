@@ -295,7 +295,9 @@ try {
   recordRow("TR-2", "API (Concurrency)", "Concurrent two-student assignment to cap-1 route", "One wins (201), one blocked (409)", `Concurrent Promise.all returned ${JSON.stringify(raceCodes)}`, "");
 
   // TR-3 & TR-4: Open seeded trip in UI -> Board -> Early close blocked (409) -> Drop x2 -> Close trip!
-  const tripCard = tmPage.locator("div.bg-white.rounded-2xl", { hasText: `Route Cap-1 Review ${shortTag}` }).first();
+  const tripCard = tmPage.locator("div.bg-white.rounded-2xl", {
+    hasText: `Route Cap-1 Review ${shortTag} · ${rev.todayIst}`,
+  }).first();
   await tripCard.locator('button:has-text("Board")').first().click();
   await tmPage.waitForSelector('text=Boarded.', { timeout: 15000 });
   await tripCard.locator('button:has-text("Close trip")').first().click();
@@ -316,7 +318,9 @@ try {
   await tripCard.locator('button:has-text("Close trip")').first().click();
   await tmPage.waitForSelector('text=Trip closed.', { timeout: 15000 });
   await tmPage.reload({ waitUntil: "networkidle" });
-  const closedText = await tmPage.locator("div.bg-white.rounded-2xl", { hasText: `Route Cap-1 Review ${shortTag}` }).first().textContent();
+  const closedText = await tmPage.locator("div.bg-white.rounded-2xl", {
+    hasText: `Route Cap-1 Review ${shortTag} · ${rev.todayIst}`,
+  }).first().textContent();
   assert.match(closedText || "", /closed/i);
   await tmPage.screenshot({ path: path.join(PACKET_DIR, "tr-4-trip-closed.png"), fullPage: true });
   recordRow("TR-4", "Browser UI + API idempotency", "Record verified drop twice, then close trip", "Trip closes cleanly; duplicate drop harmless", "UI drop + API repeat drop (200) + UI close persisted 'closed' after reload", "tr-4-trip-closed.png");
