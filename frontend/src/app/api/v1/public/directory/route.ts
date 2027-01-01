@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { createSupabasePublicClient } from "@/lib/supabase/server";
 import { asAnyClient, publicJsonResponse, safeJsonResponse } from "@/lib/phase3/server-db";
 import { getSchoolTodayIso } from "@/lib/school";
+import { isInformationalPreviewMode, isPreviewAllowedHref } from "@/lib/preview-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -190,7 +191,10 @@ export async function GET(request: NextRequest) {
         }
       }
     }
-    return publicJsonResponse({ success: true, results: results.slice(0, 25) }, 30);
+    const filtered = isInformationalPreviewMode()
+      ? results.filter((r) => isPreviewAllowedHref(r.href))
+      : results;
+    return publicJsonResponse({ success: true, results: filtered.slice(0, 25) }, 30);
   }
 
   return safeJsonResponse({ success: false, message: "Unknown directory kind." }, 400, "no-store");

@@ -3,10 +3,13 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Calendar, CheckCircle2 } from "lucide-react";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { PREVIEW_UNAVAILABLE_COPY } from "@/lib/preview-policy";
 
 interface Slot { id: string; slotDate: string; startsAt: string; endsAt: string; seatsLeft: number }
 
 export default function VisitPage() {
+  const { informationalPreview } = usePublicCapabilities();
   const { locale } = usePublicLocale();
   const hi = locale === "hi";
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -33,6 +36,10 @@ export default function VisitPage() {
   };
 
   useEffect(() => {
+    if (informationalPreview) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     fetch("/api/v1/public/directory?kind=visit-slots")
       .then((res) => (res.ok ? (res.json() as Promise<{ items?: Slot[] }>) : Promise.reject(new Error("failed"))))
@@ -54,7 +61,7 @@ export default function VisitPage() {
     return () => {
       active = false;
     };
-  }, [reloadTick]);
+  }, [informationalPreview, reloadTick]);
 
   const book = async (e: FormEvent) => {
     e.preventDefault();
@@ -99,6 +106,12 @@ export default function VisitPage() {
           </p>
         </div>
 
+        {informationalPreview ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-950">
+            <p>{hi ? PREVIEW_UNAVAILABLE_COPY.visit.hi : PREVIEW_UNAVAILABLE_COPY.visit.en}</p>
+          </div>
+        ) : (
+          <>
         {receipt ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-950 space-y-2">
             <p className="flex items-center gap-2 font-bold"><CheckCircle2 className="h-5 w-5" /> {hi ? "भ्रमण सुनिश्चित हुआ" : "Visit confirmed"}</p>
@@ -158,6 +171,8 @@ export default function VisitPage() {
           <button type="submit" className="min-h-[44px] rounded-lg border border-slate-300 px-5 text-sm font-semibold text-[#183451]">{hi ? "बुकिंग रद्द करें" : "Cancel Booking"}</button>
           {cancelMsg && <p className="text-sm text-slate-700">{cancelMsg}</p>}
         </form>
+          </>
+        )}
       </div>
     </div>
   );

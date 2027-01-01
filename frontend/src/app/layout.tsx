@@ -3,6 +3,7 @@ import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 import { BRAND_ASSETS } from "@/components/brand/BrandLogo";
 import { getServerPublicLocale } from "@/lib/i18n/public-locale-server";
+import { isInformationalPreviewMode } from "@/lib/preview-policy";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -15,7 +16,11 @@ const outfit = Outfit({
 });
 
 const appOrigin = process.env.NEXT_PUBLIC_APP_ORIGIN || "https://skpsps.in";
-const isProdOrigin = appOrigin.includes("skpsps.in") && !appOrigin.includes("staging") && !appOrigin.includes("workers.dev");
+const isProdOrigin =
+  !isInformationalPreviewMode() &&
+  appOrigin.includes("skpsps.in") &&
+  !appOrigin.includes("staging") &&
+  !appOrigin.includes("workers.dev");
 
 export const metadata: Metadata = {
   metadataBase: new URL(appOrigin),

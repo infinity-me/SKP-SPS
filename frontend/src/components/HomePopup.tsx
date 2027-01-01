@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { isPreviewAllowedHref } from "@/lib/preview-policy";
 
 interface Campaign {
   id: string;
@@ -16,6 +18,7 @@ interface Campaign {
 }
 
 export default function HomePopup() {
+  const { informationalPreview } = usePublicCapabilities();
   const [campaign, setCampaign] = useState<Campaign | null>(null);
 
   useEffect(() => {
@@ -75,7 +78,10 @@ export default function HomePopup() {
         </h2>
         <p className="mt-3 text-sm leading-relaxed text-slate-700">{campaign.body}</p>
         <div className="mt-5 flex flex-wrap gap-3">
-          {campaign.cta_label && campaign.cta_link && campaign.cta_link.startsWith("/") && (
+          {campaign.cta_label &&
+            campaign.cta_link &&
+            campaign.cta_link.startsWith("/") &&
+            (!informationalPreview || isPreviewAllowedHref(campaign.cta_link)) && (
             <Link
               href={campaign.cta_link}
               onClick={dismiss}

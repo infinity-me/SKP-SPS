@@ -4,12 +4,16 @@ import Link from "next/link";
 import { MapPin, Phone, Mail, Clock } from "lucide-react";
 import { useSiteSettings } from "@/context/SiteSettingsContext";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { isPreviewAllowedHref } from "@/lib/preview-policy";
 import { PUBLIC_COPY } from "@/lib/i18n/public-locale";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 
 export function PublicFooter() {
   const s = useSiteSettings();
+  const { informationalPreview } = usePublicCapabilities();
   const { tr } = usePublicLocale();
+  const allow = (href: string) => !informationalPreview || isPreviewAllowedHref(href);
   const socialEntries = Object.entries(s.socialLinks ?? {}).filter(
     ([, url]) => typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))
   );
@@ -77,7 +81,7 @@ export function PublicFooter() {
             <li><Link href="/faculty" className="hover:underline">{tr("Faculty", "शिक्षक वर्ग")}</Link></li>
             <li><Link href="/gallery" className="hover:underline">{tr("Gallery", "गैलरी")}</Link></li>
             <li><Link href="/achievements" className="hover:underline">{tr("Achievements", "उपलब्धियाँ")}</Link></li>
-            <li><Link href="/careers" className="hover:underline">{tr("Careers", "भर्ती")}</Link></li>
+            {allow("/careers") && <li><Link href="/careers" className="hover:underline">{tr("Careers", "भर्ती")}</Link></li>}
             <li><Link href="/alumni" className="hover:underline">{tr("Alumni", "पूर्व छात्र")}</Link></li>
           </ul>
         </div>
@@ -88,9 +92,9 @@ export function PublicFooter() {
           </h3>
           <ul className="space-y-2 text-sm text-white/85">
             <li><Link href="/admission" className="hover:underline">{tr("Admissions", "प्रवेश")}</Link></li>
-            <li><Link href="/visit" className="hover:underline">{tr("Book a Campus Visit", "कैंपस भ्रमण बुक करें")}</Link></li>
+            {!informationalPreview && <li><Link href="/visit" className="hover:underline">{tr("Book a Campus Visit", "कैंपस भ्रमण बुक करें")}</Link></li>}
             <li><Link href="/fees" className="hover:underline">{tr("Fee Structure", "शुल्क संरचना")}</Link></li>
-            <li><Link href="/pay-fees" className="hover:underline">{tr("Fee Payments Info", "शुल्क भुगतान जानकारी")}</Link></li>
+            {allow("/pay-fees") && <li><Link href="/pay-fees" className="hover:underline">{tr("Fee Payments Info", "शुल्क भुगतान जानकारी")}</Link></li>}
             <li><Link href="/notices" className="hover:underline">{tr("Notices", "सूचनाएँ")}</Link></li>
             <li><Link href="/circulars" className="hover:underline">{tr("Circulars", "परिपत्र")}</Link></li>
             <li><Link href="/calendar" className="hover:underline">{tr("School Calendar", "स्कूल कैलेंडर")}</Link></li>
@@ -98,7 +102,7 @@ export function PublicFooter() {
             <li><Link href="/policies" className="hover:underline">{tr("Policies & Rules", "नीतियाँ व नियम")}</Link></li>
             <li><Link href="/faq" className="hover:underline">{tr("FAQ", "अक्सर पूछे जाने वाले प्रश्न")}</Link></li>
             <li><Link href="/search" className="hover:underline">{tr("Search", "खोजें")}</Link></li>
-            <li><Link href="/login" className="hover:underline">{tr("Sign In", "साइन इन")}</Link></li>
+            {allow("/login") && <li><Link href="/login" className="hover:underline">{tr("Sign In", "साइन इन")}</Link></li>}
           </ul>
           {socialEntries.length > 0 && (
             <div className="mt-4 flex flex-wrap gap-2">
@@ -120,7 +124,7 @@ export function PublicFooter() {
 
       <div className="mx-auto mt-12 flex max-w-7xl flex-col items-start justify-between gap-2 border-t border-white/15 pt-6 text-xs text-white/70 sm:flex-row sm:items-center">
         <p>© {new Date().getFullYear()} {s.schoolName}. {tr(PUBLIC_COPY.allRights.en, PUBLIC_COPY.allRights.hi)}</p>
-        <p>Vill. Manihari, Deoria Road, Salempur, Deoria, UP 274509</p>
+        <p>Vill. Manihari, Deoria Road, Salempur, Dist. Deoria, Uttar Pradesh 274509, India</p>
       </div>
     </footer>
   );

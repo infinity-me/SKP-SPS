@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, Menu, X, Globe, Search } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { isPreviewAllowedHref } from "@/lib/preview-policy";
 import { PUBLIC_COPY } from "@/lib/i18n/public-locale";
 import { cn } from "@/lib/utils";
 
@@ -35,14 +37,18 @@ const PRIMARY_LINKS = [
 
 export default function Navbar({ initialHasAuthCookie = false }: { initialHasAuthCookie?: boolean }) {
   const pathname = usePathname();
+  const { informationalPreview } = usePublicCapabilities();
   const { locale: lang, toggleLocale, tr } = usePublicLocale();
+  const visibleMoreLinks = informationalPreview
+    ? MORE_LINKS.filter((item) => isPreviewAllowedHref(item.href))
+    : MORE_LINKS;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!initialHasAuthCookie) return;
+    if (informationalPreview || !initialHasAuthCookie) return;
     let active = true;
     fetch("/api/v1/me", { credentials: "same-origin", cache: "no-store" })
       .then((res) => {
@@ -54,7 +60,7 @@ export default function Navbar({ initialHasAuthCookie = false }: { initialHasAut
     return () => {
       active = false;
     };
-  }, [initialHasAuthCookie]);
+  }, [informationalPreview, initialHasAuthCookie]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -125,7 +131,7 @@ export default function Navbar({ initialHasAuthCookie = false }: { initialHasAut
             </button>
             {moreOpen && (
               <div className="absolute right-0 top-full mt-2 grid w-64 grid-cols-1 rounded-xl border border-slate-200 bg-white py-2 text-[#172b40] shadow-xl">
-                {MORE_LINKS.map((item) => (
+                {visibleMoreLinks.map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}
@@ -157,12 +163,14 @@ export default function Navbar({ initialHasAuthCookie = false }: { initialHasAut
             <Globe className="h-3.5 w-3.5" aria-hidden="true" />
             {lang === "en" ? "हिन्दी" : "EN"}
           </button>
-          <Link
-            href={signedIn ? "/dashboard" : "/login"}
-            className="flex min-h-[40px] items-center rounded-lg bg-[#c59b27] px-4 text-sm font-semibold text-[#172b40] hover:bg-[#d4af37]"
-          >
-            {signedIn ? tr("Dashboard", "मेरा पोर्टल") : tr("Sign In", "साइन इन")}
-          </Link>
+          {!informationalPreview && (
+            <Link
+              href={signedIn ? "/dashboard" : "/login"}
+              className="flex min-h-[40px] items-center rounded-lg bg-[#c59b27] px-4 text-sm font-semibold text-[#172b40] hover:bg-[#d4af37]"
+            >
+              {signedIn ? tr("Dashboard", "मेरा पोर्टल") : tr("Sign In", "साइन इन")}
+            </Link>
+          )}
         </div>
 
         <div className="flex items-center gap-2 lg:hidden">
@@ -196,7 +204,7 @@ export default function Navbar({ initialHasAuthCookie = false }: { initialHasAut
       {mobileOpen && (
         <div className="max-h-[80vh] overflow-y-auto border-t border-white/15 bg-[#183451] px-4 pb-6 pt-3 lg:hidden">
           <div className="flex flex-col gap-1">
-            {[...PRIMARY_LINKS, ...MORE_LINKS].map((link) => (
+            {[...PRIMARY_LINKS, ...visibleMoreLinks].map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
@@ -207,15 +215,17 @@ export default function Navbar({ initialHasAuthCookie = false }: { initialHasAut
               </Link>
             ))}
           </div>
-          <div className="mt-4 flex flex-col gap-2 border-t border-white/15 pt-4">
-            <Link
-              href={signedIn ? "/dashboard" : "/login"}
-              onClick={() => setMobileOpen(false)}
-              className="flex min-h-[44px] items-center justify-center rounded-lg bg-[#c59b27] text-base font-semibold text-[#172b40]"
-            >
-              {signedIn ? tr("Dashboard", "मेरा पोर्टल") : tr("Sign In", "साइन इन")}
-            </Link>
-          </div>
+          {!informationalPreview && (
+            <div className="mt-4 flex flex-col gap-2 border-t border-white/15 pt-4">
+              <Link
+                href={signedIn ? "/dashboard" : "/login"}
+                onClick={() => setMobileOpen(false)}
+                className="flex min-h-[44px] items-center justify-center rounded-lg bg-[#c59b27] text-base font-semibold text-[#172b40]"
+              >
+                {signedIn ? tr("Dashboard", "मेरा पोर्टल") : tr("Sign In", "साइन इन")}
+              </Link>
+            </div>
+          )}
         </div>
       )}
     </nav>

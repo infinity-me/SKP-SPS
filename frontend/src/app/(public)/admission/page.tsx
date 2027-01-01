@@ -4,6 +4,8 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Upload, Printer, Search, Info, Eye } from "lucide-react";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { PREVIEW_UNAVAILABLE_COPY } from "@/lib/preview-policy";
 import { formatIstDisplay } from "@/lib/cms/ist";
 import { ApplicantFeePanel } from "@/components/public/ApplicantFeePanel";
 
@@ -80,6 +82,7 @@ function makeClientRequestId(): string {
 }
 
 export default function AdmissionPage() {
+  const { informationalPreview } = usePublicCapabilities();
   const { locale } = usePublicLocale();
   const hi = locale === "hi";
   const statusLabels = hi ? STATUS_LABELS_HI : STATUS_LABELS_EN;
@@ -140,8 +143,12 @@ export default function AdmissionPage() {
   };
 
   useEffect(() => {
+    if (informationalPreview) {
+      setLoading(false);
+      return;
+    }
     loadIntakes();
-  }, []);
+  }, [informationalPreview]);
 
   const openList = intakes.filter((i) => i.capacityState === "open" || i.capacityState === "waitlist");
   const upcomingList = intakes.filter((i) => i.capacityState === "upcoming");
@@ -268,6 +275,42 @@ export default function AdmissionPage() {
       setDocMsg(j.message || (hi ? "दस्तावेज़ नहीं खुल सका।" : "Could not open document."));
     }
   };
+
+  if (informationalPreview) {
+    return (
+      <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <div>
+            <h1 className="font-heading text-3xl font-bold text-[#183451]">
+              {hi ? "प्रवेश जानकारी (Admissions)" : "Admissions Information"}
+            </h1>
+            <p className="mt-2 text-slate-600">
+              {hi
+                ? "ऑनलाइन आवेदन फ़िलहाल उपलब्ध नहीं हैं।"
+                : "Online applications are currently unavailable."}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm leading-relaxed text-amber-950">
+            <p>{hi ? PREVIEW_UNAVAILABLE_COPY.admissions.hi : PREVIEW_UNAVAILABLE_COPY.admissions.en}</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/contact"
+              className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white"
+            >
+              {hi ? "कार्यालय व दिशा-निर्देश" : "Office & Directions"}
+            </Link>
+            <Link
+              href="/fees"
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#183451]"
+            >
+              {hi ? "शुल्क जानकारी" : "Fee Information"}
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#f3f6fa] px-6 py-12 text-[#172b40]">

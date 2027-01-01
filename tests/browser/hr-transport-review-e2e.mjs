@@ -274,8 +274,13 @@ try {
   const createdRoute = (trData.routes ?? []).find((r) => r.route_code === routeCode);
   const createdStop = (trData.stops ?? []).find((s) => s.code === stopCode);
   assert.ok(createdRoute && createdStop, "Route/stop must persist after reload");
+  assert.equal(
+    createdRoute.effective_from,
+    rev.todayIst,
+    `Expected effective_from=${rev.todayIst} on created route, got ${createdRoute.effective_from}`
+  );
   await tmPage.screenshot({ path: path.join(PACKET_DIR, "tr-1-route-saved.png"), fullPage: true });
-  recordRow("TR-1", "Browser UI", "Create vehicle, stop & capacity-1 route; reload", "Persisted without SQL", `Saved ${vehNo}, ${stopCode}, ${routeCode} (cap=1); confirmed after reload`, "tr-1-route-saved.png");
+  recordRow("TR-1", "Browser UI", "Create vehicle, stop & capacity-1 route; reload", "Persisted with school-local start date without SQL", `Saved ${vehNo}, ${stopCode}, ${routeCode} (cap=1, effective_from=${createdRoute.effective_from}); confirmed after reload`, "tr-1-route-saved.png");
 
   // TR-2: Concurrent last-seat assignment race (honestly labeled API-level concurrency check!)
   const [raceA, raceB] = await Promise.all([

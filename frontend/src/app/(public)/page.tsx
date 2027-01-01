@@ -19,6 +19,7 @@ import { asAnyClient } from "@/lib/phase3/server-db";
 import { getSchoolTodayIso } from "@/lib/school";
 import { getServerPublicLocale } from "@/lib/i18n/public-locale-server";
 import { PUBLIC_COPY, pText } from "@/lib/i18n/public-locale";
+import { isInformationalPreviewMode } from "@/lib/preview-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,7 @@ export default async function Home() {
 
   const s = schoolRes.school;
   const openIntakeCount = intakeRes.openCount;
+  const informationalPreview = isInformationalPreviewMode();
 
   return (
     <div className="bg-[#f3f6fa] text-[#172b40]">
@@ -86,6 +88,7 @@ export default async function Home() {
         principalName={s.principalName}
         phone={s.phone}
         locale={locale}
+        informationalPreview={informationalPreview}
       />
 
       {/* Quick family tasks */}
@@ -94,7 +97,7 @@ export default async function Home() {
           {[
             {
               label:
-                openIntakeCount > 0
+                !informationalPreview && openIntakeCount > 0
                   ? pText(locale, PUBLIC_COPY.applyNow.en, PUBLIC_COPY.applyNow.hi)
                   : pText(locale, PUBLIC_COPY.quickAdmissions.en, PUBLIC_COPY.quickAdmissions.hi),
               href: "/admission",
@@ -350,7 +353,9 @@ export default async function Home() {
               href="/contact"
               className="flex min-h-[44px] items-center justify-center rounded-lg bg-[#c59b27] text-sm font-semibold text-[#172b40] hover:bg-[#d4af37]"
             >
-              {pText(locale, PUBLIC_COPY.sendEnquiry.en, PUBLIC_COPY.sendEnquiry.hi)}
+              {informationalPreview
+                ? pText(locale, "Office & Directions", "कार्यालय व दिशा-निर्देश")
+                : pText(locale, PUBLIC_COPY.sendEnquiry.en, PUBLIC_COPY.sendEnquiry.hi)}
             </Link>
             <Link
               href="/disclosures"

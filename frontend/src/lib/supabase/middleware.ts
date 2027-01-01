@@ -4,6 +4,12 @@ import type { Database } from "../../../../packages/database-types/src/index";
 import { getSupabasePublicConfig } from "./env";
 import { buildAuthCookieOptions, isRequestHttps } from "./server";
 
+import {
+  isInformationalPreviewMode,
+  isPreviewAllowedApi,
+  isPreviewBlockedHtml,
+} from "@/lib/preview-policy";
+
 const PROTECTED_PREFIXES = [
   "/dashboard",
   "/admin",
@@ -16,48 +22,6 @@ const PROTECTED_PREFIXES = [
   "/settings",
   "/profile",
 ];
-
-const PREVIEW_BLOCKED_HTML_PREFIXES = [
-  "/login",
-  "/signup",
-  "/auth",
-  "/dashboard",
-  "/admin",
-  "/teacher",
-  "/student",
-  "/parent",
-  "/staff",
-  "/management",
-  "/cms",
-  "/settings",
-  "/profile",
-  "/pay-fees",
-  "/verify-certificate",
-  "/store",
-  "/careers",
-];
-
-function isInformationalPreviewMode(): boolean {
-  return process.env.INFORMATIONAL_PREVIEW_MODE === "true";
-}
-
-function isPreviewBlockedHtml(pathname: string): boolean {
-  return PREVIEW_BLOCKED_HTML_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
-}
-
-function isPreviewAllowedApi(method: string, pathname: string): boolean {
-  const m = method.toUpperCase();
-  if ((m === "GET" || m === "HEAD") && (pathname === "/api/v1/health" || pathname === "/api/v1/admissions/intakes" || pathname.startsWith("/api/v1/public/"))) {
-    return true;
-  }
-  // Read-only deterministic school assistant (zero DB writes, zero external AI)
-  if (m === "POST" && pathname === "/api/v1/bot/respond") {
-    return true;
-  }
-  return false;
-}
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -101,6 +65,7 @@ export async function updateSupabaseSession(request: NextRequest) {
           }
         );
       }
+      response.headers.set("Cache-Control", "private, no-store");
       response.headers.set("X-Robots-Tag", "noindex, nofollow");
       response.headers.set("X-SKP-Preview-Mode", "informational-readonly");
       return response;
@@ -121,6 +86,7 @@ export async function updateSupabaseSession(request: NextRequest) {
       );
     }
 
+    response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
     response.headers.set("X-SKP-Preview-Mode", "informational-readonly");
     return response;

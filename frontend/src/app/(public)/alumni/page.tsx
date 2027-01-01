@@ -3,8 +3,11 @@
 import { FormEvent, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { PREVIEW_UNAVAILABLE_COPY } from "@/lib/preview-policy";
 
 export default function AlumniPage() {
+  const { informationalPreview } = usePublicCapabilities();
   const { locale } = usePublicLocale();
   const hi = locale === "hi";
   const [fullName, setFullName] = useState("");
@@ -58,6 +61,12 @@ export default function AlumniPage() {
             ? "पूर्व छात्र यहाँ पंजीकरण कर सकते हैं। जब तक आप सहमति नहीं देते और कार्यालय स्वीकृति नहीं देता, विवरण निजी रहेंगे।"
             : "Former students may register here. Your details remain private unless you explicitly agree to public listing and the school office approves it."}
         </p>
+        {informationalPreview ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+            <p>{hi ? PREVIEW_UNAVAILABLE_COPY.alumni.hi : PREVIEW_UNAVAILABLE_COPY.alumni.en}</p>
+          </div>
+        ) : (
+          <>
         {err && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{err}</p>}
         {msg && <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"><CheckCircle2 className="h-5 w-5" /> {msg}</p>}
         <form onSubmit={submit} className="space-y-4">
@@ -81,6 +90,8 @@ export default function AlumniPage() {
             {hi ? "पंजीकरण करें" : "Register as Alumni"}
           </button>
         </form>
+          </>
+        )}
       </div>
     </div>
   );

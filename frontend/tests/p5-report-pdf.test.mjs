@@ -116,4 +116,35 @@ test("N10c: generateReportCardPdf paginates 24 Hindi components cleanly across 2
 
   const parsed = await PDFDocument.load(pdfBytes);
   assert.equal(parsed.getPageCount(), 2, `Expected exactly 2 pages for 24 components, got ${parsed.getPageCount()}`);
+
+  // Decode uncompressed PDF page content streams & hex literals to prove exact-once rendering & page numbering.
+  const zlib = await import("node:zlib");
+  const { PDFName, PDFRawStream } = await import("../node_modules/pdf-lib/cjs/index.js");
+  const decodedTexts = [];
+  for (const [, obj] of parsed.context.enumerateIndirectObjects()) {
+    if (obj instanceof PDFRawStream) {
+      const filter = obj.dict.get(PDFName.of("Filter"));
+      const raw = obj.getContents();
+      try {
+        const txt = filter && String(filter).includes("FlateDecode")
+          ? zlib.inflateSync(Buffer.from(raw)).toString("latin1")
+          : Buffer.from(raw).toString("latin1");
+        for (const m of txt.matchAll(/<([0-9A-Fa-f]{2,})>/g)) {
+          if (m[1].length % 2 === 0) {
+            decodedTexts.push(Buffer.from(m[1], "hex").toString("latin1"));
+          }
+        }
+      } catch {
+        // Ignore font binary streams that are not page operator streams
+      }
+    }
+  }
+  const combined = decodedTexts.join("\n");
+  assert.equal(combined.includes("Page 1 of 2"), true, "Missing 'Page 1 of 2' footer");
+  assert.equal(combined.includes("Page 2 of 2"), true, "Missing 'Page 2 of 2' footer");
+  for (let i = 1; i <= 24; i++) {
+    const label = `C${String(i).padStart(2, "0")} (written)`;
+    const exactCount = decodedTexts.filter((t) => t.trim() === label).length;
+    assert.equal(exactCount, 1, `Expected '${label}' exactly once in 2-page PDF, found ${exactCount}`);
+  }
 });

@@ -4,6 +4,7 @@ import { createSupabasePublicClient } from "@/lib/supabase/server";
 import { fetchPublicSchool } from "@/lib/public-data";
 import { getServerPublicLocale } from "@/lib/i18n/public-locale-server";
 import { pText } from "@/lib/i18n/public-locale";
+import { isInformationalPreviewMode } from "@/lib/preview-policy";
 
 export const metadata: Metadata = {
   title: "About Us",
@@ -18,6 +19,7 @@ export default async function AboutPage() {
     fetchPublicSchool(supabase),
     getServerPublicLocale(),
   ]);
+  const informationalPreview = isInformationalPreviewMode();
 
   return (
     <div className="bg-[#f3f6fa] text-[#172b40]">
@@ -55,8 +57,10 @@ export default async function AboutPage() {
             <Link href="/principal" className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
               {pText(locale, "Principal's Desk", "प्रधानाचार्य संदेश")}
             </Link>
-            <Link href="/visit" className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#183451]">
-              {pText(locale, "Book a Visit", "कैंपस भ्रमण बुक करें")}
+            <Link href={informationalPreview ? "/contact" : "/visit"} className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#183451]">
+              {informationalPreview
+                ? pText(locale, "Office & Directions", "कार्यालय व दिशा-निर्देश")
+                : pText(locale, "Book a Visit", "कैंपस भ्रमण बुक करें")}
             </Link>
           </div>
         </div>

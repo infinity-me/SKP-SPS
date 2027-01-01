@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { isInformationalPreviewMode } from "@/lib/preview-policy";
+
+export const dynamic = "force-dynamic";
 
 export default function FacilitiesPage() {
+  const informationalPreview = isInformationalPreviewMode();
   return (
     <div className="bg-[#f3f6fa] px-6 py-14 text-[#172b40]">
       <div className="mx-auto max-w-5xl space-y-6">
@@ -22,8 +26,8 @@ export default function FacilitiesPage() {
             <figcaption className="p-4 text-sm text-slate-700">Classroom block view from the campus grounds.</figcaption>
           </figure>
         </div>
-        <Link href="/visit" className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
-          Book a Campus Visit
+        <Link href={informationalPreview ? "/contact" : "/visit"} className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
+          {informationalPreview ? "Office & Directions" : "Book a Campus Visit"}
         </Link>
       </div>
     </div>

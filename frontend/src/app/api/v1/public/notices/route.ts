@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import contracts from "../../../../../../../packages/contracts/src/index.js";
 import { createSupabasePublicClient } from "@/lib/supabase/server";
 import { fetchPublishedNotices } from "@/lib/public-data";
+import { isInformationalPreviewMode, isPreviewAllowedHref } from "@/lib/preview-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -75,20 +76,31 @@ export async function GET(request: NextRequest) {
     offset: cursor,
   });
 
+  const previewMode = isInformationalPreviewMode();
+  const safeItems = previewMode
+    ? result.items.map((item) =>
+        item.actionLink && !isPreviewAllowedHref(item.actionLink)
+          ? { ...item, actionLink: null }
+          : item
+      )
+    : result.items;
+
   return NextResponse.json(
     {
       success: true,
       requestId,
       source: "supabase",
       available: result.available,
-      items: result.items,
+      items: safeItems,
       total: result.total,
       nextCursor: result.nextCursor,
     },
     {
       status: result.available ? 200 : 503,
       headers: {
-        "Cache-Control": result.available
+        "Cache-Control": previewMode
+          ? "private, no-store"
+          : result.available
           ? "public, s-maxage=60, stale-while-revalidate=300"
           : "no-store",
         Vary: "Accept-Language",

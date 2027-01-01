@@ -27,9 +27,11 @@ import {
 } from "lucide-react"
 import { authService, feeService } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { useSiteSettings } from "@/context/SiteSettingsContext"
 import Image from "next/image"
 
 export default function ProfilePage() {
+    const siteSettings = useSiteSettings()
     const [user, setUser] = useState<any>(null)
     const [loading, setLoading] = useState(true)
     const [activeTab, setActiveTab] = useState("profile")
@@ -214,50 +216,53 @@ export default function ProfilePage() {
                             </div>
                         </div>
 
-                        {/* 📰 News & Circulars Box (NEW CONTENT BOX) */}
+                        {/* News & Circulars Box */}
                         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-4">
                             <h3 className="text-xs font-black text-primary uppercase tracking-widest flex items-center gap-2">
                                 <Bell className="text-gold-500" size={16} /> Recent Circulars
                             </h3>
-                            <div className="space-y-3 pt-2">
-                                <div className="p-3 bg-slate-50 rounded-xl space-y-1 border-l-4 border-gold-500">
-                                    <p className="text-[10px] font-black text-primary uppercase">Summer Break Schedule</p>
-                                    <p className="text-[9px] text-slate-400 font-bold tracking-tight">Released: 12 April, 2026</p>
-                                </div>
-                                <div className="p-3 bg-slate-50 rounded-xl space-y-1 border-l-4 border-primary">
-                                    <p className="text-[10px] font-black text-primary uppercase">Military Drill Exams</p>
-                                    <p className="text-[9px] text-slate-400 font-bold tracking-tight">Released: 05 April, 2026</p>
-                                </div>
-                            </div>
+                            <p className="text-xs text-slate-500 pt-2">
+                                Published school circulars appear on the Notices &amp; Circulars page.
+                            </p>
                         </div>
 
-                        {/* 📞 Quick Contacts Box */}
+                        {/* Quick Contacts Box — verified published values only */}
                         <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-4">
                             <h3 className="text-xs font-black text-primary uppercase tracking-widest flex items-center gap-2">
-                                <Phone className="text-gold-500" size={16} /> Help & Support
+                                <Phone className="text-gold-500" size={16} /> Help &amp; Support
                             </h3>
-                            <div className="grid grid-cols-1 gap-3 pt-2">
-                                <a href="tel:+910000000000" className="flex items-center justify-between p-3 bg-slate-50 rounded-xl hover:bg-gold-500/10 transition-colors group">
-                                    <span className="text-[10px] font-bold text-slate-500 uppercase">Emergency</span>
-                                    <Phone size={14} className="text-primary group-hover:text-gold-600" />
-                                </a>
-                                <a href="mailto:support@skp.com" className="flex items-center justify-between p-3 bg-slate-50 rounded-xl hover:bg-gold-500/10 transition-colors group">
-                                    <span className="text-[10px] font-bold text-slate-500 uppercase">Admin Office</span>
-                                    <Mail size={14} className="text-primary group-hover:text-gold-600" />
-                                </a>
-                            </div>
+                            {siteSettings.phone || siteSettings.email ? (
+                              <div className="grid grid-cols-1 gap-3 pt-2">
+                                  {siteSettings.phone && (
+                                    <a href={`tel:${siteSettings.phone.replace(/[^\d+]/g, "")}`} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl hover:bg-gold-500/10 transition-colors group">
+                                        <span className="text-[10px] font-bold text-slate-500 uppercase">Office ({siteSettings.phone})</span>
+                                        <Phone size={14} className="text-primary group-hover:text-gold-600" />
+                                    </a>
+                                  )}
+                                  {siteSettings.email && (
+                                    <a href={`mailto:${siteSettings.email}`} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl hover:bg-gold-500/10 transition-colors group">
+                                        <span className="text-[10px] font-bold text-slate-500 uppercase">Admin Office</span>
+                                        <Mail size={14} className="text-primary group-hover:text-gold-600" />
+                                    </a>
+                                  )}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-500 pt-2">
+                                Official phone and email details will appear once published by the school office.
+                              </p>
+                            )}
                         </div>
                     </div>
 
                     {/* Right Column: DETAILED TABS */}
                     <div className="lg:col-span-2 space-y-8">
-                        {/* 📊 Quick Stats Overview */}
+                        {/* Quick Stats Overview — honest placeholders until backed by live portal records */}
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                             {[
-                                { label: "Attendance", value: "94%", color: "text-emerald-500", icon: CheckCircle2 },
-                                { label: "Behavior", value: "Excel", color: "text-gold-500", icon: ShieldCheck },
-                                { label: "Medals", value: "02", color: "text-primary", icon: Trophy },
-                                { label: "Grade", value: "A+", color: "text-secondary", icon: GraduationCap },
+                                { label: "Attendance", value: "—", color: "text-emerald-500", icon: CheckCircle2 },
+                                { label: "Behavior", value: "—", color: "text-gold-500", icon: ShieldCheck },
+                                { label: "Medals", value: "—", color: "text-primary", icon: Trophy },
+                                { label: "Grade", value: "—", color: "text-secondary", icon: GraduationCap },
                             ].map((stat, i) => (
                                 <div key={i} className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm flex flex-col gap-1 items-center justify-center text-center">
                                     <stat.icon size={16} className={cn("mb-1", stat.color)} />

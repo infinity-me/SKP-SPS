@@ -3,6 +3,7 @@ import { createSupabasePublicClient } from "@/lib/supabase/server";
 import { fetchPublicSchool, fetchPublishedCalendar, fetchPublishedNotices } from "@/lib/public-data";
 import { asAnyClient, publicJsonResponse } from "@/lib/phase3/server-db";
 import { getSchoolTodayIso } from "@/lib/school";
+import { isInformationalPreviewMode, isPreviewAllowedHref } from "@/lib/preview-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -58,7 +59,14 @@ export async function GET(request: NextRequest) {
         .limit(6),
     ]);
 
-    if (!campR.error && campR.data) campaigns = campR.data;
+    if (!campR.error && campR.data) {
+      const preview = isInformationalPreviewMode();
+      campaigns = preview
+        ? (campR.data as Array<{ cta_link?: string | null }>).map((c) =>
+            c.cta_link && !isPreviewAllowedHref(c.cta_link) ? { ...c, cta_link: null } : c
+          )
+        : campR.data;
+    }
     if (!achR.error && achR.data) achievements = achR.data;
     if (!intR.error && intR.data) openIntakes = intR.data;
     if (!galR.error && galR.data) gallery = galR.data;

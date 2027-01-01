@@ -95,6 +95,39 @@ export function getSchoolTodayIso(now: Date = new Date()): string {
   return `${map.year}-${map.month}-${map.day}`;
 }
 
+/**
+ * Unverified / disproven affiliation numbers that must NEVER appear on public pages or bot replies.
+ * - `2131950` belongs to M.D. International School (Bijnor) in CBSE SARAS.
+ * - `1031234` belongs to Aditya World School (Gwalior) in CBSE SARAS.
+ * - `2260123` is unverified for SKP Sainik Public School.
+ */
+const BLOCKED_AFFILIATION_CODES = new Set(["2131950", "1031234", "2260123"]);
+
+export function sanitizePublishedAffiliationCode(raw: string | null | undefined): string | null {
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  if (!clean) return null;
+  const digits = clean.replace(/\s+/g, "");
+  if (BLOCKED_AFFILIATION_CODES.has(digits)) return null;
+  return clean;
+}
+
+export function sanitizePublishedPhone(raw: string | null | undefined): string | null {
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  if (!clean) return null;
+  const digits = clean.replace(/\D/g, "");
+  if (digits.length < 7 || /^(0+|910+)$/.test(digits)) return null;
+  return clean;
+}
+
+export function sanitizePublishedEmail(raw: string | null | undefined): string | null {
+  const clean = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!clean || !clean.includes("@")) return null;
+  if (clean === "support@skp.com" || clean.endsWith("@example.com") || clean.endsWith(".local")) {
+    return null;
+  }
+  return typeof raw === "string" ? raw.trim() : null;
+}
+
 export function isSafeInternalPath(path: unknown): path is string {
   return (
     typeof path === "string" &&

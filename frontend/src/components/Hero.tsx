@@ -11,6 +11,7 @@ interface HeroProps {
   principalName?: string | null;
   phone?: string | null;
   locale?: PublicLocale;
+  informationalPreview?: boolean;
 }
 
 export default function Hero({
@@ -21,6 +22,7 @@ export default function Hero({
   principalName = null,
   phone = null,
   locale = "en",
+  informationalPreview = false,
 }: HeroProps) {
   return (
     <section className="relative overflow-hidden bg-[#183451] text-white">
@@ -65,17 +67,19 @@ export default function Hero({
               href="/admission"
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-[#c59b27] px-6 text-base font-semibold text-[#172b40] transition-colors hover:bg-[#d4af37]"
             >
-              {openIntakeCount > 0
+              {!informationalPreview && openIntakeCount > 0
                 ? pText(locale, PUBLIC_COPY.applyNow.en, PUBLIC_COPY.applyNow.hi)
                 : pText(locale, PUBLIC_COPY.admissionsEnquiry.en, PUBLIC_COPY.admissionsEnquiry.hi)}{" "}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
             <Link
-              href="/visit"
+              href={informationalPreview ? "/contact" : "/visit"}
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-white/35 bg-white/10 px-6 text-base font-semibold text-white transition-colors hover:bg-white/20"
             >
               <Calendar className="h-4 w-4" aria-hidden="true" />
-              {pText(locale, PUBLIC_COPY.bookVisit.en, PUBLIC_COPY.bookVisit.hi)}
+              {informationalPreview
+                ? pText(locale, "Office & Directions", "कार्यालय व दिशा-निर्देश")
+                : pText(locale, PUBLIC_COPY.bookVisit.en, PUBLIC_COPY.bookVisit.hi)}
             </Link>
           </div>
 

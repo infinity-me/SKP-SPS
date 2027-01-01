@@ -3,11 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { PREVIEW_UNAVAILABLE_COPY } from "@/lib/preview-policy";
 
 interface FeePlan { id: string; label: string; effective_from: string | null; effective_until: string | null }
 interface FeeItem { fee_plan_id: string; fee_head: string; frequency: string; amount_paise: number; due_note: string | null }
 
 export default function FeesPage() {
+  const { informationalPreview } = usePublicCapabilities();
   const { locale } = usePublicLocale();
   const hi = locale === "hi";
   const [plans, setPlans] = useState<FeePlan[]>([]);
@@ -57,10 +60,18 @@ export default function FeesPage() {
                 : "Only approved class-wise fee schedules are shown here. Individual student dues are strictly private after sign-in."}
             </p>
           </div>
-          <Link href="/pay-fees" className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
-            {hi ? "शुल्क भुगतान जानकारी" : "Fee Payment Info"}
-          </Link>
+          {!informationalPreview && (
+            <Link href="/pay-fees" className="inline-flex min-h-[44px] items-center rounded-lg bg-[#183451] px-5 text-sm font-semibold text-white">
+              {hi ? "शुल्क भुगतान जानकारी" : "Fee Payment Info"}
+            </Link>
+          )}
         </div>
+
+        {informationalPreview && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            {hi ? PREVIEW_UNAVAILABLE_COPY.feesPayHint.hi : PREVIEW_UNAVAILABLE_COPY.feesPayHint.en}
+          </p>
+        )}
 
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">{hi ? "शुल्क सूची लोड हो रही है..." : "Loading fee schedules..."}</div>

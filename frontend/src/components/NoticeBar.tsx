@@ -5,6 +5,8 @@ import Link from "next/link";
 import { X, AlertTriangle } from "lucide-react";
 
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { isPreviewAllowedHref } from "@/lib/preview-policy";
 
 interface BannerNotice {
   id: string;
@@ -14,6 +16,7 @@ interface BannerNotice {
 }
 
 export default function NoticeBar() {
+  const { informationalPreview } = usePublicCapabilities();
   const { locale, tr } = usePublicLocale();
   const [urgent, setUrgent] = useState<BannerNotice | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -52,7 +55,9 @@ export default function NoticeBar() {
         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
         <p className="truncate font-medium">
           {urgent.title}{" "}
-          {urgent.actionLink && urgent.actionLink.startsWith("/") && (
+          {urgent.actionLink &&
+            urgent.actionLink.startsWith("/") &&
+            (!informationalPreview || isPreviewAllowedHref(urgent.actionLink)) && (
             <Link href={urgent.actionLink} className="ml-1 underline font-semibold">
               {tr("Read more", "और पढ़ें")}
             </Link>

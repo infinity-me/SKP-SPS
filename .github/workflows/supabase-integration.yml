@@ -582,6 +582,7 @@ jobs:
       - name: Run read-only informational website preview check (INFORMATIONAL_PREVIEW_MODE=true on port 3006)
         run: |
           mkdir -p artifacts/public-preview
+          BOT_STATS_BEFORE=$(psql "$LOCAL_DB_URL" -Atc "SELECT COALESCE(sum(hit_count), 0) FROM public.bot_unresolved_stats;" 2>/dev/null || echo "0")
           (cd frontend && INFORMATIONAL_PREVIEW_MODE=true ENABLE_LIVE_FINANCE=false ENABLE_EXTERNAL_DELIVERY=false NEXT_PUBLIC_APP_ORIGIN=http://127.0.0.1:3006 npx next start -H 127.0.0.1 -p 3006 > /tmp/next-pubro.log 2>&1 &)
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:3006/api/v1/health > /dev/null; then break; fi
@@ -591,6 +592,14 @@ jobs:
           PREVIEW_READONLY_URL=http://127.0.0.1:3006 \
           PUBLIC_PREVIEW_DIR=artifacts/public-preview \
           node tests/browser/public-informational-preview-e2e.mjs || (echo "--- NEXT PUBRO LOG ---" && cat /tmp/next-pubro.log && exit 1)
+          # Confirm unresolved fallback query in preview mode writes ZERO rows to bot_unresolved_stats!
+          curl -sf -X POST http://127.0.0.1:3006/api/v1/bot/respond -H "Content-Type: application/json" -d '{"message":"xyzzy completely unknown preview check","locale":"en"}' > /dev/null
+          BOT_STATS_AFTER=$(psql "$LOCAL_DB_URL" -Atc "SELECT COALESCE(sum(hit_count), 0) FROM public.bot_unresolved_stats;" 2>/dev/null || echo "0")
+          if [ "$BOT_STATS_BEFORE" != "$BOT_STATS_AFTER" ]; then
+            echo "ERROR: Preview bot/respond wrote to bot_unresolved_stats ($BOT_STATS_BEFORE -> $BOT_STATS_AFTER)!"
+            exit 1
+          fi
+          echo "PASS | PUB-RO-ZERO-WRITE: bot_unresolved_stats unchanged ($BOT_STATS_BEFORE -> $BOT_STATS_AFTER)"
           pkill -f "next start.*3006" || true
           rm -f /tmp/next-pubro.log
 

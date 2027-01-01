@@ -11,6 +11,7 @@ import {
   fetchPublishedNotices,
 } from "@/lib/public-data";
 import { CONFIRMED_SCHOOL_INFO, getSchoolTodayIso } from "@/lib/school";
+import { isInformationalPreviewMode, isPreviewAllowedHref } from "@/lib/preview-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -135,11 +136,15 @@ export async function POST(request: NextRequest) {
       now,
     });
 
+    const previewMode = isInformationalPreviewMode();
+
     // Record aggregate-only unresolved metrics (ZERO raw queries, ZERO PII!)
+    // Strictly skipped in read-only informational preview mode (zero DB writes!).
     if (
-      ["fallback", "clarify", "private_redirect", "privacy_denied"].includes(result.intent) ||
-      (result.intent === "holiday" && result.sourceRevision === null) ||
-      (result.intent === "fee_schedule" && result.sourceRevision === null)
+      !previewMode &&
+      (["fallback", "clarify", "private_redirect", "privacy_denied"].includes(result.intent) ||
+        (result.intent === "holiday" && result.sourceRevision === null) ||
+        (result.intent === "fee_schedule" && result.sourceRevision === null))
     ) {
       try {
         const admin = createPhase3AdminClient();
@@ -192,6 +197,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const safeActionLink =
+      previewMode && !isPreviewAllowedHref(result.actionLink) ? null : result.actionLink;
+    const safeActionLabel = safeActionLink ? result.actionLabel : null;
+
     return NextResponse.json(
       {
         success: true,
@@ -199,10 +208,10 @@ export async function POST(request: NextRequest) {
         intent: result.intent,
         locale: result.locale,
         reply: result.text,
-        actionLink: result.actionLink,
-        actionLabel: result.actionLabel,
+        actionLink: safeActionLink,
+        actionLabel: safeActionLabel,
         sourceRevision: result.sourceRevision,
-        handoffSuggested: result.handoffSuggested,
+        handoffSuggested: previewMode ? false : result.handoffSuggested,
         menuState: result.menuState,
         contextStatus: {
           supabaseConfigured: Boolean(supabase),

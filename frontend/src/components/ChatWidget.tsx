@@ -5,6 +5,8 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Send, Bot, User, Loader2, Sparkles, ChevronDown, RefreshCw, Headset, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { isPreviewAllowedHref } from "@/lib/preview-policy";
 
 interface Message {
   role: "user" | "assistant";
@@ -41,6 +43,7 @@ function MessageContent({ content }: { content: string }) {
 }
 
 export default function ChatWidget() {
+  const { informationalPreview } = usePublicCapabilities();
   const [isOpen, setIsOpen] = useState(false);
   const [locale, setLocale] = useState<"en" | "hi" | "hinglish">("en");
   const [message, setMessage] = useState("");
@@ -98,15 +101,17 @@ export default function ChatWidget() {
       } | null;
 
       if (response.ok && data?.success && typeof data.reply === "string") {
+        const rawLink = typeof data.actionLink === "string" && data.actionLink.startsWith("/") ? data.actionLink : null;
+        const safeLink = rawLink && (!informationalPreview || isPreviewAllowedHref(rawLink)) ? rawLink : null;
         setMenuState(data.menuState ?? null);
         setHistory((prev) => [
           ...prev,
           {
             role: "assistant",
             content: data.reply!,
-            actionLink: typeof data.actionLink === "string" && data.actionLink.startsWith("/") ? data.actionLink : null,
-            actionLabel: typeof data.actionLabel === "string" ? data.actionLabel : null,
-            handoffSuggested: Boolean(data.handoffSuggested),
+            actionLink: safeLink,
+            actionLabel: safeLink && typeof data.actionLabel === "string" ? data.actionLabel : null,
+            handoffSuggested: informationalPreview ? false : Boolean(data.handoffSuggested),
           },
         ]);
       } else {
@@ -127,6 +132,7 @@ export default function ChatWidget() {
 
   const submitHandoff = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (informationalPreview) return;
     setHandoffError("");
     if (!handoffForm.consent) {
       setHandoffError("Please tick consent so the school office may follow up.");
@@ -229,9 +235,9 @@ export default function ChatWidget() {
                   </div>
                   <div className={cn("px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed max-w-[82%] shadow-sm break-words", msg.role === "user" ? "bg-primary text-white rounded-tr-none" : msg.error ? "bg-red-50 text-red-700 border border-red-200 rounded-tl-none" : "bg-white text-slate-800 border border-slate-200 rounded-tl-none")}>
                     <MessageContent content={msg.content} />
-                    {(msg.actionLink || msg.handoffSuggested) && (
+                    {(msg.actionLink || (!informationalPreview && msg.handoffSuggested)) && (
                       <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-2">
-                        {msg.actionLink && (
+                        {msg.actionLink && (!informationalPreview || isPreviewAllowedHref(msg.actionLink)) && (
                           <Link
                             href={msg.actionLink}
                             onClick={() => setIsOpen(false)}
@@ -240,7 +246,7 @@ export default function ChatWidget() {
                             {msg.actionLabel || "Open school page"} →
                           </Link>
                         )}
-                        {msg.handoffSuggested && (
+                        {!informationalPreview && msg.handoffSuggested && (
                           <button
                             type="button"
                             onClick={() => {
@@ -258,7 +264,7 @@ export default function ChatWidget() {
                 </div>
               ))}
 
-              {showHandoff && (
+              {!informationalPreview && showHandoff && (
                 <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5 shadow-sm">
                   {handoffRef ? (
                     <div className="text-xs text-emerald-800 flex items-start gap-2">

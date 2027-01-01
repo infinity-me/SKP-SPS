@@ -4,8 +4,11 @@ import { FormEvent, useState } from "react";
 import { MapPin, Phone, Mail, Clock, CheckCircle2 } from "lucide-react";
 import { useSiteSettings } from "@/context/SiteSettingsContext";
 import { usePublicLocale } from "@/context/PublicLocaleContext";
+import { usePublicCapabilities } from "@/context/PublicCapabilitiesContext";
+import { PREVIEW_UNAVAILABLE_COPY } from "@/lib/preview-policy";
 
 export default function ContactPage() {
+  const { informationalPreview } = usePublicCapabilities();
   const s = useSiteSettings();
   const { locale } = usePublicLocale();
   const hi = locale === "hi";
@@ -88,7 +91,11 @@ export default function ContactPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-6 lg:col-span-3">
             <h2 className="font-heading text-lg font-bold text-[#183451]">{hi ? "पूछताछ भेजें" : "Send an Enquiry"}</h2>
-            {receipt ? (
+            {informationalPreview ? (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+                <p>{hi ? PREVIEW_UNAVAILABLE_COPY.enquiry.hi : PREVIEW_UNAVAILABLE_COPY.enquiry.en}</p>
+              </div>
+            ) : receipt ? (
               <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
                 <p className="flex items-center gap-2 font-semibold">
                   <CheckCircle2 className="h-5 w-5 text-emerald-700" aria-hidden="true" />
