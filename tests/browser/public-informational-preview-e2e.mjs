@@ -102,10 +102,20 @@ try {
   const ctx1440 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx1440.newPage();
   const serverErrs = [];
+  const inFlight = new Set();
+  page.on("request", (req) => inFlight.add(`${req.method()} ${req.url()}`));
+  page.on("requestfinished", (req) => inFlight.delete(`${req.method()} ${req.url()}`));
+  page.on("requestfailed", (req) => inFlight.delete(`${req.method()} ${req.url()}`));
   page.on("response", (res) => { if (res.status() >= 500) serverErrs.push(`${res.status()} ${res.url()}`); });
 
   for (const rt of routes) {
-    const res = await page.goto(`${APP_URL}${rt}`, { waitUntil: "networkidle" });
+    let res;
+    try {
+      res = await page.goto(`${APP_URL}${rt}`, { waitUntil: "load", timeout: 20000 });
+    } catch (err) {
+      throw new Error(`goto ${rt} failed (${err?.message}); inFlight=${JSON.stringify([...inFlight])}`);
+    }
+    await page.waitForTimeout(600);
     assert.ok(res && res.status() < 400, `${rt}: HTTP ${res?.status()}`);
     assert.match(res.headers()["x-robots-tag"] || "", /noindex/i, `${rt}: missing noindex`);
     const title = await page.title();
@@ -119,14 +129,24 @@ try {
     );
     assert.equal(brokenImgs.length, 0, `${rt}: broken images ${JSON.stringify(brokenImgs)}`);
   }
-  await page.goto(`${APP_URL}/`, { waitUntil: "networkidle" });
+  await page.goto(`${APP_URL}/`, { waitUntil: "load", timeout: 20000 });
+  await page.waitForTimeout(600);
   await page.keyboard.press("Tab");
   const activeTag = await page.evaluate(() => document.activeElement?.tagName || "");
   assert.ok(activeTag && activeTag !== "BODY", `Expected keyboard Tab focus, got ${activeTag}`);
   await page.screenshot({ path: path.join(OUT_DIR, "home-1440.png"), fullPage: true });
+  // Check EN -> HI language toggle renders Devanagari nav labels cleanly
+  await page.click('button[aria-label="Switch language to Hindi"]');
+  await page.waitForTimeout(400);
+  const hiText = await page.evaluate(() => document.body.innerText);
+  assert.match(hiText, /प्रवेश|सूचनाएँ|संपर्क/, "Expected Hindi navigation labels after toggling to Hindi");
+  await page.screenshot({ path: path.join(OUT_DIR, "home-hi-1440.png"), fullPage: true });
+  await page.click('button[aria-label="Switch language to English"]');
+  await page.waitForTimeout(200);
   assert.equal(serverErrs.length, 0, `Unexpected 5xx: ${serverErrs.join(", ")}`);
+  if (inFlight.size > 0) console.log(`INFO | remaining inFlight after preview sweep: ${JSON.stringify([...inFlight])}`);
   await ctx1440.close();
-  pass("PUB-RO-04 10 public routes @1440 + titles + images + Tab", "0 broken imgs, 0 5xx, noindex ON");
+  pass("PUB-RO-04 10 public routes @1440 + EN/HI + titles + images + Tab", "0 broken imgs, 0 5xx, noindex ON");
 
   for (const [w, h, shot, rt] of [
     [320, 640, "home-320.png", "/"],
@@ -136,7 +156,8 @@ try {
   ]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: w === 720 ? 2 : 1 });
     const p = await ctx.newPage();
-    await p.goto(`${APP_URL}${rt}`, { waitUntil: "networkidle" });
+    await p.goto(`${APP_URL}${rt}`, { waitUntil: "load", timeout: 20000 });
+    await p.waitForTimeout(500);
     const ov = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(ov <= 4, `${rt}@${w}x${h} overflow=${ov}`);
     await p.screenshot({ path: path.join(OUT_DIR, shot), fullPage: true });
@@ -152,7 +173,7 @@ try {
   await pb.screenshot({ path: path.join(OUT_DIR, "readonly-blocked-login.png") });
   await ctxBlk.close();
 
-  const summary = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SKP Informational Website Preview Packet</title><style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px}img{max-width:300px;border:1px solid #cbd5e1;border-radius:6px;margin:6px}</style></head><body><h1>SKP Read-Only Informational Website Preview (Synthetic CI Only)</h1><p>Opt-in <code>INFORMATIONAL_PREVIEW_MODE=true</code> (OFF on staging and production). ${passed.length} check groups passed.</p><ul>${passed.map((x) => `<li><strong>${x.name}</strong>: ${x.detail}</li>`).join("")}</ul><div><img src="home-1440.png"/><img src="home-390.png"/><img src="home-320.png"/><img src="disclosures-768.png"/><img src="zoom200-admission.png"/><img src="readonly-blocked-login.png"/></div></body></html>`;
+  const summary = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SKP Informational Website Preview Packet</title><style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px}img{max-width:300px;border:1px solid #cbd5e1;border-radius:6px;margin:6px}</style></head><body><h1>SKP Read-Only Informational Website Preview (Synthetic CI Only)</h1><p>Opt-in <code>INFORMATIONAL_PREVIEW_MODE=true</code> (OFF on staging and production). ${passed.length} check groups passed.</p><ul>${passed.map((x) => `<li><strong>${x.name}</strong>: ${x.detail}</li>`).join("")}</ul><div><img src="home-1440.png"/><img src="home-hi-1440.png"/><img src="home-390.png"/><img src="home-320.png"/><img src="disclosures-768.png"/><img src="zoom200-admission.png"/><img src="readonly-blocked-login.png"/></div></body></html>`;
   fs.writeFileSync(path.join(OUT_DIR, "index.html"), summary, "utf8");
   console.log(`PUBLIC_INFO_PREVIEW_PASS: ${passed.length}/${passed.length}`);
 } finally {
