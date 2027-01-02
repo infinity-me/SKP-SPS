@@ -148,9 +148,10 @@ try {
   assert.ifError(sbErr);
   schoolBId = schB.id;
 
-  const [adm, dualEmp, student, expiredStaff] = await Promise.all([
+  const [adm, dualEmp, assignTarget, student, expiredStaff] = await Promise.all([
     makeUser(schoolAId, ["admin"], { mfa: true }),
     makeUser(schoolAId, ["teacher", "guardian"]),
+    makeUser(schoolAId, ["teacher"]),
     makeUser(schoolAId, ["student"]),
     makeUser(schoolAId, ["teacher"], { validFrom: "2024-01-01", validTo: "2024-12-31" }),
   ]);
@@ -255,14 +256,14 @@ try {
       p_reason: "Must rollback on audit failure",
       p_request_id: "SIM_AUDIT_FAIL_000031",
     });
-    assert.ok(failRev.error, "Expected revoke RPC to fail when audit trigger raises!");
+    assert.ok(failRev.error && /SIMULATED_AUDIT_FAILURE/.test(failRev.error.message), `Expected revoke RPC to fail at audit trigger, got error=${failRev.error?.message} data=${JSON.stringify(failRev.data)}`);
     const statusAfter = psql(`SELECT status || ':' || recovery_epoch FROM public.login_identifiers WHERE id = '${staffLiId}';`);
     assert.equal(statusAfter, "active:2", `DB mutation was NOT rolled back: ${statusAfter}`);
 
     const failAsg = await admin.rpc("p8_assign_login_id_atomic", {
       p_school_id: schoolAId,
       p_actor_profile_id: adm.profileId,
-      p_profile_id: dualEmp.profileId,
+      p_profile_id: assignTarget.profileId,
       p_category: "staff",
       p_identifier_raw: `FAIL-${stamp}`,
       p_source_kind: "manual_school_id",
@@ -272,7 +273,7 @@ try {
       p_notes: null,
       p_request_id: "SIM_AUDIT_FAIL_000031",
     });
-    assert.ok(failAsg.error, "Expected assign RPC to fail when audit trigger raises!");
+    assert.ok(failAsg.error && /SIMULATED_AUDIT_FAILURE/.test(failAsg.error.message), `Expected assign RPC to fail at audit trigger, got error=${failAsg.error?.message} data=${JSON.stringify(failAsg.data)}`);
     const ghostCnt = Number(psql(`SELECT count(*) FROM public.login_identifiers WHERE identifier_raw = 'FAIL-${stamp}';`));
     assert.equal(ghostCnt, 0, "Assign mutation leaked despite audit failure!");
   } finally {
