@@ -805,12 +805,16 @@ jobs:
           echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "ENABLE_EXTERNAL_DELIVERY=false" >> "$GITHUB_ENV"
           echo "ENABLE_LIVE_FINANCE=false" >> "$GITHUB_ENV"
-          # Apply strictly 000001..000028 (hide 000029 and 000030 temporarily during reset!)
+          # Apply strictly 000001..000028 (hide 000029..000032 temporarily during reset!)
           mv supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql /tmp/000029.sql
           mv supabase/migrations/20261231000030_phase8_school_id_login.sql /tmp/000030.sql
+          mv supabase/migrations/20270102000031_phase8_login_id_atomic_audit_and_revocation.sql /tmp/000031.sql
+          mv supabase/migrations/20270102000032_phase8_school_director_and_udise.sql /tmp/000032.sql
           supabase db reset --no-seed
           mv /tmp/000029.sql supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql
           mv /tmp/000030.sql supabase/migrations/20261231000030_phase8_school_id_login.sql
+          mv /tmp/000031.sql supabase/migrations/20270102000031_phase8_login_id_atomic_audit_and_revocation.sql
+          mv /tmp/000032.sql supabase/migrations/20270102000032_phase8_school_director_and_udise.sql
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-boot2.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/skp-boot2.sql > /dev/null
 
@@ -896,4 +900,4 @@ jobs:
           [ -n "${NEW_PID:-}" ] && kill "$NEW_PID" 2>/dev/null || true
           git worktree remove --force /tmp/skp-acd7e19 2>/dev/null || true
           supabase stop --no-backup || true
-          rm -f /tmp/local-sb2.env /tmp/skp-boot2.sql /tmp/skp-pre29-state.json /tmp/next-old.log /tmp/next-new.log /tmp/000029.sql /tmp/000030.sql
+          rm -f /tmp/local-sb2.env /tmp/skp-boot2.sql /tmp/skp-pre29-state.json /tmp/next-old.log /tmp/next-new.log /tmp/000029.sql /tmp/000030.sql /tmp/000031.sql /tmp/000032.sql

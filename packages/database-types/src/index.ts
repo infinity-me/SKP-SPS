@@ -3747,14 +3747,14 @@ isOneToOne: false
                   ]
                 },"login_identifiers": {
                   Row: {
-                    "assigned_at": string,"assigned_by": string | null,"branch_id": string | null,"category": string,"has_personal_email": boolean,"id": string,"identifier_norm": string,"identifier_raw": string,"notes": string | null,"profile_id": string,"revoked_at": string | null,"revoked_by": string | null,"school_id": string,"source_kind": string,"source_record_id": string | null,"status": string,"updated_at": string
+                    "assigned_at": string,"assigned_by": string | null,"branch_id": string | null,"category": string,"has_personal_email": boolean,"id": string,"identifier_norm": string,"identifier_raw": string,"lock_version": number,"notes": string | null,"profile_id": string,"recovery_epoch": number,"revoked_at": string | null,"revoked_by": string | null,"school_id": string,"source_kind": string,"source_record_id": string | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assigned_at"?: string,"assigned_by"?: string | null,"branch_id"?: string | null,"category": string,"has_personal_email"?: boolean,"id"?: string,"identifier_norm": string,"identifier_raw": string,"notes"?: string | null,"profile_id": string,"revoked_at"?: string | null,"revoked_by"?: string | null,"school_id": string,"source_kind": string,"source_record_id"?: string | null,"status"?: string,"updated_at"?: string
+                    "assigned_at"?: string,"assigned_by"?: string | null,"branch_id"?: string | null,"category": string,"has_personal_email"?: boolean,"id"?: string,"identifier_norm": string,"identifier_raw": string,"lock_version"?: number,"notes"?: string | null,"profile_id": string,"recovery_epoch"?: number,"revoked_at"?: string | null,"revoked_by"?: string | null,"school_id": string,"source_kind": string,"source_record_id"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "assigned_at"?: string,"assigned_by"?: string | null,"branch_id"?: string | null,"category"?: string,"has_personal_email"?: boolean,"id"?: string,"identifier_norm"?: string,"identifier_raw"?: string,"notes"?: string | null,"profile_id"?: string,"revoked_at"?: string | null,"revoked_by"?: string | null,"school_id"?: string,"source_kind"?: string,"source_record_id"?: string | null,"status"?: string,"updated_at"?: string
+                    "assigned_at"?: string,"assigned_by"?: string | null,"branch_id"?: string | null,"category"?: string,"has_personal_email"?: boolean,"id"?: string,"identifier_norm"?: string,"identifier_raw"?: string,"lock_version"?: number,"notes"?: string | null,"profile_id"?: string,"recovery_epoch"?: number,"revoked_at"?: string | null,"revoked_by"?: string | null,"school_id"?: string,"source_kind"?: string,"source_record_id"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -7225,11 +7225,20 @@ isOneToOne: false
 "p8_approve_po_atomic":
 { Args: { "p_actor_id": string,"p_decision": string,"p_po_id": string,"p_school_id": string }; Returns: Json
                            },
+"p8_assign_login_id_atomic":
+{ Args: { "p_actor_profile_id": string,"p_branch_id": string,"p_category": string,"p_has_personal_email": boolean,"p_identifier_raw": string,"p_notes": string,"p_profile_id": string,"p_request_id": string,"p_school_id": string,"p_source_kind": string,"p_source_record_id": string }; Returns: Json
+                           },
 "p8_check_login_throttle":
 { Args: { "p_bucket_hash": string,"p_category": string,"p_max_failures"?: number,"p_window_minutes"?: number }; Returns: boolean
                            },
+"p8_finalize_recovery_redemption_atomic":
+{ Args: { "p_outcome": string,"p_request_id": string,"p_stage"?: string,"p_token_id": string }; Returns: Json
+                           },
 "p8_issue_id_recovery_token":
 { Args: { "p_expires_at": string,"p_issued_by": string,"p_login_identifier_id": string,"p_profile_id": string,"p_school_id": string,"p_token_hash": string }; Returns: string
+                           },
+"p8_issue_recovery_token_atomic":
+{ Args: { "p_actor_profile_id": string,"p_expires_at": string,"p_identifier_id": string,"p_request_id": string,"p_school_id": string,"p_token_hash": string }; Returns: Json
                            },
 "p8_log_login_attempt":
 { Args: { "p_bucket_hash": string,"p_category": string,"p_succeeded": boolean }; Returns: undefined
@@ -7245,14 +7254,26 @@ isOneToOne: false
 "p8_match_po_invoice_atomic":
 { Args: { "p_actor_id": string,"p_invoice_id": string,"p_school_id": string,"p_voucher_id": string }; Returns: Json
                            },
+"p8_reactivate_login_id_atomic":
+{ Args: { "p_actor_profile_id": string,"p_identifier_id": string,"p_reason": string,"p_request_id": string,"p_school_id": string }; Returns: Json
+                           },
 "p8_read_session_entry":
 { Args: { "p_session_id": string }; Returns: string
                            },
 "p8_record_session_entry":
 { Args: { "p_auth_user_id": string,"p_entry_mode": string,"p_school_id": string,"p_session_id": string }; Returns: boolean
                            },
+"p8_record_session_entry_v2":
+{ Args: { "p_auth_user_id": string,"p_entry_mode": string,"p_login_identifier_epoch"?: number,"p_login_identifier_id"?: string,"p_school_id": string,"p_session_id": string }; Returns: boolean
+                           },
 "p8_release_po_commitment":
 { Args: { "p_actor_id": string,"p_amount_paise": number,"p_po_id": string,"p_school_id": string }; Returns: Json
+                           },
+"p8_reserve_recovery_redemption_atomic":
+{ Args: { "p_category": string,"p_identifier_norm": string,"p_request_id": string,"p_token_hash": string }; Returns: Json
+                           },
+"p8_revoke_login_id_atomic":
+{ Args: { "p_actor_profile_id": string,"p_identifier_id": string,"p_reason": string,"p_request_id": string,"p_school_id": string }; Returns: Json
                            },
 "p8_revoke_user_session_entries":
 { Args: { "p_auth_user_id": string }; Returns: number
