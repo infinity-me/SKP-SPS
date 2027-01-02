@@ -22,8 +22,22 @@ const InstitutionPatchSchema = z.object({
   phone: z.string().trim().max(40).nullable().optional(),
   email: z.string().trim().email("Invalid official email").nullable().optional(),
   office_hours: z.string().trim().max(160).nullable().optional(),
+  director_name: z
+    .string()
+    .trim()
+    .max(120, "Director name must be 120 characters or fewer.")
+    .refine((v) => !/[\x00-\x1F\x7F]/.test(v), "Director name contains invalid control characters.")
+    .nullable()
+    .optional(),
   principal_name: z.string().trim().max(120).nullable().optional(),
   affiliation_code: z.string().trim().max(80).nullable().optional(),
+  udise_code: z
+    .union([
+      z.literal(""),
+      z.string().trim().regex(/^[0-9]{11}$/, "UDISE code must be exactly 11 digits (0-9)."),
+    ])
+    .nullable()
+    .optional(),
   academic_session: z.string().trim().max(40).nullable().optional(),
   status: z.enum(["draft", "published"]).default("draft"),
   action: z.enum(["save_draft", "publish", "unpublish", "discard_draft"]).optional(),
@@ -42,7 +56,7 @@ export async function GET(request: NextRequest) {
     supabase
       .from("school_settings_public")
       .select(
-        "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at"
+        "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, director_name, principal_name, affiliation_code, udise_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at"
       )
       .eq("school_id", schoolId)
       .maybeSingle(),
@@ -109,10 +123,17 @@ export async function PATCH(request: NextRequest) {
   const normalizeNull = (v: string | null | undefined) =>
     v === undefined || v === null || v.trim() === "" ? null : v.trim();
 
+  const rawObj =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : null;
+  const hasDirectorField = rawObj !== null && Object.prototype.hasOwnProperty.call(rawObj, "director_name");
+  const hasUdiseField = rawObj !== null && Object.prototype.hasOwnProperty.call(rawObj, "udise_code");
+
   const supabase = asAnyClient(guard.routeCtx.supabase);
   const { data: existing, error: readErr } = await supabase
     .from("school_settings_public")
-    .select("id, status, version")
+    .select("id, status, version, director_name, udise_code, draft_payload")
     .eq("school_id", guard.schoolId)
     .maybeSingle();
 
@@ -146,6 +167,28 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  const effectiveAction: "save_draft" | "publish" | "unpublish" | "discard_draft" =
+    parsed.data.action ?? (parsed.data.status === "published" ? "publish" : "save_draft");
+
+  // Distinguish omitted fields (old clients) from explicit null/empty (deliberate clear)!
+  const existingDraft =
+    existing?.status === "published" &&
+    existing.draft_payload &&
+    typeof existing.draft_payload === "object" &&
+    !Array.isArray(existing.draft_payload)
+      ? (existing.draft_payload as Record<string, unknown>)
+      : null;
+
+  const preserveIfOmitted = (field: "director_name" | "udise_code", wasProvided: boolean, val: string | null | undefined) => {
+    if (wasProvided) return normalizeNull(val);
+    if (existingDraft && Object.prototype.hasOwnProperty.call(existingDraft, field)) {
+      const dv = existingDraft[field];
+      return typeof dv === "string" ? normalizeNull(dv) : null;
+    }
+    const lv = existing?.[field];
+    return typeof lv === "string" ? normalizeNull(lv) : null;
+  };
+
   const cleanFields = {
     school_name: parsed.data.school_name,
     short_name: normalizeNull(parsed.data.short_name),
@@ -160,17 +203,16 @@ export async function PATCH(request: NextRequest) {
     phone: normalizeNull(parsed.data.phone),
     email: normalizeNull(parsed.data.email),
     office_hours: normalizeNull(parsed.data.office_hours),
+    director_name: preserveIfOmitted("director_name", hasDirectorField, parsed.data.director_name),
     principal_name: normalizeNull(parsed.data.principal_name),
     affiliation_code: normalizeNull(parsed.data.affiliation_code),
+    udise_code: preserveIfOmitted("udise_code", hasUdiseField, parsed.data.udise_code),
     academic_session: normalizeNull(parsed.data.academic_session),
   };
 
-  const effectiveAction: "save_draft" | "publish" | "unpublish" | "discard_draft" =
-    parsed.data.action ?? (parsed.data.status === "published" ? "publish" : "save_draft");
-
   const nowIso = new Date().toISOString();
   const selectCols =
-    "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at";
+    "id, school_name, short_name, domain, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, director_name, principal_name, affiliation_code, udise_code, academic_session, status, updated_at, version, draft_payload, draft_updated_at";
 
   let result;
   if (!existing) {

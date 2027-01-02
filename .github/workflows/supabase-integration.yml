@@ -66,18 +66,18 @@ jobs:
           echo "ENABLE_LIVE_FINANCE=true" >> "$GITHUB_ENV"
           echo "FINANCE_VAULT_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
 
-      - name: Replay migrations 000001..000030 (clean empty Postgres 17)
+      - name: Replay migrations 000001..000032 (clean empty Postgres 17)
         run: |
           supabase db reset --no-seed
-          echo "PASS: Clean replay of 000001..000030 succeeded."
+          echo "PASS: Clean replay of 000001..000032 succeeded."
 
-      - name: Verify 000030 database TypeScript definitions parity (fails CI on drift)
+      - name: Verify 000032 database TypeScript definitions parity (fails CI on drift)
         run: |
           mkdir -p artifacts
-          supabase gen types typescript --local --schema public > artifacts/generated-database-types-000030.ts
+          supabase gen types typescript --local --schema public > artifacts/generated-database-types-000032.ts
           node -e '
             const fs = require("fs");
-            const gen = fs.readFileSync("artifacts/generated-database-types-000030.ts", "utf8").replace(/\r\n/g, "\n");
+            const gen = fs.readFileSync("artifacts/generated-database-types-000032.ts", "utf8").replace(/\r\n/g, "\n");
             const required = [
               "login_identifiers",
               "p8_record_session_entry",
@@ -88,32 +88,41 @@ jobs:
               "p8_issue_id_recovery_token",
               "p8_lookup_id_recovery_token",
               "p8_mark_id_recovery_token_used",
+              "p8_record_session_entry_v2",
+              "p8_assign_login_id_atomic",
+              "p8_revoke_login_id_atomic",
+              "p8_reactivate_login_id_atomic",
+              "p8_issue_recovery_token_atomic",
+              "p8_reserve_recovery_redemption_atomic",
+              "p8_finalize_recovery_redemption_atomic",
+              "director_name",
+              "udise_code",
             ];
             for (const sym of required) {
               if (!gen.includes(sym)) {
-                console.error("MISSING_000030_TYPE_SYMBOL:", sym);
+                console.error("MISSING_000032_TYPE_SYMBOL:", sym);
                 process.exit(1);
               }
             }
-            console.log("GENERATED_TYPES_000030_VERIFIED_9_OF_9 bytes=" + gen.length);
+            console.log("GENERATED_TYPES_000032_VERIFIED_" + required.length + "_OF_" + required.length + " bytes=" + gen.length);
             const committed = fs.readFileSync("packages/database-types/src/index.ts", "utf8").replace(/\r\n/g, "\n");
             const exact = committed.trim() === gen.trim();
-            console.log("COMMITTED_TYPES_000030_EXACT_MATCH=" + exact);
+            console.log("COMMITTED_TYPES_000032_EXACT_MATCH=" + exact);
             if (!exact) {
-              console.error("TYPE_DRIFT: packages/database-types/src/index.ts differs from isolated 000030 schema!");
+              console.error("TYPE_DRIFT: packages/database-types/src/index.ts differs from isolated 000032 schema!");
               process.exitCode = 1;
             }
           '
 
-      - name: Upload generated 000030 database types artifact
+      - name: Upload generated 000032 database types artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: generated-database-types-000030
-          path: artifacts/generated-database-types-000030.ts
+          name: generated-database-types-000032
+          path: artifacts/generated-database-types-000032.ts
           if-no-files-found: warn
 
-      - name: Verify upgrade path from Phase 3 (000017) -> 000018..000030
+      - name: Verify upgrade path from Phase 3 (000017) -> 000018..000032
         run: |
           export PGPASSWORD=postgres
           psql "$LOCAL_DB_URL" --no-password -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS skp_upgrade_test;" -c "CREATE DATABASE skp_upgrade_test;"
@@ -162,10 +171,23 @@ jobs:
           " > /dev/null
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
-          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
+          # Seed published row + pending draft_payload BEFORE applying 000032 and verify preservation!
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000', draft_payload = '{\"phone\":\"9999911111\",\"principal_name\":\"Draft Principal\"}'::jsonb;"
+          PRE32_VER=$(psql "$UPG_URL" --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT version FROM public.school_settings_public LIMIT 1;")
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20270102000032_phase8_school_director_and_udise.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "
+            DO \$\$ DECLARE v_ver integer; v_dp text; v_dn text; v_ud text; BEGIN
+              SELECT version, draft_payload->>'phone', director_name, udise_code
+                INTO v_ver, v_dp, v_dn, v_ud
+                FROM public.school_settings_public LIMIT 1;
+              IF v_ver <> ${PRE32_VER} THEN RAISE EXCEPTION 'M32_VERSION_BUMPED: % -> %', ${PRE32_VER}, v_ver; END IF;
+              IF v_dp <> '9999911111' THEN RAISE EXCEPTION 'M32_DRAFT_LOST: %', v_dp; END IF;
+              IF v_dn IS NOT NULL OR v_ud IS NOT NULL THEN RAISE EXCEPTION 'M32_UNEXPECTED_BACKFILL: %, %', v_dn, v_ud; END IF;
+            END \$\$;
+          "
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v bigint; p text; ap bigint; BEGIN SELECT count(*) INTO v FROM public.role_permissions; IF v <> 303 THEN RAISE EXCEPTION 'UPGRADE_DRIFT: %', v; END IF; SELECT phone INTO p FROM public.school_settings_public LIMIT 1; IF p <> '9999900000' THEN RAISE EXCEPTION 'PUBLISHED_PROFILE_LOST'; END IF; SELECT count(*) INTO ap FROM public.role_permissions rp JOIN public.roles r ON r.id=rp.role_id JOIN public.permissions pm ON pm.id=rp.permission_id WHERE r.code='admin' AND pm.code IN ('bot.approve','comms.approve','marks.publish','results.publish','results.correct','reports.reissue','cases.family.handle','payroll.prepare','payroll.review','payroll.approve','payroll.release','health.notes.read','health.notes.write','counselling.read','counselling.write','gate.pickup.verify','gate.pickup.resolve'); IF ap <> 0 THEN RAISE EXCEPTION 'ADMIN_PRIV_CREEP: %', ap; END IF; END \$\$;"
           rm -f /tmp/skp-upg-boot.sql
-          echo "PASS: Phase 3 (000017) -> 000018..000030 upgrade succeeded with zero drift & zero admin creep."
+          echo "PASS: Phase 3 (000017) -> 000018..000032 upgrade succeeded with zero drift, pre-000031 token cutover, pre-000032 draft preservation & zero admin creep."
 
       - name: Verify idempotent institution bootstrap (apply twice, 471 rows, zero drift)
         run: |
@@ -609,7 +631,7 @@ jobs:
           node tests/browser/hr-transport-review-e2e.mjs --review-fixture=/tmp/skp-pw-review-fixture.json || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
           rm -f /tmp/skp-pw-review-fixture.json
 
-      - name: Run School Identity Draft-to-Public Publication E2E (Section 2, schema 000030)
+      - name: Run School Identity Draft-to-Public Publication E2E (Section 2 + 000032 Director/UDISE)
         run: |
           mkdir -p artifacts/institution-proof
           NODE_PATH=/tmp/pw/node_modules \

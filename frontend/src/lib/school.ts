@@ -33,8 +33,10 @@ export interface PublicSchoolProjection {
   phone: string | null;
   email: string | null;
   officeHours: string | null;
+  directorName: string | null;
   principalName: string | null;
   affiliationCode: string | null;
+  udiseCode: string | null;
   academicSession: string | null;
   socialLinks: Record<string, string>;
   publishedRowPresent: boolean;
@@ -75,8 +77,10 @@ export function getUnpublishedSchoolFallback(): PublicSchoolProjection {
     phone: null,
     email: null,
     officeHours: null,
+    directorName: null,
     principalName: null,
     affiliationCode: null,
+    udiseCode: null,
     academicSession: null,
     socialLinks: {},
     publishedRowPresent: false,
@@ -129,6 +133,20 @@ export function formatBoardAffiliationLabel(
     return locale === "hi" ? `${board} से संबद्ध` : clean;
   }
   return locale === "hi" ? `बोर्ड संबद्धता: ${clean}` : `Board affiliation: ${clean}`;
+}
+
+export function sanitizePublishedDirectorName(raw: string | null | undefined): string | null {
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  if (!clean || clean.length > 120) return null;
+  if (/[\x00-\x1F\x7F]/.test(clean)) return null;
+  return clean;
+}
+
+export function sanitizePublishedUdiseCode(raw: string | null | undefined): string | null {
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  if (!clean) return null;
+  // Exact 11 ASCII digits preserved as text (keeps leading zeroes intact).
+  return /^[0-9]{11}$/.test(clean) ? clean : null;
 }
 
 export function sanitizePublishedPhone(raw: string | null | undefined): string | null {

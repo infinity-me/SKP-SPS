@@ -49,6 +49,16 @@ export default async function AboutPage() {
               <strong>{formatBoardAffiliationLabel(school.affiliationCode, locale)}</strong>
             </p>
           )}
+          {school.udiseCode && (
+            <p className="text-sm text-slate-700">
+              <strong>{pText(locale, "UDISE code", "यूडाइस कोड")}:</strong> {school.udiseCode}
+            </p>
+          )}
+          {school.directorName && (
+            <p className="text-sm text-slate-700">
+              <strong>{pText(locale, "Director", "निदेशक")}:</strong> {school.directorName}
+            </p>
+          )}
           {school.principalName && (
             <p className="text-sm text-slate-700">
               <strong>{pText(locale, "Principal", "प्रधानाचार्य")}:</strong> {school.principalName}

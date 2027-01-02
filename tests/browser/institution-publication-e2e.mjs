@@ -77,9 +77,11 @@ const waitNextWindow = () => new Promise((r) => setTimeout(r, (30 - (Math.floor(
 
 const TEST_PHONE = "+91 9454331861";
 const TEST_PHONE_TEL = "tel:+919454331861";
+const TEST_DIRECTOR = "Shri. Satyadev Kushwaha";
 const TEST_PRINCIPAL = "Ms Shobha Sharma";
 const TEST_BOARD = "Affiliated to UP Board";
 const TEST_BOARD_HI = "UP Board से संबद्ध";
+const TEST_UDISE = "01234567890";
 
 const FORBIDDEN_EVERYWHERE = [
   "Mrs. Shobha Sharma",
@@ -91,7 +93,6 @@ const FORBIDDEN_EVERYWHERE = [
   "CBSE",
   "910000000000",
   "support@skp.com",
-  "Satyadev",
 ];
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -243,8 +244,10 @@ try {
     phone: null,
     email: null,
     office_hours: null,
+    director_name: null,
     principal_name: null,
     affiliation_code: null,
+    udise_code: null,
     academic_session: null,
     status: "published",
     draft_payload: null,
@@ -330,8 +333,10 @@ try {
   await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
 
   await admPage.fill("#inst-phone", TEST_PHONE);
+  await admPage.fill("#inst-director_name", TEST_DIRECTOR);
   await admPage.fill("#inst-principal_name", TEST_PRINCIPAL);
   await admPage.fill("#inst-affiliation_code", TEST_BOARD);
+  await admPage.fill("#inst-udise_code", TEST_UDISE);
   await admPage.fill("#inst-email", "");
 
   await Promise.all([
@@ -343,24 +348,30 @@ try {
   // Verify DB kept live columns NULL while storing draft_payload
   const { data: afterDraftDb } = await admin
     .from("school_settings_public")
-    .select("status, version, phone, email, principal_name, affiliation_code, draft_payload")
+    .select("status, version, phone, email, director_name, principal_name, affiliation_code, udise_code, draft_payload")
     .eq("school_id", schoolId)
     .single();
   assert.equal(afterDraftDb.status, "published");
   assert.equal(afterDraftDb.phone, null);
+  assert.equal(afterDraftDb.director_name, null);
   assert.equal(afterDraftDb.principal_name, null);
   assert.equal(afterDraftDb.affiliation_code, null);
+  assert.equal(afterDraftDb.udise_code, null);
   assert.equal(afterDraftDb.draft_payload?.phone, TEST_PHONE);
+  assert.equal(afterDraftDb.draft_payload?.director_name, TEST_DIRECTOR);
   assert.equal(afterDraftDb.draft_payload?.principal_name, TEST_PRINCIPAL);
   assert.equal(afterDraftDb.draft_payload?.affiliation_code, TEST_BOARD);
+  assert.equal(afterDraftDb.draft_payload?.udise_code, TEST_UDISE);
   assert.equal(afterDraftDb.draft_payload?.email ?? null, null);
 
   // Reload editor — drafted values MUST persist!
   await admPage.reload({ waitUntil: "load" });
   await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await admPage.inputValue("#inst-phone"), TEST_PHONE);
+  assert.equal(await admPage.inputValue("#inst-director_name"), TEST_DIRECTOR);
   assert.equal(await admPage.inputValue("#inst-principal_name"), TEST_PRINCIPAL);
   assert.equal(await admPage.inputValue("#inst-affiliation_code"), TEST_BOARD);
+  assert.equal(await admPage.inputValue("#inst-udise_code"), TEST_UDISE);
   assert.equal(await admPage.inputValue("#inst-email"), "");
   await admPage.locator('text=unpublished draft changes saved over the live public profile').first().waitFor({ state: "visible" });
   await admPage.screenshot({ path: path.join(OUT_DIR, "inst-draft-reloaded.png"), fullPage: true });
@@ -369,15 +380,19 @@ try {
   const pubDraftRes = await fetch(`${APP_URL}/api/v1/public/school`);
   const pubDraftJson = await pubDraftRes.json();
   assert.equal(pubDraftJson.school.phone, null);
+  assert.equal(pubDraftJson.school.directorName, null);
   assert.equal(pubDraftJson.school.principalName, null);
   assert.equal(pubDraftJson.school.affiliationCode, null);
-  for (const rt of ["/", "/about", "/principal", "/contact"]) {
+  assert.equal(pubDraftJson.school.udiseCode, null);
+  for (const rt of ["/", "/about", "/principal", "/contact", "/disclosures"]) {
     await anonPage.goto(`${APP_URL}${rt}`, { waitUntil: "load" });
     await anonPage.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
     const txt = await anonPage.evaluate(() => document.body.innerText);
     assert.equal(txt.includes(TEST_PHONE), false, `${rt}: draft phone leaked!`);
+    assert.equal(txt.includes(TEST_DIRECTOR), false, `${rt}: draft director leaked!`);
     assert.equal(txt.includes(TEST_PRINCIPAL), false, `${rt}: draft principal leaked!`);
     assert.equal(txt.includes(TEST_BOARD), false, `${rt}: draft board leaked!`);
+    assert.equal(txt.includes(TEST_UDISE), false, `${rt}: draft UDISE leaked!`);
   }
   const botDraft = await (await fetch(`${APP_URL}/api/v1/bot/respond`, {
     method: "POST",
@@ -398,14 +413,16 @@ try {
 
   const { data: afterPubDb } = await admin
     .from("school_settings_public")
-    .select("status, version, phone, email, principal_name, affiliation_code, draft_payload")
+    .select("status, version, phone, email, director_name, principal_name, affiliation_code, udise_code, draft_payload")
     .eq("school_id", schoolId)
     .single();
   assert.equal(afterPubDb.status, "published");
   assert.equal(afterPubDb.phone, TEST_PHONE);
   assert.equal(afterPubDb.email, null);
+  assert.equal(afterPubDb.director_name, TEST_DIRECTOR);
   assert.equal(afterPubDb.principal_name, TEST_PRINCIPAL);
   assert.equal(afterPubDb.affiliation_code, TEST_BOARD);
+  assert.equal(afterPubDb.udise_code, TEST_UDISE);
   assert.equal(afterPubDb.draft_payload, null);
 
   // Fresh anonymous context inspects API, SSR pages (EN & HI), tel: link, bot, and forbidden variants
@@ -418,10 +435,12 @@ try {
   const pubApiJson = await pubApiRes.json();
   assert.equal(pubApiJson.school.phone, TEST_PHONE);
   assert.equal(pubApiJson.school.email, null);
+  assert.equal(pubApiJson.school.directorName, TEST_DIRECTOR);
   assert.equal(pubApiJson.school.principalName, TEST_PRINCIPAL);
   assert.equal(pubApiJson.school.affiliationCode, TEST_BOARD);
+  assert.equal(pubApiJson.school.udiseCode, TEST_UDISE);
 
-  for (const rt of ["/", "/about", "/principal", "/contact"]) {
+  for (const rt of ["/", "/about", "/principal", "/contact", "/disclosures"]) {
     const r = await fp.goto(`${APP_URL}${rt}`, { waitUntil: "load" });
     await fp.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
     await fp.waitForTimeout(200);
@@ -433,8 +452,12 @@ try {
     }
     assert.equal(txt.includes("Board affiliation: Affiliated to UP Board"), false, `${rt}: duplicate prefix!`);
     assert.equal(txt.includes("Affiliation: Affiliated to UP Board"), false, `${rt}: duplicate prefix!`);
-    if (rt === "/" || rt === "/about" || rt === "/principal") {
+    if (rt === "/" || rt === "/about" || rt === "/principal" || rt === "/disclosures") {
       assert.ok(txt.includes(TEST_PRINCIPAL), `${rt}: missing exact "${TEST_PRINCIPAL}"`);
+    }
+    if (rt === "/about" || rt === "/disclosures") {
+      assert.ok(txt.includes(TEST_DIRECTOR), `${rt}: missing director "${TEST_DIRECTOR}"`);
+      assert.ok(txt.includes(TEST_UDISE), `${rt}: missing leading-zero UDISE "${TEST_UDISE}"`);
     }
     if (rt === "/" || rt === "/contact") {
       assert.ok(txt.includes(TEST_PHONE), `${rt}: missing "${TEST_PHONE}"`);
@@ -518,7 +541,7 @@ try {
   assert.equal(clearedTxt.includes(TEST_BOARD), false, "Cleared board affiliation still rendered after publish!");
   pass("INST-05 clear value draft->reload->anon unchanged->publish->cleared", "explicit null preserved in draft_payload");
 
-  // 6. Optimistic concurrency conflict (409 VERSION_CONFLICT)
+  // 6. Optimistic concurrency conflict (409 VERSION_CONFLICT) + 000032 old-client omission, single-field clear, invalid UDISE & mobile 390px
   const aal2Tok = await signInBearer(adm, true, "admin_email");
   const { data: curV } = await admin.from("school_settings_public").select("version").eq("school_id", schoolId).single();
   const conflictR = await fetch(`${APP_URL}/api/v1/admin/institution`, {
@@ -528,9 +551,73 @@ try {
   });
   assert.equal(conflictR.status, 409);
   assert.equal((await conflictR.json()).code, "VERSION_CONFLICT");
-  pass("INST-06 optimistic concurrency conflict", `stale expected_version rejected with 409 VERSION_CONFLICT`);
 
-  // 7. Withdraw ("Hide from public website") moves status back to draft & restores fallback
+  // Old client omitting director_name and udise_code MUST preserve saved values!
+  const { data: preOmit } = await admin.from("school_settings_public").select("version, director_name, udise_code").eq("school_id", schoolId).single();
+  const omitR = await fetch(`${APP_URL}/api/v1/admin/institution`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${aal2Tok}` },
+    body: JSON.stringify({
+      school_name: "SKP Sainik Public School",
+      phone: TEST_PHONE,
+      office_hours: "8AM - 2PM",
+      principal_name: TEST_PRINCIPAL,
+      status: "published",
+      action: "publish",
+      expected_version: preOmit.version,
+    }),
+  });
+  assert.equal(omitR.status, 200);
+  const omitJ = await omitR.json();
+  assert.equal(omitJ.publicSettings.director_name, TEST_DIRECTOR, "Old client omitting director_name erased it!");
+  assert.equal(omitJ.publicSettings.udise_code, TEST_UDISE, "Old client omitting udise_code erased it!");
+
+  // Malformed UDISE rejected via API (422) and UI (EN/HI)
+  for (const badUdise of ["1234567890", "0123456789A", "123456789012"]) {
+    const br = await fetch(`${APP_URL}/api/v1/admin/institution`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${aal2Tok}` },
+      body: JSON.stringify({ school_name: "SKP Sainik Public School", udise_code: badUdise, status: "draft", action: "save_draft" }),
+    });
+    assert.equal(br.status, 422, `Expected 422 for malformed UDISE ${badUdise}, got ${br.status}`);
+  }
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-udise_code").waitFor({ state: "visible", timeout: 15000 });
+  await admPage.fill("#inst-udise_code", "12345");
+  await admPage.click('button:has-text("Save draft")');
+  await admPage.locator('text=UDISE code must be exactly 11 digits').first().waitFor({ state: "visible", timeout: 5000 });
+  // Clear ONLY UDISE using the Clear button, leaving Director untouched!
+  await admPage.locator('button[aria-label="Clear UDISE code"]').click();
+  await Promise.all([
+    admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
+    admPage.click('button:has-text("Save draft")'),
+  ]);
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-udise_code").waitFor({ state: "visible", timeout: 15000 });
+  assert.equal(await admPage.inputValue("#inst-udise_code"), "");
+  assert.equal(await admPage.inputValue("#inst-director_name"), TEST_DIRECTOR, "Clearing UDISE erased director_name!");
+
+  // Check 390px phone viewport & actionable conflict refresh button
+  await admPage.setViewportSize({ width: 390, height: 844 });
+  await admPage.screenshot({ path: path.join(OUT_DIR, "inst-editor-phone-390.png"), fullPage: true });
+  await fp.setViewportSize({ width: 390, height: 844 });
+  await fp.goto(`${APP_URL}/disclosures`, { waitUntil: "load" });
+  await fp.locator(`text=${TEST_DIRECTOR}`).first().waitFor({ state: "visible", timeout: 8000 });
+  await fp.screenshot({ path: path.join(OUT_DIR, "public-disclosures-phone-390.png"), fullPage: true });
+
+  pass("INST-06 concurrency conflict, omitted-field preservation, invalid UDISE, single clear & 390px phone", `409 VERSION_CONFLICT, old-client preserved ${TEST_DIRECTOR}/${TEST_UDISE}, clear preserved director`);
+
+  // 7. Two-editor UI conflict ("Refresh latest"), withdraw/unpublish & republish
+  const { data: preConflict } = await admin.from("school_settings_public").select("version").eq("school_id", schoolId).single();
+  await admin.from("school_settings_public").update({ office_hours: "8AM - 2PM" }).eq("school_id", schoolId);
+  await admPage.setViewportSize({ width: 1440, height: 900 });
+  await admPage.click('button:has-text("Save draft")');
+  await admPage.locator('button:has-text("Refresh latest")').waitFor({ state: "visible", timeout: 8000 });
+  await admPage.click('button:has-text("Refresh latest")');
+  await admPage.locator("#inst-office_hours").waitFor({ state: "visible", timeout: 10000 });
+  assert.ok(preConflict.version >= 1);
+  assert.equal(await admPage.inputValue("#inst-office_hours"), "8AM - 2PM");
+
   await admPage.click('button:has-text("Hide from public website")');
   await Promise.all([
     admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
@@ -542,14 +629,28 @@ try {
   assert.equal(withdrawnJson.source, "confirmed_identity_fallback");
   assert.equal(withdrawnJson.school.publishedRowPresent, false);
   assert.equal(withdrawnJson.school.phone, null);
+  assert.equal(withdrawnJson.school.directorName, null);
   assert.equal(withdrawnJson.school.principalName, null);
   assert.equal(withdrawnJson.school.affiliationCode, null);
+  assert.equal(withdrawnJson.school.udiseCode, null);
   assert.match(withdrawnRes.headers.get("cache-control") || "", /no-store/i);
-  pass("INST-07 withdraw/unpublish returns public API to fallback", "status=draft, Cache-Control=no-store");
+
+  // Republish after withdraw & confirm director renders again while cleared UDISE stays null
+  await admPage.click('button:has-text("Publish to public website")');
+  await Promise.all([
+    admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
+    admPage.click('button:has-text("Confirm and publish")'),
+  ]);
+  await admPage.locator('text=School profile saved and published').first().waitFor({ state: "visible", timeout: 10000 });
+  const repubJson = await (await fetch(`${APP_URL}/api/v1/public/school`)).json();
+  assert.equal(repubJson.source, "supabase");
+  assert.equal(repubJson.school.directorName, TEST_DIRECTOR);
+  assert.equal(repubJson.school.udiseCode, null);
+  pass("INST-07 two-editor UI Refresh latest, withdraw fallback & republish", "status=draft no-store -> republished cleanly");
 
   fs.writeFileSync(
     path.join(OUT_DIR, "index.html"),
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SKP Institution Publication Proof (Synthetic CI)</title><style>body{font-family:system-ui,sans-serif;max-width:1200px;margin:24px auto;padding:0 16px}img{max-width:340px;border:1px solid #cbd5e1;border-radius:6px;margin:6px;vertical-align:top}</style></head><body><h1>SKP Institution Publication Proof (Disposable Schema 000030)</h1><p>${results.length}/7 checks passed. Zero credentials or hosted data used.</p><ul>${results.map((x) => `<li><strong>${x.name}</strong>: ${x.detail}</li>`).join("")}</ul><div><img src="public-about-before-en.png" alt="Before blank EN"/><img src="inst-draft-reloaded.png" alt="Editor draft reloaded"/><img src="inst-published-en.png" alt="Editor published EN"/><img src="public-about-after-en.png" alt="Published About EN"/><img src="public-about-after-hi.png" alt="Published About HI"/><img src="public-contact-after-en.png" alt="Published Contact EN"/></div></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SKP Institution Publication Proof (Synthetic CI)</title><style>body{font-family:system-ui,sans-serif;max-width:1200px;margin:24px auto;padding:0 16px}img{max-width:340px;border:1px solid #cbd5e1;border-radius:6px;margin:6px;vertical-align:top}</style></head><body><h1>SKP Institution Publication Proof (Disposable Schema 000032)</h1><p>${results.length}/7 checks passed. Zero credentials or hosted data used.</p><ul>${results.map((x) => `<li><strong>${x.name}</strong>: ${x.detail}</li>`).join("")}</ul><div><img src="public-about-before-en.png" alt="Before blank EN"/><img src="inst-draft-reloaded.png" alt="Editor draft reloaded"/><img src="inst-published-en.png" alt="Editor published EN"/><img src="public-about-after-en.png" alt="Published About EN"/><img src="public-about-after-hi.png" alt="Published About HI"/><img src="public-contact-after-en.png" alt="Published Contact EN"/><img src="inst-editor-phone-390.png" alt="Editor phone 390px"/><img src="public-disclosures-phone-390.png" alt="Disclosures phone 390px"/></div></body></html>`,
     "utf8"
   );
   console.log(`INSTITUTION_PUBLICATION_PASS: ${results.length}/${results.length}`);

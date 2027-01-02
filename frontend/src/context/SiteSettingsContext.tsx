@@ -16,8 +16,10 @@ export interface SiteSettings {
   phone: string | null;
   email: string | null;
   officeHours: string | null;
+  directorName: string | null;
   principalName: string | null;
   affiliationCode: string | null;
+  udiseCode: string | null;
   academicSession: string | null;
   socialLinks: Record<string, string>;
   publishedRowPresent: boolean;
@@ -38,8 +40,10 @@ const DEFAULTS: SiteSettings = {
   phone: null,
   email: null,
   officeHours: null,
+  directorName: null,
   principalName: null,
   affiliationCode: null,
+  udiseCode: null,
   academicSession: null,
   socialLinks: {},
   publishedRowPresent: false,
@@ -71,8 +75,10 @@ export function SiteSettingsProvider({
           phone: initialSchool.phone,
           email: initialSchool.email,
           officeHours: initialSchool.officeHours,
+          directorName: initialSchool.directorName,
           principalName: initialSchool.principalName,
           affiliationCode: initialSchool.affiliationCode,
+          udiseCode: initialSchool.udiseCode,
           academicSession: initialSchool.academicSession,
           socialLinks: initialSchool.socialLinks ?? {},
           publishedRowPresent: initialSchool.publishedRowPresent,
@@ -106,8 +112,10 @@ export function SiteSettingsProvider({
           phone: s.phone,
           email: s.email,
           officeHours: s.officeHours,
+          directorName: s.directorName,
           principalName: s.principalName,
           affiliationCode: s.affiliationCode,
+          udiseCode: s.udiseCode,
           academicSession: s.academicSession,
           socialLinks: s.socialLinks ?? {},
           publishedRowPresent: Boolean(s.publishedRowPresent),

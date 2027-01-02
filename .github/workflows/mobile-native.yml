@@ -14,6 +14,8 @@ on:
       - 'tools/mobile/**'
       - 'supabase/migrations/20261231000029_*'
       - 'supabase/migrations/20261231000030_*'
+      - 'supabase/migrations/20270102000031_*'
+      - 'supabase/migrations/20270102000032_*'
       - '.github/workflows/mobile-native.yml'
   pull_request:
   workflow_dispatch:

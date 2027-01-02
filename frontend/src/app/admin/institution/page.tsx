@@ -28,8 +28,10 @@ interface PublicSettingsForm {
   phone: string;
   email: string;
   office_hours: string;
+  director_name: string;
   principal_name: string;
   affiliation_code: string;
+  udise_code: string;
   academic_session: string;
   status: "draft" | "published";
   updated_at?: string | null;
@@ -60,8 +62,10 @@ const EMPTY_FORM: PublicSettingsForm = {
   phone: "",
   email: "",
   office_hours: "",
+  director_name: "",
   principal_name: "",
   affiliation_code: "",
+  udise_code: "",
   academic_session: "",
   status: "draft",
 };
@@ -81,6 +85,7 @@ export default function AdminInstitutionPage() {
   const [saving, setSaving] = useState(false);
   const [errState, setErrState] = useState<{ kind: "mfa" | "denied" | "error"; message: string; ref?: string } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [versionConflict, setVersionConflict] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Array<{ fieldId: string; message: string }>>([]);
   const [success, setSuccess] = useState("");
   const [pendingAction, setPendingAction] = useState<"publish" | "unpublish" | "discard_draft" | null>(null);
@@ -117,8 +122,10 @@ export default function AdminInstitutionPage() {
       phone: pick("phone"),
       email: pick("email"),
       office_hours: pick("office_hours"),
+      director_name: pick("director_name"),
       principal_name: pick("principal_name"),
       affiliation_code: pick("affiliation_code"),
+      udise_code: pick("udise_code"),
       academic_session: pick("academic_session"),
       status: st,
       updated_at: p.updated_at ?? null,
@@ -192,6 +199,18 @@ export default function AdminInstitutionPage() {
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       errs.push({ fieldId: "inst-email", message: t("Enter a valid email address.", "सही ईमेल पता दर्ज करें।") });
     }
+    if (form.director_name.trim().length > 120) {
+      errs.push({ fieldId: "inst-director_name", message: t("Director name must be 120 characters or fewer.", "निदेशक का नाम अधिकतम 120 अक्षरों का होना चाहिए।") });
+    }
+    if (form.udise_code.trim() && !/^[0-9]{11}$/.test(form.udise_code.trim())) {
+      errs.push({
+        fieldId: "inst-udise_code",
+        message: t(
+          "UDISE code must be exactly 11 digits (0–9 only, leading zeroes allowed).",
+          "यूडाइस कोड ठीक 11 अंकों (0–9) का होना चाहिए (शुरुआती शून्य मान्य हैं)।"
+        ),
+      });
+    }
     setFieldErrors(errs);
     return errs.length === 0;
   };
@@ -199,6 +218,7 @@ export default function AdminInstitutionPage() {
   const persist = async (action: "save_draft" | "publish" | "unpublish" | "discard_draft") => {
     setSaving(true);
     setSaveError(null);
+    setVersionConflict(false);
     setSuccess("");
     try {
       const targetStatus = action === "publish" ? "published" : "draft";
@@ -220,8 +240,10 @@ export default function AdminInstitutionPage() {
           phone: form.phone.trim() || null,
           email: form.email.trim() || null,
           office_hours: form.office_hours.trim() || null,
+          director_name: form.director_name.trim() || null,
           principal_name: form.principal_name.trim() || null,
           affiliation_code: form.affiliation_code.trim() || null,
+          udise_code: form.udise_code.trim() || null,
           academic_session: form.academic_session.trim() || null,
           status: targetStatus,
           action,
@@ -244,6 +266,7 @@ export default function AdminInstitutionPage() {
             }))
           );
         }
+        setVersionConflict(res.status === 409 || json?.code === "VERSION_CONFLICT");
         setSaveError(humanizeApiError(json?.code, locale));
         return;
       }
@@ -353,7 +376,26 @@ export default function AdminInstitutionPage() {
         </InlineNotice>
       )}
 
-      {saveError && <InlineNotice tone="bad">{saveError}</InlineNotice>}
+      {saveError && (
+        <InlineNotice tone="bad">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{saveError}</span>
+            {versionConflict && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSaveError(null);
+                  setVersionConflict(false);
+                  void load();
+                }}
+                className="inline-flex min-h-[36px] items-center rounded-lg border border-red-300 bg-white px-3 text-sm font-semibold text-red-800 hover:bg-red-50"
+              >
+                {t("Refresh latest", "नवीनतम विवरण लाएँ")}
+              </button>
+            )}
+          </div>
+        </InlineNotice>
+      )}
       {success && <InlineNotice tone="good">{success}</InlineNotice>}
       <ErrorSummary errors={fieldErrors} />
 
@@ -368,11 +410,75 @@ export default function AdminInstitutionPage() {
             <FormField id="inst-short_name" label={t("Short name", "संक्षिप्त नाम")}>
               <input id="inst-short_name" value={form.short_name} onChange={(e) => updateField("short_name", e.target.value)} className={INPUT_CLASS} />
             </FormField>
+            <FormField
+              id="inst-director_name"
+              label={t("Director name", "निदेशक का नाम")}
+              hint={t(
+                "Supports honorifics and Devanagari. Leave blank until confirmed.",
+                "उपाधि व देवनागरी नाम समर्थित। पुष्टि होने तक खाली रखें।"
+              )}
+              error={fieldErrorFor("inst-director_name")}
+            >
+              <div className="flex gap-2">
+                <input
+                  id="inst-director_name"
+                  maxLength={120}
+                  value={form.director_name}
+                  onChange={(e) => updateField("director_name", e.target.value)}
+                  placeholder={t("Leave blank until confirmed", "पुष्टि होने तक खाली रखें")}
+                  className={INPUT_CLASS}
+                />
+                {form.director_name && (
+                  <button
+                    type="button"
+                    onClick={() => updateField("director_name", "")}
+                    className="min-h-[44px] shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-[#475569] hover:bg-[#F3F6FA]"
+                    aria-label={t("Clear director name", "निदेशक का नाम हटाएँ")}
+                  >
+                    {t("Clear", "हटाएँ")}
+                  </button>
+                )}
+              </div>
+            </FormField>
             <FormField id="inst-principal_name" label={t("Principal name", "प्रधानाचार्य का नाम")} hint={t("Leave blank until confirmed.", "पुष्टि होने तक खाली रखें।")}>
               <input id="inst-principal_name" value={form.principal_name} onChange={(e) => updateField("principal_name", e.target.value)} className={INPUT_CLASS} />
             </FormField>
             <FormField id="inst-affiliation_code" label={t("Board affiliation / recognition", "बोर्ड संबद्धता / मान्यता")} hint={t("Example: Affiliated to UP Board. Leave blank until confirmed.", "उदाहरण: Affiliated to UP Board. पुष्टि होने तक खाली रखें।")}>
               <input id="inst-affiliation_code" value={form.affiliation_code} onChange={(e) => updateField("affiliation_code", e.target.value)} className={INPUT_CLASS} />
+            </FormField>
+            <FormField
+              id="inst-udise_code"
+              label={t("UDISE code", "यूडाइस कोड")}
+              hint={t(
+                "Optional 11-digit official code (leading zeroes preserved). Never auto-generated.",
+                "वैकल्पिक 11-अंकीय आधिकारिक कोड (शुरुआती शून्य सुरक्षित रहते हैं)। कभी स्वतः नहीं बनता।"
+              )}
+              error={fieldErrorFor("inst-udise_code")}
+            >
+              <div className="flex gap-2">
+                <input
+                  id="inst-udise_code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={11}
+                  value={form.udise_code}
+                  onChange={(e) => updateField("udise_code", e.target.value)}
+                  placeholder={t("Leave blank until confirmed", "पुष्टि होने तक खाली रखें")}
+                  className={INPUT_CLASS}
+                />
+                {form.udise_code && (
+                  <button
+                    type="button"
+                    onClick={() => updateField("udise_code", "")}
+                    className="min-h-[44px] shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-[#475569] hover:bg-[#F3F6FA]"
+                    aria-label={t("Clear UDISE code", "यूडाइस कोड हटाएँ")}
+                  >
+                    {t("Clear", "हटाएँ")}
+                  </button>
+                )}
+              </div>
             </FormField>
           </div>
         </section>

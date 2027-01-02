@@ -5,8 +5,10 @@ import {
   getSchoolTodayIso,
   getUnpublishedSchoolFallback,
   sanitizePublishedAffiliationCode,
+  sanitizePublishedDirectorName,
   sanitizePublishedEmail,
   sanitizePublishedPhone,
+  sanitizePublishedUdiseCode,
   type PublicSchoolProjection,
 } from "./school";
 
@@ -29,7 +31,7 @@ export async function fetchPublicSchool(
     const { data, error } = await supabase
       .from("school_settings_public")
       .select(
-        "school_name, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, principal_name, affiliation_code, academic_session, social_links, updated_at"
+        "school_name, village, road, block_city, district, state, pin_code, country, phone, email, office_hours, director_name, principal_name, affiliation_code, udise_code, academic_session, social_links, updated_at"
       )
       .eq("status", "published")
       .order("updated_at", { ascending: false })
@@ -83,8 +85,10 @@ export async function fetchPublicSchool(
         phone: sanitizePublishedPhone(data.phone),
         email: sanitizePublishedEmail(data.email),
         officeHours: data.office_hours,
+        directorName: sanitizePublishedDirectorName(data.director_name),
         principalName: data.principal_name,
         affiliationCode: sanitizePublishedAffiliationCode(data.affiliation_code),
+        udiseCode: sanitizePublishedUdiseCode(data.udise_code),
         academicSession: data.academic_session,
         socialLinks,
         publishedRowPresent: true,

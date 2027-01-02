@@ -13,8 +13,10 @@ import {
   CONFIRMED_SCHOOL_INFO,
   formatBoardAffiliationLabel,
   sanitizePublishedAffiliationCode,
+  sanitizePublishedDirectorName,
   sanitizePublishedEmail,
   sanitizePublishedPhone,
+  sanitizePublishedUdiseCode,
 } from "../src/lib/school.ts";
 
 test("informational preview policy is strictly opt-in, defaults OFF, and shares one source of truth", () => {
@@ -101,6 +103,20 @@ test("school identity sanitizers suppress disproven/unverified affiliation numbe
   assert.equal(sanitizePublishedEmail("test@example.com"), null);
   assert.equal(sanitizePublishedEmail("a@skp.local"), null);
   assert.equal(sanitizePublishedEmail("office@skpsps.in"), "office@skpsps.in");
+
+  // Director & UDISE sanitizers (Unicode/Devanagari/honorifics + leading-zero 11-digit string)
+  assert.equal(sanitizePublishedDirectorName("  Shri. Satyadev Kushwaha  "), "Shri. Satyadev Kushwaha");
+  assert.equal(sanitizePublishedDirectorName("श्री सत्यदेव कुशवाहा"), "श्री सत्यदेव कुशवाहा");
+  assert.equal(sanitizePublishedDirectorName("   "), null);
+  assert.equal(sanitizePublishedDirectorName("Bad\nName"), null);
+  assert.equal(sanitizePublishedDirectorName("x".repeat(121)), null);
+
+  assert.equal(sanitizePublishedUdiseCode("01234567890"), "01234567890");
+  assert.equal(sanitizePublishedUdiseCode("  00000000001 "), "00000000001");
+  assert.equal(sanitizePublishedUdiseCode("1234567890"), null);
+  assert.equal(sanitizePublishedUdiseCode("123456789012"), null);
+  assert.equal(sanitizePublishedUdiseCode("0123456789A"), null);
+  assert.equal(sanitizePublishedUdiseCode(""), null);
 
   const prof = fs.readFileSync(path.resolve("frontend/src/app/(public)/profile/page.tsx"), "utf8");
   assert.doesNotMatch(prof, /910000000000/);
