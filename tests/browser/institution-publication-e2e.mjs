@@ -175,7 +175,8 @@ async function signInBearer(acc, upgradeAal2 = false, entryMode = "admin_email")
 }
 
 async function loginAdminBrowser(page, acc) {
-  await page.goto(`${APP_URL}/login?entry=admin`, { waitUntil: "networkidle" });
+  await page.goto(`${APP_URL}/login?entry=admin`, { waitUntil: "load" });
+  await page.locator("#login-email").waitFor({ state: "visible", timeout: 15000 });
   const adminBtn = page.locator('[data-testid="login-entry-admin"]');
   if (await adminBtn.count()) await adminBtn.click();
   await page.fill("#login-email", acc.email);
@@ -310,7 +311,8 @@ try {
   // Before snapshot (blank published)
   const anonCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const anonPage = await anonCtx.newPage();
-  await anonPage.goto(`${APP_URL}/about`, { waitUntil: "networkidle" });
+  await anonPage.goto(`${APP_URL}/about`, { waitUntil: "load" });
+  await anonPage.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
   const beforeAboutText = await anonPage.evaluate(() => document.body.innerText);
   assert.equal(beforeAboutText.includes(TEST_PHONE), false);
   assert.equal(beforeAboutText.includes(TEST_PRINCIPAL), false);
@@ -321,7 +323,8 @@ try {
   const admCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const admPage = await admCtx.newPage();
   await loginAdminBrowser(admPage, adm);
-  await admPage.goto(`${APP_URL}/admin/setup`, { waitUntil: "networkidle" });
+  await admPage.goto(`${APP_URL}/admin/setup`, { waitUntil: "load" });
+  await admPage.locator('nav a:has-text("School profile")').first().waitFor({ state: "visible", timeout: 15000 });
   await admPage.locator('nav a:has-text("School profile")').first().click();
   await admPage.waitForURL("**/admin/institution", { timeout: 15000 });
   await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
@@ -353,7 +356,7 @@ try {
   assert.equal(afterDraftDb.draft_payload?.email ?? null, null);
 
   // Reload editor — drafted values MUST persist!
-  await admPage.reload({ waitUntil: "networkidle" });
+  await admPage.reload({ waitUntil: "load" });
   await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await admPage.inputValue("#inst-phone"), TEST_PHONE);
   assert.equal(await admPage.inputValue("#inst-principal_name"), TEST_PRINCIPAL);
@@ -369,7 +372,8 @@ try {
   assert.equal(pubDraftJson.school.principalName, null);
   assert.equal(pubDraftJson.school.affiliationCode, null);
   for (const rt of ["/", "/about", "/principal", "/contact"]) {
-    await anonPage.goto(`${APP_URL}${rt}`, { waitUntil: "networkidle" });
+    await anonPage.goto(`${APP_URL}${rt}`, { waitUntil: "load" });
+    await anonPage.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
     const txt = await anonPage.evaluate(() => document.body.innerText);
     assert.equal(txt.includes(TEST_PHONE), false, `${rt}: draft phone leaked!`);
     assert.equal(txt.includes(TEST_PRINCIPAL), false, `${rt}: draft principal leaked!`);
@@ -418,7 +422,9 @@ try {
   assert.equal(pubApiJson.school.affiliationCode, TEST_BOARD);
 
   for (const rt of ["/", "/about", "/principal", "/contact"]) {
-    const r = await fp.goto(`${APP_URL}${rt}`, { waitUntil: "networkidle" });
+    const r = await fp.goto(`${APP_URL}${rt}`, { waitUntil: "load" });
+    await fp.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
+    await fp.waitForTimeout(200);
     const html = await r.text();
     const txt = await fp.evaluate(() => document.body.innerText);
     for (const bad of FORBIDDEN_EVERYWHERE) {
@@ -447,7 +453,8 @@ try {
   }
 
   // Hindi check: "UP Board से संबद्ध" renders cleanly
-  await fp.goto(`${APP_URL}/about`, { waitUntil: "networkidle" });
+  await fp.goto(`${APP_URL}/about`, { waitUntil: "load" });
+  await fp.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
   await fp.click('button[aria-label="Switch language to Hindi"]');
   await fp.locator(`text=${TEST_BOARD_HI}`).first().waitFor({ state: "visible", timeout: 8000 });
   const hiTxt = await fp.evaluate(() => document.body.innerText);
@@ -466,20 +473,23 @@ try {
   pass("INST-03 published EN/HI output + tel: link + bot + zero forbidden strings", "exact Ms Shobha Sharma, single Affiliated to UP Board / UP Board से संबद्ध, s-maxage=300");
 
   // 4. Discard separate draft leaves live profile untouched
-  await admPage.reload({ waitUntil: "networkidle" });
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
   await admPage.fill("#inst-phone", "+91 9999999999");
   await Promise.all([
     admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
     admPage.click('button:has-text("Save draft")'),
   ]);
-  await admPage.reload({ waitUntil: "networkidle" });
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await admPage.inputValue("#inst-phone"), "+91 9999999999");
   await admPage.click('button:has-text("Discard draft")');
   await Promise.all([
     admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
     admPage.locator('[role="dialog"] button:has-text("Discard draft")').click(),
   ]);
-  await admPage.reload({ waitUntil: "networkidle" });
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-phone").waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await admPage.inputValue("#inst-phone"), TEST_PHONE);
   pass("INST-04 discard separate draft preserves live phone", TEST_PHONE);
 
@@ -489,9 +499,11 @@ try {
     admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
     admPage.click('button:has-text("Save draft")'),
   ]);
-  await admPage.reload({ waitUntil: "networkidle" });
+  await admPage.reload({ waitUntil: "load" });
+  await admPage.locator("#inst-affiliation_code").waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await admPage.inputValue("#inst-affiliation_code"), "", "Cleared draft value did not stay blank after reload!");
-  await fp.goto(`${APP_URL}/about`, { waitUntil: "networkidle" });
+  await fp.goto(`${APP_URL}/about`, { waitUntil: "load" });
+  await fp.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
   await fp.click('button[aria-label="Switch language to English"]');
   await fp.locator(`text=${TEST_BOARD}`).first().waitFor({ state: "visible", timeout: 8000 });
 
@@ -500,7 +512,8 @@ try {
     admPage.waitForResponse((r) => r.url().includes("/api/v1/admin/institution") && r.request().method() === "PATCH"),
     admPage.click('button:has-text("Confirm and publish")'),
   ]);
-  await fp.goto(`${APP_URL}/about`, { waitUntil: "networkidle" });
+  await fp.goto(`${APP_URL}/about`, { waitUntil: "load" });
+  await fp.locator("h1").first().waitFor({ state: "visible", timeout: 10000 });
   const clearedTxt = await fp.evaluate(() => document.body.innerText);
   assert.equal(clearedTxt.includes(TEST_BOARD), false, "Cleared board affiliation still rendered after publish!");
   pass("INST-05 clear value draft->reload->anon unchanged->publish->cleared", "explicit null preserved in draft_payload");
