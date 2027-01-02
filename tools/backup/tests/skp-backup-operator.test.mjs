@@ -89,9 +89,42 @@ test("cross-platform safety: pgCommon array typing and no literal-backslash Join
   assert.doesNotMatch(src, /Invoke-RestMethod/);
   assert.doesNotMatch(src, /"x-upsert"\s*=/);
   assert.match(src, /SAME_STORAGE_ORIGIN_REFUSED/);
+  assert.match(src, /SAME_DB_INSTANCE_REFUSED/);
+  assert.match(src, /SOURCE_CHANGED_DURING_CAPTURE/);
   assert.match(src, /NON_EMPTY_STORAGE_REFUSED/);
   assert.match(src, /STORAGE_CONFIG_REQUIRED/);
   assert.match(src, /PARTIAL_ARCHIVE_REFUSED/);
+  assert.match(src, /schemaname IN \('public', 'app_private'\)/);
+});
+
+test("canonical alias resolution treats 127.0.0.1, localhost, and [::1] as identical origins and DB hosts", () => {
+  const src = fs.readFileSync(SCRIPT, "utf8");
+  const start = src.indexOf("function Get-NormalizedOrigin");
+  const end = src.indexOf("function Parse-PgServiceSection");
+  assert.ok(start > 0 && end > start);
+  const helpers = src.slice(start, end);
+  const tmpFile = path.join(os.tmpdir(), `skp-alias-${Date.now()}.ps1`);
+  try {
+    fs.writeFileSync(
+      tmpFile,
+      `Set-StrictMode -Version Latest\n$ErrorActionPreference = 'Stop'\n${helpers}\n` +
+        `$k1 = Get-CanonicalOriginKey 'http://127.0.0.1:54321'\n` +
+        `$k2 = Get-CanonicalOriginKey 'http://localhost:54321'\n` +
+        `$k3 = Get-CanonicalOriginKey 'http://[::1]:54321'\n` +
+        `$k4 = Get-CanonicalOriginKey 'http://127.0.0.1:15421'\n` +
+        `if ($k1 -ne $k2 -or $k2 -ne $k3) { throw "ALIAS_MISMATCH:$k1|$k2|$k3" }\n` +
+        `if ($k1 -eq $k4) { throw "DIFFERENT_PORT_COLLIDED:$k1|$k4" }\n` +
+        `$h1 = Get-CanonicalHostKey '127.0.0.1'; $h2 = Get-CanonicalHostKey 'localhost'; $h3 = Get-CanonicalHostKey '::1'\n` +
+        `if ($h1 -ne $h2 -or $h2 -ne $h3) { throw "HOST_ALIAS_MISMATCH:$h1|$h2|$h3" }\n` +
+        `Write-Output 'ALIAS_KEYS_OK'\n`,
+      "utf8",
+    );
+    const r = spawnSync("pwsh", ["-NoProfile", "-File", tmpFile], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /ALIAS_KEYS_OK/);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
 });
 
 test("provenance binding validates direct/pooler DB hosts, sslmode, Storage origin, and pg_service.conf without leaking passwords", () => {

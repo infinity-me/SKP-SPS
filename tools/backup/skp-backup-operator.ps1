@@ -180,6 +180,23 @@ function Get-NormalizedOrigin {
   return $(if ($defaultPort) { "$($u.Scheme.ToLower())://$($u.Host.ToLower())" } else { "$($u.Scheme.ToLower())://$($u.Host.ToLower()):$($u.Port)" })
 }
 
+function Get-CanonicalOriginKey {
+  param([string]$OriginUrl)
+  if (-not $OriginUrl) { return "" }
+  $u = $null
+  if (-not [Uri]::TryCreate($OriginUrl.Trim(), [UriKind]::Absolute, [ref]$u)) { return $OriginUrl.Trim().ToLower() }
+  $h = $u.Host.ToLower().Trim('[', ']')
+  if ($h -in @("localhost", "127.0.0.1", "::1", "0.0.0.0")) { $h = "__loopback__" }
+  return "$($u.Scheme.ToLower())://$h`:$($u.Port)"
+}
+
+function Get-CanonicalHostKey {
+  param([string]$DbHost)
+  $h = ($DbHost ?? "").Trim().ToLower().Trim('[', ']')
+  if ($h -in @("localhost", "127.0.0.1", "::1", "0.0.0.0")) { return "__loopback__" }
+  return $h
+}
+
 function Parse-PgServiceSection {
   param([string]$FilePath, [string]$ServiceName)
   if (-not $FilePath -or -not (Test-Path $FilePath)) {
@@ -369,11 +386,23 @@ function Verify-BundleDirectory {
   }
 
   $srcStorageOrigin = ""
+  $srcDbClusterId = ""
+  $srcDbHostPortName = ""
   $cfgPath = Join-Path $BundleDir "config-inventory.json"
   if (Test-Path $cfgPath) {
     $cfgMeta = Get-Content -Path $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($cfgMeta.PSObject.Properties['sourceStorageOrigin'] -and $cfgMeta.sourceStorageOrigin) {
       $srcStorageOrigin = [string]$cfgMeta.sourceStorageOrigin
+    }
+    if ($cfgMeta.PSObject.Properties['sourceDbHostPortName'] -and $cfgMeta.sourceDbHostPortName) {
+      $srcDbHostPortName = [string]$cfgMeta.sourceDbHostPortName
+    }
+  }
+  $migPath = Join-Path $BundleDir "migrations.json"
+  if (Test-Path $migPath) {
+    $migMeta = Get-Content -Path $migPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($migMeta.PSObject.Properties['systemIdentifier'] -and $migMeta.systemIdentifier) {
+      $srcDbClusterId = [string]$migMeta.systemIdentifier
     }
   }
 
@@ -393,6 +422,8 @@ function Verify-BundleDirectory {
     ArchiveKind = $archiveKind
     Buckets = @($bucketsMeta.buckets)
     SourceStorageOrigin = $srcStorageOrigin
+    SourceDbClusterId = $srcDbClusterId
+    SourceDbHostPortName = $srcDbHostPortName
   }
 }
 
@@ -450,7 +481,9 @@ function Get-AllBucketObjectsPaginated {
       } else {
         $objPath = if ($Prefix) { "$Prefix/$($it.name)" } else { [string]$it.name }
         $sz = if ($it.PSObject.Properties['metadata'] -and $it.metadata -and $it.metadata.PSObject.Properties['size']) { [long]$it.metadata.size } else { 0L }
-        $collected.Add([PSCustomObject]@{ Name = $objPath; Size = $sz })
+        $ct = if ($it.PSObject.Properties['metadata'] -and $it.metadata -and $it.metadata.PSObject.Properties['mimetype'] -and $it.metadata.mimetype) { [string]$it.metadata.mimetype } else { "" }
+        $upd = if ($it.PSObject.Properties['updated_at'] -and $it.updated_at) { [string]$it.updated_at } else { "" }
+        $collected.Add([PSCustomObject]@{ Name = $objPath; Size = $sz; ContentType = $ct; UpdatedAt = $upd })
       }
     }
     if ($items.Count -lt $PageSize) { break }
@@ -650,6 +683,7 @@ if ($Mode -eq "CaptureBundle") {
   Lock-PrivateTempDir -DirPath $workRoot
   $finalGpg = Join-Path $safeOut "$BundleName.tar.gz.gpg"
 
+  $capSw = [System.Diagnostics.Stopwatch]::StartNew()
   try {
     # Wrap in @(...) so PowerShell never unwraps a 1-element array into a string splatted char-by-char!
     [string[]]$pgCommon = @(Build-PgArgs -DbHost $SourceDbHost -DbPort $SourceDbPort -DbName $SourceDbName -DbUser $SourceDbUser -ServiceFile $PgServiceFile -ServiceName $PgServiceName)
@@ -676,6 +710,15 @@ if ($Mode -eq "CaptureBundle") {
     if ($SourceMode -eq "HostedReadOnly" -and $migCount -lt 1) {
       throw "CAPTURE_FAIL: Hosted source has zero supabase_migrations entries (unexpected source!)."
     }
+
+    # Best-effort cluster system_identifier (works on local PG17; safely blank if restricted on managed host)
+    $sysId = ""
+    try {
+      $sysArgs = @($pgCommon) + @("-t", "-A", "-c", "SELECT system_identifier::text FROM pg_control_system();")
+      $sysOut = ((@(& $pgTools["psql"].Path @sysArgs 2>$null) -join "").Trim())
+      if ($LASTEXITCODE -eq 0 -and $sysOut -match '^\d+$') { $sysId = $sysOut }
+    } catch { $sysId = "" }
+    $srcDbIdentity = "$(Get-CanonicalHostKey -DbHost $(if ($SourceMode -eq 'HostedReadOnly') { $effHost } else { $SourceDbHost })):$(if ($SourceMode -eq 'HostedReadOnly') { $effPort } else { $SourceDbPort })/$($parts[0])"
 
     # 1. Real pg_dump into ONE bundle root (preserves object GRANT/REVOKE; omits --no-privileges!)
     $dumpPath = Join-Path $bundleDir "app.dump"
@@ -727,13 +770,22 @@ if ($Mode -eq "CaptureBundle") {
           Invoke-WebRequest -Method Get -Uri "$SourceStorageUrl/storage/v1/object/authenticated/$([uri]::EscapeDataString($bName))/$escObj" -Headers $headers -OutFile $dlPath -TimeoutSec 60 | Out-Null
           $objSha = Get-Sha256Hex $dlPath
           $objSize = (Get-Item $dlPath).Length
-          $bObjs += @{ path = $obj.Name; size = $objSize; sha256 = $objSha }
+          $bObjs += @{ path = $obj.Name; size = $objSize; sha256 = $objSha; contentType = [string]$obj.ContentType }
           $bBytes += $objSize
           $totalBytes += $objSize
           $storageSumLines += "$objSha  $bName/$($obj.Name)"
           $totalObjects++
         }
-        $bucketRows += @{ name = $bName; public = [bool]$b.public; objectCount = $bObjs.Count; totalBytes = $bBytes; pages = $listed.Pages; objects = $bObjs }
+        # Re-list bucket to detect concurrent source changes during export!
+        $listedAfter = Get-AllBucketObjectsPaginated -BaseUrl $SourceStorageUrl -ApiKey $stKey -BucketName $bName -PageSize $StoragePageSize
+        $sigBefore = (@($listed.Objects) | ForEach-Object { "$($_.Name)|$($_.Size)|$($_.UpdatedAt)" } | Sort-Object) -join "`n"
+        $sigAfter  = (@($listedAfter.Objects) | ForEach-Object { "$($_.Name)|$($_.Size)|$($_.UpdatedAt)" } | Sort-Object) -join "`n"
+        if ($sigBefore -ne $sigAfter) {
+          throw "SOURCE_CHANGED_DURING_CAPTURE: Bucket '$bName' changed while downloading objects; retry during a quiet window."
+        }
+        $fLim = if ($b.PSObject.Properties['file_size_limit'] -and $null -ne $b.file_size_limit) { [long]$b.file_size_limit } else { $null }
+        $aMime = if ($b.PSObject.Properties['allowed_mime_types'] -and $null -ne $b.allowed_mime_types) { @($b.allowed_mime_types) } else { $null }
+        $bucketRows += @{ name = $bName; public = [bool]$b.public; fileSizeLimit = $fLim; allowedMimeTypes = $aMime; objectCount = $bObjs.Count; totalBytes = $bBytes; pages = $listed.Pages; objects = $bObjs }
       }
     }
     $storageComplete = (-not $DbOnlyPartial -and -not $SimulateFailedStorageListing)
@@ -747,10 +799,11 @@ if ($Mode -eq "CaptureBundle") {
       totalPages = $totalPages
     } | ConvertTo-Json -Depth 6), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "storage-SHA256SUMS.txt"), $(if ($storageSumLines.Count -gt 0) { ($storageSumLines -join "`n") + "`n" } else { "" }), $Utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ sourceMode = $SourceMode; count = $migCount; latest = $migHead; capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json), $Utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $bundleDir "migrations.json"), (@{ sourceMode = $SourceMode; count = $migCount; latest = $migHead; systemIdentifier = $sysId; capturedAtUtc = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json), $Utf8NoBom)
     [System.IO.File]::WriteAllText((Join-Path $bundleDir "config-inventory.json"), (@{
       projectRef = $(if ($ExpectedProjectRef) { $ExpectedProjectRef } else { "local-disposable" })
       sourceStorageOrigin = $sourceStorageOrigin
+      sourceDbHostPortName = $srcDbIdentity
       secretSlotNames = @("SUPABASE_SECRET_KEY")
       liveFinance = $false
       externalDelivery = $false
@@ -766,6 +819,7 @@ if ($Mode -eq "CaptureBundle") {
     $encRes = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--symmetric", "--cipher-algo", "AES256", "-o", $finalGpg, $tarPath) -Passphrase $pass
     if ($encRes.ExitCode -ne 0) { throw "CAPTURE_FAIL: gpg AES-256 encryption failed." }
 
+    $capSw.Stop()
     Write-ReceiptIfRequested @{
       mode = "CaptureBundle"
       sourceMode = $SourceMode
@@ -773,6 +827,7 @@ if ($Mode -eq "CaptureBundle") {
       stage = $(if ($SourceMode -eq "HostedReadOnly") { "actual_hosted_export" } elseif ($DbOnlyPartial) { "db_only_partial_capture" } else { "real_local_db_capture" })
       hostedBackupCreated = ($SourceMode -eq "HostedReadOnly")
       recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+      elapsedMs = $capSw.ElapsedMilliseconds
       migrationCount = $migCount
       migrationHead = $migHead
       defaultAclFiltered = $defSkipped
@@ -781,7 +836,11 @@ if ($Mode -eq "CaptureBundle") {
       storageObjects = $totalObjects
       storageBytes = $totalBytes
       storagePages = $totalPages
+      emptyProjectSnapshot = ($totalObjects -eq 0)
       listedComplete = $storageComplete
+      dbCaptureStatus = "PASS"
+      storageCaptureStatus = $(if ($DbOnlyPartial) { "SKIPPED_PARTIAL" } elseif ($totalObjects -eq 0) { "PASS_EMPTY_SOURCE" } else { "PASS" })
+      excludedData = @("auth.users_passwords_and_totp_mfa", "storage.objects_rls_policies", "cloudflare_worker_secrets_and_env", "supabase_extensions_and_migrations_history")
       filesInBundle = $fileCount
       archiveBytes = (Get-Item $finalGpg).Length
       archiveSha256Prefix = (Get-Sha256Hex $finalGpg).Substring(0, 8)
@@ -829,6 +888,7 @@ if ($Mode -eq "IsolatedRestore") {
   $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("skp-bak-restore-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
   New-Item -ItemType Directory -Force $tempRoot | Out-Null
   Lock-PrivateTempDir -DirPath $tempRoot
+  $restSw = [System.Diagnostics.Stopwatch]::StartNew()
   try {
     $decTar = Join-Path $tempRoot "bundle.tar.gz"
     $res = Invoke-GpgFd0 -GpgExe $gpgExe -GpgArgs @("--decrypt", "-o", $decTar, $ArchivePath) -Passphrase $pass
@@ -847,21 +907,36 @@ if ($Mode -eq "IsolatedRestore") {
         throw "STORAGE_CONFIG_REQUIRED: Full IsolatedRestore requires -TargetStorageUrl and -TargetStorageKeyEnvVar (or pass -DbOnlyPartialRestore explicitly)."
       }
       $destOrigin = Get-NormalizedOrigin -Url $TargetStorageUrl -Label "TargetStorageUrl"
-      if ($destOrigin -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?$') {
+      if ($destOrigin -notmatch '^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$') {
         throw "HOSTED_RESTORE_REFUSED: TargetStorageUrl must be loopback."
       }
-      if ($v.SourceStorageOrigin -and $destOrigin -eq $v.SourceStorageOrigin) {
-        throw "SAME_STORAGE_ORIGIN_REFUSED: TargetStorageUrl '$destOrigin' matches captured source origin! Use an independent empty disposable Storage target."
+      $srcCanon = Get-CanonicalOriginKey -OriginUrl $v.SourceStorageOrigin
+      $dstCanon = Get-CanonicalOriginKey -OriginUrl $destOrigin
+      if ($srcCanon -and $dstCanon -eq $srcCanon) {
+        throw "SAME_STORAGE_ORIGIN_REFUSED: TargetStorageUrl '$destOrigin' resolves to the same origin as captured source '$($v.SourceStorageOrigin)'! Use an independent empty disposable Storage target."
       }
       $tKey = [Environment]::GetEnvironmentVariable($TargetStorageKeyEnvVar)
       if (-not $tKey) { throw "ABORT: Env var '$TargetStorageKeyEnvVar' is empty." }
     }
 
     $env:PGHOST = $TargetDbHost; $env:PGPORT = [string]$TargetDbPort; $env:PGDATABASE = $TargetDbName; $env:PGUSER = $TargetDbUser
-    # Verify target database is genuinely EMPTY (prevents double-loading schema or overwriting existing data!)
-    $tblCnt = (@(& $pgTools["psql"].Path --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_tables WHERE schemaname='public';" 2>&1) -join "").Trim()
+    $dstDbIdentity = "$(Get-CanonicalHostKey -DbHost $TargetDbHost):$TargetDbPort/$TargetDbName"
+    if ($v.SourceDbHostPortName -and $dstDbIdentity -eq $v.SourceDbHostPortName) {
+      throw "SAME_DB_INSTANCE_REFUSED: Target database '$dstDbIdentity' matches captured source database!"
+    }
+    if ($v.SourceDbClusterId) {
+      $dstSys = ""
+      try {
+        $dstSys = ((@(& $pgTools["psql"].Path --no-password -t -A -c "SELECT system_identifier::text FROM pg_control_system();" 2>$null) -join "").Trim())
+      } catch { $dstSys = "" }
+      if ($LASTEXITCODE -eq 0 -and $dstSys -and $dstSys -eq $v.SourceDbClusterId) {
+        throw "SAME_DB_INSTANCE_REFUSED: Target Postgres cluster system_identifier matches captured source cluster!"
+      }
+    }
+    # Verify target database is genuinely EMPTY across BOTH public & app_private schemas!
+    $tblCnt = (@(& $pgTools["psql"].Path --no-password -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public', 'app_private');" 2>&1) -join "").Trim()
     if ($LASTEXITCODE -ne 0 -or $tblCnt -ne "0") {
-      throw "NON_EMPTY_TARGET_REFUSED: Expected 0 public tables in '$TargetDbName', found '$tblCnt'."
+      throw "NON_EMPTY_TARGET_REFUSED: Expected 0 public/app_private tables in '$TargetDbName', found '$tblCnt'."
     }
 
     # Verify destination Storage is empty BEFORE writing DB or files!
@@ -891,7 +966,10 @@ if ($Mode -eq "IsolatedRestore") {
             throw "STORAGE_BUCKET_MISMATCH: Existing destination bucket '$bName' public=$($existingMap[$bName]) != archive public=$bPub."
           }
         } else {
-          $bBody = (@{ id = $bName; name = $bName; public = $bPub } | ConvertTo-Json -Compress)
+          $bCfg = @{ id = $bName; name = $bName; public = $bPub }
+          if ($b.PSObject.Properties['fileSizeLimit'] -and $null -ne $b.fileSizeLimit) { $bCfg['file_size_limit'] = [long]$b.fileSizeLimit }
+          if ($b.PSObject.Properties['allowedMimeTypes'] -and $null -ne $b.allowedMimeTypes -and @($b.allowedMimeTypes).Count -gt 0) { $bCfg['allowed_mime_types'] = @($b.allowedMimeTypes) }
+          $bBody = ($bCfg | ConvertTo-Json -Compress)
           $cHeaders = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey; "Content-Type" = "application/json" }
           Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/bucket" -Headers $cHeaders -Body $bBody -TimeoutSec 30 | Out-Null
           $bucketsRecreated++
@@ -912,7 +990,15 @@ if ($Mode -eq "IsolatedRestore") {
     if (-not $DbOnlyPartialRestore) {
       $upHeaders = @{ "Authorization" = "Bearer $tKey"; "apikey" = $tKey }
       $pubMap = @{}
-      foreach ($b in @($v.Buckets)) { $pubMap[[string]$b.name] = [bool]$b.public }
+      $mimeMap = @{}
+      foreach ($b in @($v.Buckets)) {
+        $pubMap[[string]$b.name] = [bool]$b.public
+        foreach ($bo in @(if ($b.PSObject.Properties['objects'] -and $null -ne $b.objects) { $b.objects })) {
+          if ($bo.PSObject.Properties['contentType'] -and $bo.contentType) {
+            $mimeMap["$($b.name)/$($bo.path)"] = [string]$bo.contentType
+          }
+        }
+      }
       foreach ($line in (Get-Content -Path (Join-Path $unpack "storage-SHA256SUMS.txt") -Encoding UTF8)) {
         if (-not $line.Trim()) { continue }
         $parts = $line -split '\s+', 2
@@ -922,7 +1008,8 @@ if ($Mode -eq "IsolatedRestore") {
         $escObjKey = (($objKey -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/')
         $escBucket = [uri]::EscapeDataString($bucket)
         $ext = [System.IO.Path]::GetExtension($objKey).ToLower()
-        $mime = switch ($ext) { ".pdf" { "application/pdf" } ".png" { "image/png" } ".jpg" { "image/jpeg" } ".jpeg" { "image/jpeg" } ".webp" { "image/webp" } ".txt" { "text/plain" } default { "application/octet-stream" } }
+        $fallbackMime = switch ($ext) { ".pdf" { "application/pdf" } ".png" { "image/png" } ".jpg" { "image/jpeg" } ".jpeg" { "image/jpeg" } ".webp" { "image/webp" } ".txt" { "text/plain" } default { "application/octet-stream" } }
+        $mime = if ($mimeMap.ContainsKey($rel)) { $mimeMap[$rel] } else { $fallbackMime }
         Invoke-WebRequest -Method Post -Uri "$TargetStorageUrl/storage/v1/object/$escBucket/$escObjKey" -Headers $upHeaders -InFile $srcFile -ContentType $mime -TimeoutSec 30 | Out-Null
         $chkFile = Join-Path $tempRoot "dl-check.bin"
         Invoke-WebRequest -Method Get -Uri "$TargetStorageUrl/storage/v1/object/authenticated/$escBucket/$escObjKey" -Headers $upHeaders -OutFile $chkFile -TimeoutSec 30 | Out-Null
@@ -947,13 +1034,21 @@ if ($Mode -eq "IsolatedRestore") {
       }
     }
 
+    $restSw.Stop()
     Write-ReceiptIfRequested @{
       mode = "IsolatedRestore"
       stage = $(if ($DbOnlyPartialRestore) { "db_only_partial_restore" } else { "independent_local_db_and_storage_restore" })
       fullRecoveryVerified = (-not $DbOnlyPartialRestore)
       independentStorageVerified = (-not $DbOnlyPartialRestore)
+      storageObjectsRoundTripped = ($storageRestored -gt 0)
+      emptyProjectSnapshot = ($v.StorageObjectsVerified -eq 0)
+      dbRestoreStatus = "PASS"
+      storageVerifyStatus = $(if ($DbOnlyPartialRestore) { "SKIPPED_PARTIAL" } elseif ($v.StorageObjectsVerified -eq 0) { "PASS_EMPTY_SOURCE" } else { "PASS" })
+      identityContinuityRequired = $true
+      excludedData = @("auth.users_passwords_and_totp_mfa", "storage.objects_rls_policies", "cloudflare_worker_secrets_and_env", "supabase_extensions_and_migrations_history")
       hostedBackupRestored = $false
       recordedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+      elapsedMs = $restSw.ElapsedMilliseconds
       targetClass = "disposable_loopback"
       filesVerified = $v.FilesChecked
       objectAclKept = $v.ObjectAclKept
