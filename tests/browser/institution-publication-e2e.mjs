@@ -145,22 +145,33 @@ async function createRoleUser(roleCode, enrollMfa = false) {
   return { userId: u.user.id, email, password, totpSecret };
 }
 
-async function signInBearer(acc, upgradeAal2 = false) {
+async function signInBearer(acc, upgradeAal2 = false, entryMode = "admin_email") {
   const cli = createClient(SB_URL, SB_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: si, error: se } = await cli.auth.signInWithPassword({ email: acc.email, password: acc.password });
   assert.ifError(se);
-  if (!upgradeAal2 || !acc.totpSecret) return si.session.access_token;
-  const { data: fl } = await cli.auth.mfa.listFactors();
-  const fid = fl.totp[0].id;
-  const { data: ch } = await cli.auth.mfa.challenge({ factorId: fid });
-  let { data: v, error: ve } = await cli.auth.mfa.verify({ factorId: fid, challengeId: ch.id, code: totp(acc.totpSecret) });
-  if (ve) {
-    await waitNextWindow();
-    const { data: ch2 } = await cli.auth.mfa.challenge({ factorId: fid });
-    ({ data: v, error: ve } = await cli.auth.mfa.verify({ factorId: fid, challengeId: ch2.id, code: totp(acc.totpSecret) }));
+  let tok = si.session.access_token;
+  if (upgradeAal2 && acc.totpSecret) {
+    const { data: fl } = await cli.auth.mfa.listFactors();
+    const fid = fl.totp[0].id;
+    const { data: ch } = await cli.auth.mfa.challenge({ factorId: fid });
+    let { data: v, error: ve } = await cli.auth.mfa.verify({ factorId: fid, challengeId: ch.id, code: totp(acc.totpSecret) });
+    if (ve) {
+      await waitNextWindow();
+      const { data: ch2 } = await cli.auth.mfa.challenge({ factorId: fid });
+      ({ data: v, error: ve } = await cli.auth.mfa.verify({ factorId: fid, challengeId: ch2.id, code: totp(acc.totpSecret) }));
+    }
+    assert.ifError(ve);
+    tok = v.access_token;
   }
-  assert.ifError(ve);
-  return v.access_token;
+  const sid = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString("utf8")).session_id;
+  const { error: recErr } = await admin.rpc("p8_record_session_entry", {
+    p_session_id: sid,
+    p_auth_user_id: acc.userId,
+    p_school_id: schoolId,
+    p_entry_mode: entryMode,
+  });
+  assert.ifError(recErr);
+  return tok;
 }
 
 async function loginAdminBrowser(page, acc) {
@@ -270,7 +281,7 @@ try {
   });
   assert.equal(anonR.status, 401);
 
-  const aal1Tok = await signInBearer(adm, false);
+  const aal1Tok = await signInBearer(adm, false, "admin_email");
   const aal1R = await fetch(`${APP_URL}/api/v1/admin/institution`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${aal1Tok}` },
@@ -279,8 +290,12 @@ try {
   assert.equal(aal1R.status, 403);
   assert.equal((await aal1R.json()).code, "MFA_AAL2_REQUIRED");
 
-  for (const [label, acc] of [["teacher", teacher], ["guardian", guardian], ["student", student]]) {
-    const tok = await signInBearer(acc, false);
+  for (const [label, acc, entryMode] of [
+    ["teacher", teacher, "teacher_id"],
+    ["guardian", guardian, "guardian_email"],
+    ["student", student, "student_id"],
+  ]) {
+    const tok = await signInBearer(acc, false, entryMode);
     const r = await fetch(`${APP_URL}/api/v1/admin/institution`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
@@ -491,7 +506,7 @@ try {
   pass("INST-05 clear value draft->reload->anon unchanged->publish->cleared", "explicit null preserved in draft_payload");
 
   // 6. Optimistic concurrency conflict (409 VERSION_CONFLICT)
-  const aal2Tok = await signInBearer(adm, true);
+  const aal2Tok = await signInBearer(adm, true, "admin_email");
   const { data: curV } = await admin.from("school_settings_public").select("version").eq("school_id", schoolId).single();
   const conflictR = await fetch(`${APP_URL}/api/v1/admin/institution`, {
     method: "PATCH",
