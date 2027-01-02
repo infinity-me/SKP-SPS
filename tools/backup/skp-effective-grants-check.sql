@@ -76,7 +76,7 @@ BEGIN
     RAISE EXCEPTION 'GRANT_AUDIT_FAIL: expected >=3 app_private tables, found %', v_priv_tbl_count;
   END IF;
 
-  -- 3. All 11 public.p8_* RPCs: service_role ONLY + SECURITY DEFINER + locked search_path = ''
+  -- 3. All 18 public.p8_* RPCs: service_role ONLY + SECURITY DEFINER + locked search_path = ''
   FOR v_fn IN
     SELECT p.oid, p.proname, p.prosecdef, p.proconfig
     FROM pg_proc p
@@ -102,8 +102,16 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF v_p8_count <> 11 THEN
-    RAISE EXCEPTION 'GRANT_AUDIT_FAIL: expected 11 public.p8_* RPCs, found %', v_p8_count;
+  IF v_p8_count <> 18 THEN
+    RAISE EXCEPTION 'GRANT_AUDIT_FAIL: expected 18 public.p8_* RPCs, found %', v_p8_count;
+  END IF;
+
+  -- Explicit signature checks on 000031 atomic RPCs & internal helper lock-down
+  IF has_function_privilege('public', 'app_private.p8_check_login_id_eligible(uuid,uuid,text,text,text,uuid,uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('anon', 'app_private.p8_check_login_id_eligible(uuid,uuid,text,text,text,uuid,uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'app_private.p8_check_login_id_eligible(uuid,uuid,text,text,text,uuid,uuid,uuid)', 'EXECUTE')
+     OR has_function_privilege('service_role', 'app_private.p8_check_login_id_eligible(uuid,uuid,text,text,text,uuid,uuid,uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'GRANT_AUDIT_FAIL: internal app_private.p8_check_login_id_eligible must not be directly executable';
   END IF;
 
   -- 4. No public tables with RLS disabled

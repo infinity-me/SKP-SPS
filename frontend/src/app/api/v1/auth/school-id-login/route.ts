@@ -16,7 +16,7 @@ import {
   isStaffIdRoleCode,
   logLoginAttempt,
   normalizeSchoolId,
-  recordSessionEntryMode,
+  recordSessionEntryModeV2,
 } from "@/lib/auth/school-id";
 
 export const dynamic = "force-dynamic";
@@ -128,7 +128,7 @@ export async function POST(request: NextRequest) {
   const adminDb = admin as SupabaseClient<any>;
   const { data: matches, error: matchErr } = await adminDb
     .from("login_identifiers")
-    .select("id, school_id, branch_id, profile_id, category, status")
+    .select("id, school_id, branch_id, profile_id, category, status, recovery_epoch")
     .eq("category", category)
     .eq("identifier_norm", idCheck.norm)
     .eq("status", "active")
@@ -215,11 +215,13 @@ export async function POST(request: NextRequest) {
       return failInvalid();
     }
     const sessionId = extractJwtSessionId(si.session.access_token);
-    const recorded = await recordSessionEntryMode({
+    const recorded = await recordSessionEntryModeV2({
       sessionId,
       authUserId: si.user.id,
       schoolId: chosen.school_id,
       entryMode,
+      loginIdentifierId: chosen.id,
+      loginIdentifierEpoch: Number(chosen.recovery_epoch ?? 1),
     });
     if (!recorded) {
       await cli.auth.signOut({ scope: "local" }).catch(() => {});
@@ -290,11 +292,13 @@ export async function POST(request: NextRequest) {
   }
 
   const sessionId = extractJwtSessionId(si.session.access_token);
-  const recorded = await recordSessionEntryMode({
+  const recorded = await recordSessionEntryModeV2({
     sessionId,
     authUserId: si.user.id,
     schoolId: chosen.school_id,
     entryMode,
+    loginIdentifierId: chosen.id,
+    loginIdentifierEpoch: Number(chosen.recovery_epoch ?? 1),
   });
   if (!recorded) {
     await routeCtx.supabase.auth.signOut({ scope: "local" }).catch(() => {});

@@ -96,6 +96,35 @@ export async function recordSessionEntryMode(params: {
   return !error && Boolean(data);
 }
 
+/**
+ * Migration 000031 binding for school-ID sessions (`student_id` / `teacher_id`).
+ * Pins `login_identifier_id` + `recovery_epoch` so suspending the identifier
+ * invalidates active and refreshed sessions immediately without harming an
+ * unrelated `guardian_email` session for a dual-role employee.
+ */
+export async function recordSessionEntryModeV2(params: {
+  sessionId: string | null;
+  authUserId: string;
+  schoolId: string | null;
+  entryMode: "student_id" | "teacher_id";
+  loginIdentifierId: string;
+  loginIdentifierEpoch: number;
+}): Promise<boolean> {
+  if (!params.sessionId || !params.loginIdentifierId || !Number.isInteger(params.loginIdentifierEpoch)) return false;
+  const admin = createPhase3AdminClient();
+  if (!admin) return false;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (admin as SupabaseClient<any>).rpc("p8_record_session_entry_v2", {
+    p_session_id: params.sessionId,
+    p_auth_user_id: params.authUserId,
+    p_school_id: params.schoolId,
+    p_entry_mode: params.entryMode,
+    p_login_identifier_id: params.loginIdentifierId,
+    p_login_identifier_epoch: params.loginIdentifierEpoch,
+  });
+  return !error && Boolean(data);
+}
+
 export async function readSessionEntryMode(
   sessionId: string | null
 ): Promise<{ mode: AuthEntryMode | null; tablePresent: boolean }> {

@@ -143,7 +143,6 @@ export default function AdminLoginIdsPage() {
 
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  const [auditWarn, setAuditWarn] = useState("");
   const [onceToken, setOnceToken] = useState(""); // Ephemeral memory only — never stored/logged/URL-shared!
 
   const listAbortRef = useRef<AbortController | null>(null);
@@ -152,7 +151,6 @@ export default function AdminLoginIdsPage() {
 
   const resetPreview = () => {
     setPreviewSummary(null);
-    setAuditWarn("");
   };
 
   const loadList = useCallback(async (nextOffset = offset) => {
@@ -412,7 +410,6 @@ export default function AdminLoginIdsPage() {
     e.preventDefault();
     setErr("");
     setMsg("");
-    setAuditWarn("");
     setOnceToken("");
     setPreviewSummary(null);
 
@@ -484,7 +481,6 @@ export default function AdminLoginIdsPage() {
     setBusy(true);
     setErr("");
     setMsg("");
-    setAuditWarn("");
     setOnceToken("");
     try {
       const res = await fetch("/api/v1/admin/login-identifiers", {
@@ -505,14 +501,12 @@ export default function AdminLoginIdsPage() {
         message?: string;
         requestId?: string;
         auditRecorded?: boolean;
-        auditWarning?: string;
       } | null;
       if (!res.ok) {
         setPreviewSummary(null);
         setErr(`${json?.message || t("Assignment failed.", "आईडी आवंटन विफल रहा।")}${json?.requestId ? ` (Ref: ${json.requestId.slice(0, 8)})` : ""}`);
       } else {
         setMsg(t("School login ID assigned. No role permissions were changed.", "लॉगिन आईडी आवंटित हुई। कोई भूमिका अधिकार नहीं बदला गया।"));
-        if (json?.auditWarning) setAuditWarn(json.auditWarning);
         setPreviewSummary(null);
         setForm((prev) => ({ ...prev, sourceRecordId: "", identifier: "" }));
         await Promise.all([loadList(0), loadAudit()]);
@@ -526,7 +520,6 @@ export default function AdminLoginIdsPage() {
   const issueRecovery = async (identifierId: string) => {
     setErr("");
     setMsg("");
-    setAuditWarn("");
     setOnceToken("");
     setBusy(true);
     try {
@@ -539,13 +532,11 @@ export default function AdminLoginIdsPage() {
         recoveryToken?: string;
         message?: string;
         requestId?: string;
-        auditWarning?: string;
       } | null;
       if (!res.ok || !json?.recoveryToken) {
         setErr(`${json?.message || t("Could not issue recovery code.", "रिकवरी कोड जारी नहीं हो सका।")}${json?.requestId ? ` (Ref: ${json.requestId.slice(0, 8)})` : ""}`);
       } else {
         setOnceToken(json.recoveryToken);
-        if (json?.auditWarning) setAuditWarn(json.auditWarning);
         setMsg(t("One-time recovery code created (valid 24 hours). Hand it privately in person only.", "एक बार का रिकवरी कोड बन गया (24 घंटे मान्य)। केवल व्यक्तिगत रूप से सौंपें।"));
         await loadAudit();
       }
@@ -564,7 +555,6 @@ export default function AdminLoginIdsPage() {
     setBusy(true);
     setErr("");
     setMsg("");
-    setAuditWarn("");
     try {
       const res = await fetch("/api/v1/admin/login-identifiers", {
         method: "POST",
@@ -579,7 +569,6 @@ export default function AdminLoginIdsPage() {
         message?: string;
         requestId?: string;
         sessionsRevoked?: boolean;
-        auditWarning?: string;
       } | null;
       if (!res.ok) {
         setErr(`${json?.message || t("Status update failed.", "स्थिति अपडेट विफल रहा।")}${json?.requestId ? ` (Ref: ${json.requestId.slice(0, 8)})` : ""}`);
@@ -592,7 +581,6 @@ export default function AdminLoginIdsPage() {
               )
             : t(`Login ID ${pendingAction.item.identifier_raw} reactivated after eligibility re-check.`, `पात्रता पुनः जाँच के बाद ${pendingAction.item.identifier_raw} सक्रिय की गई।`)
         );
-        if (json?.auditWarning) setAuditWarn(json.auditWarning);
         setPendingAction(null);
         setActionReason("");
         await Promise.all([loadList(offset), loadAudit()]);
@@ -634,7 +622,6 @@ export default function AdminLoginIdsPage() {
 
       {err && <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700">{err}</div>}
       {msg && <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-700">{msg}</div>}
-      {auditWarn && <div role="alert" className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs font-semibold text-amber-900">{auditWarn}</div>}
       {onceToken && (
         <div role="alert" className="p-4 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

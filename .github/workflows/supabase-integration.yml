@@ -136,6 +136,30 @@ jobs:
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000028_phase8_mobile_contracts.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000029_phase8_homework_idempotency_and_d15.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20261231000030_phase8_school_id_login.sql > /dev/null
+          # Seed a pre-000031 unconsumed recovery token & confirm cutover revokes it safely!
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "
+            INSERT INTO auth.users (id, email) VALUES ('00000000-0000-4000-8000-000000000031', 'pre31@local.test');
+            INSERT INTO public.schools (id, slug, name, timezone) VALUES ('00000000-0000-4000-8000-000000000030', 'pre31-sch', 'Pre-31 School', 'Asia/Kolkata') ON CONFLICT DO NOTHING;
+            INSERT INTO public.profiles (id, auth_user_id, display_name, status) VALUES ('00000000-0000-4000-8000-000000000032', '00000000-0000-4000-8000-000000000031', 'Pre-31 User', 'active');
+            INSERT INTO public.login_identifiers (id, school_id, profile_id, category, identifier_raw, identifier_norm, source_kind, status)
+              VALUES ('00000000-0000-4000-8000-000000000033', '00000000-0000-4000-8000-000000000030', '00000000-0000-4000-8000-000000000032', 'student', '00PRE31', '00PRE31', 'manual_school_id', 'active');
+            INSERT INTO app_private.id_recovery_tokens (id, school_id, login_identifier_id, profile_id, token_hash, issued_by, expires_at)
+              VALUES ('00000000-0000-4000-8000-000000000034', '00000000-0000-4000-8000-000000000030', '00000000-0000-4000-8000-000000000033', '00000000-0000-4000-8000-000000000032', repeat('a', 64), '00000000-0000-4000-8000-000000000032', now() + interval '1 day');
+          " > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f supabase/migrations/20270102000031_phase8_login_id_atomic_audit_and_revocation.sql > /dev/null
+          psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "
+            DO \$\$ DECLARE v_rev text; v_id text; BEGIN
+              SELECT revoked_reason INTO v_rev FROM app_private.id_recovery_tokens WHERE id = '00000000-0000-4000-8000-000000000034';
+              IF v_rev IS DISTINCT FROM 'pre_000031_cutover_invalidation' THEN RAISE EXCEPTION 'PRE31_CUTOVER_FAIL: %', v_rev; END IF;
+              SELECT identifier_raw || ':' || status || ':' || recovery_epoch::text INTO v_id FROM public.login_identifiers WHERE id = '00000000-0000-4000-8000-000000000033';
+              IF v_id <> '00PRE31:active:1' THEN RAISE EXCEPTION 'PRE31_ACCOUNT_BROKEN: %', v_id; END IF;
+            END \$\$;
+            DELETE FROM app_private.id_recovery_tokens WHERE id = '00000000-0000-4000-8000-000000000034';
+            DELETE FROM public.login_identifiers WHERE id = '00000000-0000-4000-8000-000000000033';
+            DELETE FROM public.profiles WHERE id = '00000000-0000-4000-8000-000000000032';
+            DELETE FROM public.schools WHERE id = '00000000-0000-4000-8000-000000000030';
+            DELETE FROM auth.users WHERE id = '00000000-0000-4000-8000-000000000031';
+          " > /dev/null
           node tools/bootstrap/institution-bootstrap.mjs --emit-sql > /tmp/skp-upg-boot.sql
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -f /tmp/skp-upg-boot.sql > /dev/null
           psql "$UPG_URL" --no-password -v ON_ERROR_STOP=1 -c "UPDATE public.school_settings_public SET status = 'published', phone = '9999900000';"
@@ -234,7 +258,7 @@ jobs:
               END IF;
             END \$\$;
           "
-          echo "PASS T15: Restored effective grants verified (login_identifiers, app_private, 11 p8_* RPCs)"
+          echo "PASS T15: Restored effective grants verified (login_identifiers, app_private, 18 p8_* RPCs)"
           # Synthetic Storage byte checksum roundtrip
           echo "SKP synthetic storage object checksum test" > /tmp/synth-obj.txt
           EXPECTED_SHA=$(sha256sum /tmp/synth-obj.txt | awk '{print $1}')
@@ -527,6 +551,12 @@ jobs:
           REQUIRE_LIVE_SUPABASE=true \
           TEST_APP_ORIGIN=http://127.0.0.1:3000 \
           node tests/integration/phase8-4-school-id-auth-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
+
+      - name: Run Migration A (000031) atomic Login-ID audit, epoch revocation & concurrency E2E (A01-A08)
+        run: |
+          REQUIRE_LIVE_SUPABASE=true \
+          LOCAL_APP_URL=http://127.0.0.1:3000 \
+          node tests/integration/phase8-000031-login-id-atomic-e2e.mjs || (echo "--- NEXT E2E LOG ---" && cat /tmp/next-e2e.log && exit 1)
 
       - name: Run signed-in Playwright browser E2E (U1-U6 & M21)
         run: |

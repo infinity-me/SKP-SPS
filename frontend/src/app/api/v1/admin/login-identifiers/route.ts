@@ -15,7 +15,6 @@ import {
   MAX_ACTIVE_ID_SCAN_ROWS,
   MAX_PROFILE_SCAN_ROWS,
 } from "@/lib/auth/login-id-eligibility";
-import { writeAuditEventStrict } from "@/server/operations/db";
 
 export const dynamic = "force-dynamic";
 
@@ -638,78 +637,40 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "assign") {
-    // Re-read authoritative live eligibility at confirmation time (stale preview NEVER authorizes write!)
-    const ev = await evaluateLoginIdEligibility(adminDb, {
-      schoolId: guard.schoolId,
-      schoolToday,
-      profileId: d.profileId,
-      category: d.category,
-      identifier: d.identifier,
-      sourceKind: d.sourceKind,
-      sourceRecordId: d.sourceRecordId ?? null,
-      branchId: d.branchId ?? null,
+    // Re-evaluate live eligibility in a single atomic DB transaction alongside audit write!
+    const { data: res, error } = await adminDb.rpc("p8_assign_login_id_atomic", {
+      p_school_id: guard.schoolId,
+      p_actor_profile_id: actorId,
+      p_profile_id: d.profileId,
+      p_category: d.category,
+      p_identifier_raw: d.identifier,
+      p_source_kind: d.sourceKind,
+      p_source_record_id: d.sourceRecordId ?? null,
+      p_branch_id: d.branchId ?? null,
+      p_has_personal_email: d.hasPersonalEmail,
+      p_notes: d.notes ?? null,
+      p_request_id: guard.requestId,
     });
-    if (!ev.eligible) {
+    if (error) {
+      logAuditWriteFailure({ action: "auth.login_id_assigned", entityId: d.profileId, schoolId: guard.schoolId, requestId: guard.requestId, code: String(error.code || "RPC_ERR") });
       return privateJson(
-        errorEnvelope({ code: ev.primaryCode, message: ev.reasons[0] || "Account is not eligible for this login ID.", requestId: guard.requestId }),
-        ev.httpStatus,
+        errorEnvelope({ code: "ASSIGN_FAILED", message: "Could not save school ID and audit record. No change was committed.", requestId: guard.requestId }),
+        500,
         guard.requestId,
         guard.routeCtx
       );
     }
-
-    const { data: inserted, error } = await adminDb
-      .from("login_identifiers")
-      .insert({
-        school_id: guard.schoolId,
-        branch_id: ev.resolvedBranchId ?? null,
-        profile_id: d.profileId,
-        category: d.category,
-        identifier_raw: ev.identifierRaw!,
-        identifier_norm: ev.identifierNorm!,
-        source_kind: d.sourceKind,
-        source_record_id: d.sourceRecordId ?? null,
-        has_personal_email: d.hasPersonalEmail,
-        status: "active",
-        assigned_by: actorId,
-        notes: d.notes ?? null,
-      })
-      .select("id, profile_id, branch_id, category, identifier_raw, source_kind, source_record_id, has_personal_email, status, assigned_at")
-      .single();
-
-    if (error || !inserted) {
+    const r = (res ?? {}) as { ok?: boolean; code?: string; httpStatus?: number; message?: string; item?: unknown };
+    if (!r.ok || !r.item) {
       return privateJson(
-        errorEnvelope({
-          code: error?.code === "23505" ? "IDENTIFIER_CONFLICT" : "ASSIGN_FAILED",
-          message: error?.code === "23505" ? "That ID or account already has an active login mapping." : "Could not assign school ID.",
-          requestId: guard.requestId,
-        }),
-        error?.code === "23505" ? 409 : 400,
+        errorEnvelope({ code: r.code || "ASSIGN_FAILED", message: r.message || "Could not assign school ID.", requestId: guard.requestId }),
+        r.httpStatus || 400,
         guard.requestId,
         guard.routeCtx
       );
     }
-
-    const audit = await writeAuditEventStrict(adminDb, {
-      schoolId: guard.schoolId,
-      actorProfileId: actorId,
-      action: "auth.login_id_assigned",
-      entityType: "login_identifiers",
-      entityId: inserted.id,
-      details: { category: d.category, sourceKind: d.sourceKind, hasPersonalEmail: d.hasPersonalEmail, requestId: guard.requestId },
-    });
-    if (!audit.ok) {
-      logAuditWriteFailure({ action: "auth.login_id_assigned", entityId: inserted.id, schoolId: guard.schoolId, requestId: guard.requestId, code: audit.code });
-    }
-
     return privateJson(
-      {
-        success: true,
-        requestId: guard.requestId,
-        item: inserted,
-        auditRecorded: audit.ok,
-        ...(audit.ok ? {} : { auditWarning: `Saved, but audit persistence failed. Share Ref ${guard.requestId.slice(0, 8)} with the administrator.` }),
-      },
+      { success: true, requestId: guard.requestId, item: r.item, auditRecorded: true },
       201,
       guard.requestId,
       guard.routeCtx
@@ -717,71 +678,41 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "revoke") {
-    // Suspension MUST stay allowed even when a profile has already become ineligible!
-    const nowIso = new Date().toISOString();
-    const { data: existing, error: exErr } = await adminDb
-      .from("login_identifiers")
-      .select("id, profile_id, category, status")
-      .eq("school_id", guard.schoolId)
-      .eq("id", d.identifierId)
-      .maybeSingle();
-    if (exErr) {
-      return privateJson(errorEnvelope({ code: "QUERY_FAILED", message: "Could not load school login ID.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-    }
-    if (!existing) {
-      return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Active school ID not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-    }
-    if (existing.status !== "active") {
-      return privateJson(errorEnvelope({ code: "ALREADY_REVOKED", message: "This login ID is already suspended.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    }
-
-    const { data: upd, error } = await adminDb
-      .from("login_identifiers")
-      .update({ status: "revoked", revoked_by: actorId, revoked_at: nowIso, updated_at: nowIso })
-      .eq("school_id", guard.schoolId)
-      .eq("id", d.identifierId)
-      .eq("status", "active")
-      .select("id, profile_id, category, status, revoked_at")
-      .maybeSingle();
-    if (error) {
-      return privateJson(errorEnvelope({ code: "REVOKE_FAILED", message: "Could not suspend school login ID.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-    }
-    if (!upd) {
-      return privateJson(errorEnvelope({ code: "ALREADY_REVOKED", message: "This login ID was already suspended by another request.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    }
-
-    // Revoke active session_auth_entries so suspended sessions cannot revive automatically if reactivated later!
-    let sessionsRevoked = false;
-    const { data: prof } = await adminDb.from("profiles").select("auth_user_id").eq("id", upd.profile_id).maybeSingle();
-    if (prof?.auth_user_id) {
-      const { error: revErr } = await adminDb.rpc("p8_revoke_user_session_entries", { p_auth_user_id: prof.auth_user_id });
-      sessionsRevoked = !revErr;
-      if (revErr) {
-        logAuditWriteFailure({ action: "auth.login_id_session_revoke", entityId: upd.id, schoolId: guard.schoolId, requestId: guard.requestId, code: String(revErr.code || "RPC_ERR") });
-      }
-    }
-
-    const audit = await writeAuditEventStrict(adminDb, {
-      schoolId: guard.schoolId,
-      actorProfileId: actorId,
-      action: "auth.login_id_revoked",
-      entityType: "login_identifiers",
-      entityId: upd.id,
-      reason: d.reason,
-      details: { category: upd.category, sessionsRevoked, requestId: guard.requestId },
+    // Atomically suspends ID, increments recovery_epoch, invalidates all unused recovery codes,
+    // revokes matching school-ID session entries (preserving dual-role guardian_email), and audits!
+    const { data: res, error } = await adminDb.rpc("p8_revoke_login_id_atomic", {
+      p_school_id: guard.schoolId,
+      p_actor_profile_id: actorId,
+      p_identifier_id: d.identifierId,
+      p_reason: d.reason,
+      p_request_id: guard.requestId,
     });
-    if (!audit.ok) {
-      logAuditWriteFailure({ action: "auth.login_id_revoked", entityId: upd.id, schoolId: guard.schoolId, requestId: guard.requestId, code: audit.code });
+    if (error) {
+      logAuditWriteFailure({ action: "auth.login_id_revoked", entityId: d.identifierId, schoolId: guard.schoolId, requestId: guard.requestId, code: String(error.code || "RPC_ERR") });
+      return privateJson(
+        errorEnvelope({ code: "REVOKE_FAILED", message: "Could not suspend school login ID and record audit. No change was committed.", requestId: guard.requestId }),
+        500,
+        guard.requestId,
+        guard.routeCtx
+      );
     }
-
+    const r = (res ?? {}) as { ok?: boolean; code?: string; httpStatus?: number; message?: string; item?: unknown; sessionsRevoked?: number; recoveryTokensRevoked?: number };
+    if (!r.ok || !r.item) {
+      return privateJson(
+        errorEnvelope({ code: r.code || "REVOKE_FAILED", message: r.message || "Could not suspend school login ID.", requestId: guard.requestId }),
+        r.httpStatus || 400,
+        guard.requestId,
+        guard.routeCtx
+      );
+    }
     return privateJson(
       {
         success: true,
         requestId: guard.requestId,
-        item: upd,
-        sessionsRevoked,
-        auditRecorded: audit.ok,
-        ...(audit.ok ? {} : { auditWarning: `Suspended, but audit persistence failed. Share Ref ${guard.requestId.slice(0, 8)} with the administrator.` }),
+        item: r.item,
+        sessionsRevoked: r.sessionsRevoked ?? 0,
+        recoveryTokensRevoked: r.recoveryTokensRevoked ?? 0,
+        auditRecorded: true,
       },
       200,
       guard.requestId,
@@ -790,159 +721,69 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === "reactivate") {
-    const { data: existing, error: exErr } = await adminDb
-      .from("login_identifiers")
-      .select("id, profile_id, branch_id, category, identifier_raw, source_kind, source_record_id, status")
-      .eq("school_id", guard.schoolId)
-      .eq("id", d.identifierId)
-      .maybeSingle();
-    if (exErr) {
-      return privateJson(errorEnvelope({ code: "QUERY_FAILED", message: "Could not load school login ID.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-    }
-    if (!existing) {
-      return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Revoked school ID not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-    }
-    if (existing.status !== "revoked") {
-      return privateJson(errorEnvelope({ code: "ALREADY_ACTIVE", message: "This login ID is already active.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
-    }
-
-    // Revalidate FULL present eligibility before reactivation (blocks exited staff, new admin role, expired membership, replaced/inactive source!)
-    const ev = await evaluateLoginIdEligibility(adminDb, {
-      schoolId: guard.schoolId,
-      schoolToday,
-      profileId: existing.profile_id,
-      category: existing.category,
-      identifier: existing.identifier_raw,
-      sourceKind: existing.source_kind,
-      sourceRecordId: existing.source_record_id ?? null,
-      branchId: existing.branch_id ?? null,
-      excludeIdentifierId: existing.id,
+    // Revalidates full live eligibility atomically with reactivation & audit (recovery_epoch never resets!).
+    const { data: res, error } = await adminDb.rpc("p8_reactivate_login_id_atomic", {
+      p_school_id: guard.schoolId,
+      p_actor_profile_id: actorId,
+      p_identifier_id: d.identifierId,
+      p_reason: d.reason,
+      p_request_id: guard.requestId,
     });
-    if (!ev.eligible) {
-      return privateJson(
-        errorEnvelope({ code: ev.primaryCode, message: ev.reasons[0] || "Account is no longer eligible to reactivate this login ID.", requestId: guard.requestId }),
-        ev.httpStatus,
-        guard.requestId,
-        guard.routeCtx
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    const { data: upd, error } = await adminDb
-      .from("login_identifiers")
-      .update({ status: "active", revoked_by: null, revoked_at: null, updated_at: nowIso })
-      .eq("school_id", guard.schoolId)
-      .eq("id", d.identifierId)
-      .eq("status", "revoked")
-      .select("id, profile_id, category, identifier_raw, status")
-      .maybeSingle();
     if (error) {
+      logAuditWriteFailure({ action: "auth.login_id_reactivated", entityId: d.identifierId, schoolId: guard.schoolId, requestId: guard.requestId, code: String(error.code || "RPC_ERR") });
       return privateJson(
-        errorEnvelope({
-          code: error.code === "23505" ? "IDENTIFIER_CONFLICT" : "REACTIVATE_FAILED",
-          message:
-            error.code === "23505"
-              ? "Another active login ID already uses this identifier or account."
-              : "Could not reactivate school login ID.",
-          requestId: guard.requestId,
-        }),
-        error.code === "23505" ? 409 : 400,
+        errorEnvelope({ code: "REACTIVATE_FAILED", message: "Could not reactivate school login ID and record audit. No change was committed.", requestId: guard.requestId }),
+        500,
         guard.requestId,
         guard.routeCtx
       );
     }
-    if (!upd) {
-      return privateJson(errorEnvelope({ code: "ALREADY_ACTIVE", message: "This login ID was already reactivated by another request.", requestId: guard.requestId }), 409, guard.requestId, guard.routeCtx);
+    const r = (res ?? {}) as { ok?: boolean; code?: string; httpStatus?: number; message?: string; item?: unknown };
+    if (!r.ok || !r.item) {
+      return privateJson(
+        errorEnvelope({ code: r.code || "REACTIVATE_FAILED", message: r.message || "Could not reactivate school login ID.", requestId: guard.requestId }),
+        r.httpStatus || 400,
+        guard.requestId,
+        guard.routeCtx
+      );
     }
-
-    const audit = await writeAuditEventStrict(adminDb, {
-      schoolId: guard.schoolId,
-      actorProfileId: actorId,
-      action: "auth.login_id_reactivated",
-      entityType: "login_identifiers",
-      entityId: upd.id,
-      reason: d.reason,
-      details: { category: upd.category, requestId: guard.requestId },
-    });
-    if (!audit.ok) {
-      logAuditWriteFailure({ action: "auth.login_id_reactivated", entityId: upd.id, schoolId: guard.schoolId, requestId: guard.requestId, code: audit.code });
-    }
-
     return privateJson(
-      {
-        success: true,
-        requestId: guard.requestId,
-        item: upd,
-        auditRecorded: audit.ok,
-        ...(audit.ok ? {} : { auditWarning: `Reactivated, but audit persistence failed. Share Ref ${guard.requestId.slice(0, 8)} with the administrator.` }),
-      },
+      { success: true, requestId: guard.requestId, item: r.item, auditRecorded: true },
       200,
       guard.requestId,
       guard.routeCtx
     );
   }
 
-  // issue_recovery_token — revalidates FULL present eligibility before issuing a single-use code!
-  const { data: ident, error: identErr } = await adminDb
-    .from("login_identifiers")
-    .select("id, profile_id, branch_id, category, identifier_raw, source_kind, source_record_id, status")
-    .eq("school_id", guard.schoolId)
-    .eq("id", d.identifierId)
-    .eq("status", "active")
-    .maybeSingle();
-  if (identErr) {
-    return privateJson(errorEnvelope({ code: "QUERY_FAILED", message: "Could not look up school ID.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-  }
-  if (!ident) {
-    return privateJson(errorEnvelope({ code: "NOT_FOUND", message: "Active school ID not found.", requestId: guard.requestId }), 404, guard.requestId, guard.routeCtx);
-  }
-
-  const recEv = await evaluateLoginIdEligibility(adminDb, {
-    schoolId: guard.schoolId,
-    schoolToday,
-    profileId: ident.profile_id,
-    category: ident.category,
-    identifier: ident.identifier_raw,
-    sourceKind: ident.source_kind,
-    sourceRecordId: ident.source_record_id ?? null,
-    branchId: ident.branch_id ?? null,
-    excludeIdentifierId: ident.id,
+  // issue_recovery_token — atomic eligibility recheck + epoch-stamped hashed insert + audit!
+  const plainToken = generateOneTimeRecoveryToken();
+  const tokenHash = await sha256HexText(plainToken);
+  const expiresAt = new Date(Date.now() + d.expiresInHours * 3600_000).toISOString();
+  const { data: tokRes, error: tokErr } = await adminDb.rpc("p8_issue_recovery_token_atomic", {
+    p_school_id: guard.schoolId,
+    p_actor_profile_id: actorId,
+    p_identifier_id: d.identifierId,
+    p_token_hash: tokenHash,
+    p_expires_at: expiresAt,
+    p_request_id: guard.requestId,
   });
-  if (!recEv.eligible) {
+  if (tokErr) {
+    logAuditWriteFailure({ action: "auth.recovery_token_issued", entityId: d.identifierId, schoolId: guard.schoolId, requestId: guard.requestId, code: String(tokErr.code || "RPC_ERR") });
     return privateJson(
-      errorEnvelope({ code: recEv.primaryCode, message: recEv.reasons[0] || "Account is not eligible for recovery code issuance.", requestId: guard.requestId }),
-      recEv.httpStatus,
+      errorEnvelope({ code: "TOKEN_FAILED", message: "Could not issue recovery code and record audit. No code was saved.", requestId: guard.requestId }),
+      500,
       guard.requestId,
       guard.routeCtx
     );
   }
-
-  const plainToken = generateOneTimeRecoveryToken();
-  const tokenHash = await sha256HexText(plainToken);
-  const expiresAt = new Date(Date.now() + d.expiresInHours * 3600_000).toISOString();
-  const { error: tokErr } = await adminDb.rpc("p8_issue_id_recovery_token", {
-    p_school_id: guard.schoolId,
-    p_login_identifier_id: ident.id,
-    p_profile_id: ident.profile_id,
-    p_token_hash: tokenHash,
-    p_issued_by: actorId,
-    p_expires_at: expiresAt,
-  });
-  if (tokErr) {
-    return privateJson(errorEnvelope({ code: "TOKEN_FAILED", message: "Could not issue recovery code.", requestId: guard.requestId }), 500, guard.requestId, guard.routeCtx);
-  }
-
-  // Never store plaintext recovery code in audit details, logs, or URLs!
-  const audit = await writeAuditEventStrict(adminDb, {
-    schoolId: guard.schoolId,
-    actorProfileId: actorId,
-    action: "auth.recovery_token_issued",
-    entityType: "login_identifiers",
-    entityId: ident.id,
-    details: { category: ident.category, expiresAt, requestId: guard.requestId },
-  });
-  if (!audit.ok) {
-    logAuditWriteFailure({ action: "auth.recovery_token_issued", entityId: ident.id, schoolId: guard.schoolId, requestId: guard.requestId, code: audit.code });
+  const tr = (tokRes ?? {}) as { ok?: boolean; code?: string; httpStatus?: number; message?: string; expiresAt?: string };
+  if (!tr.ok) {
+    return privateJson(
+      errorEnvelope({ code: tr.code || "TOKEN_FAILED", message: tr.message || "Could not issue recovery code.", requestId: guard.requestId }),
+      tr.httpStatus || 400,
+      guard.requestId,
+      guard.routeCtx
+    );
   }
 
   return privateJson(
@@ -950,9 +791,8 @@ export async function POST(request: NextRequest) {
       success: true,
       requestId: guard.requestId,
       recoveryToken: plainToken,
-      expiresAt,
-      auditRecorded: audit.ok,
-      ...(audit.ok ? {} : { auditWarning: `Code created, but audit persistence failed. Share Ref ${guard.requestId.slice(0, 8)} with the administrator.` }),
+      expiresAt: tr.expiresAt || expiresAt,
+      auditRecorded: true,
       note: "Shown once only. Hand directly to the verified user in person; never post in chat or email.",
     },
     201,

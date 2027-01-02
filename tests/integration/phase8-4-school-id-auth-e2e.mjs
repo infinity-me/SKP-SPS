@@ -22,6 +22,7 @@
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { createClient } from "../../frontend/node_modules/@supabase/supabase-js/dist/index.mjs";
 
 const SB_URL = process.env.LOCAL_SUPABASE_URL || "http://127.0.0.1:54321";
@@ -497,16 +498,29 @@ const recJson = await recIssue.json();
 assert.equal(recIssue.status, 201, JSON.stringify(recJson));
 assert.ok(recJson.recoveryToken);
 
-// Expired recovery token rejected with 401!
+// Expired recovery token rejected with 401 (issued via atomic 000031 RPC, then backdated strictly in disposable DB)!
 const expPlain = crypto.randomBytes(24).toString("hex");
-assert.ifError((await admin.rpc("p8_issue_id_recovery_token", {
+const expHash = crypto.createHash("sha256").update(expPlain).digest("hex");
+const { data: expIss, error: expErr } = await admin.rpc("p8_issue_recovery_token_atomic", {
   p_school_id: schoolId,
-  p_login_identifier_id: stuIdRow.id,
-  p_profile_id: stuUser.profileId,
-  p_token_hash: crypto.createHash("sha256").update(expPlain).digest("hex"),
-  p_issued_by: adminUser.profileId,
-  p_expires_at: new Date(Date.now() - 60_000).toISOString(),
-})).error);
+  p_actor_profile_id: adminUser.profileId,
+  p_identifier_id: stuIdRow.id,
+  p_token_hash: expHash,
+  p_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+  p_request_id: `p84-exp-${crypto.randomBytes(4).toString("hex")}`,
+});
+assert.ifError(expErr);
+assert.equal(expIss?.ok, true, JSON.stringify(expIss));
+const localDbUrl = process.env.LOCAL_DB_URL || "";
+assert.ok(localDbUrl && /127\.0\.0\.1|localhost/.test(localDbUrl), "LOCAL_DB_URL loopback required to backdate expired recovery token");
+execFileSync("psql", [
+  localDbUrl,
+  "--no-password",
+  "-v",
+  "ON_ERROR_STOP=1",
+  "-c",
+  `UPDATE app_private.id_recovery_tokens SET expires_at = now() - interval '1 minute' WHERE id = '${expIss.tokenId}';`,
+]);
 const redeemExp = await fetch(`${APP_URL}/api/v1/auth/school-id-recover`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
