@@ -73,3 +73,16 @@
 3. **School Review (HR & Transport):** Automated Playwright review **`PASS` (`11/11`)** in [`53091804176`](https://github.com/infinity-me/SKP-SPS/actions/runs/53091804176) (`skp-hr-transport-review-packet`, 7-day private orientation artifact; real `create_route` `effective_from` bug fixed in `5aa1148`, not yet deployed to staging); human sign-off sheet [`phase8-hr-transport-acceptance.md`](phase8-hr-transport-acceptance.md) remains **blank/unsigned**.
 4. **Recovery (Supabase Free Plan):** Independent disposable PG17+Storage `CaptureBundle`/`VerifyArchive`/`IsolatedRestore` + identity relink **`PASS`** in [`53091804176`](https://github.com/infinity-me/SKP-SPS/actions/runs/53091804176) (`dest=15421/15422`, `owner=1 stranger=0 oldUid=0 inheritedSessions=0`, `hostedBackupRestored=false`). **Actual hosted `pbabwsihoffmlujgykdp` encrypted export + independent restore remains `NOT RUN`** (Option B pre-`000030` waiver **EXPIRED**).
 5. **Phase 9 Go/No-Go:** **`NOT READY`** — pending actual hosted backup/restore evidence (or backup-enabled plan), separately authorized `000031` hardening before real credentials, signed HR/Transport human acceptance, remaining physical/TalkBack acceptance, legacy key retirement (`free-plan-backup-and-recovery.md` §5), and owner public-website identity confirmations (`cutover.md`). **STOP before Phase 9.**
+
+## 5. Supervised Physical-Phone Checklist (`iQOO I2011` — Human-Only, Separate From Emulator)
+
+> Do **not** run against `.staging` or reinstall APKs unless separately authorized. Automated emulator passes never substitute for this checklist.
+
+| Check | Precondition | Action | Pass Criteria | Signed / Date |
+| --- | --- | --- | --- | :---: |
+| **`N25` Signed-in Cross-App** | Approved loopback stack (`127.0.0.1:3000`/`54321`) + `seed-isolated-n25.mjs` | Walk Staff (`aal2`) attendance + homework → Family guardian alert/₹650/Sibling B → Pupil A rev 1/2 → Staff private note hidden → release | Zero cross-child leaks, zero crashes, `.staging` untouched | `[ ]` |
+| **`N08b–f` Hardware Picker & Retry** | Signed-in `.isolated` Family Student | Pick real PDF/JPG via Android `ACTION_OPEN_DOCUMENT`, cancel once, replace/remove, drop network mid-upload, retry | Zero duplicate revisions, zero orphan Storage files, clean cancel | `[ ]` |
+| **`N10c` Multi-Page Hindi PDF** | Signed-in `.isolated` Family Student | Open 2-page Devanagari report card PDF, page 1→2→1, confirm external share disabled, close modal | Crisp Devanagari rendering, temporary PDF wiped on close | `[ ]` |
+| **`N23c` TalkBack Audio** | Enable TalkBack on `iQOO I2011` (login screens runnable now!) | Swipe focus order across Family Login, Staff Login, Report PDF modal, and Staff Work Tab ([`phase8-reviewer-instructions.md §5`](phase8-reviewer-instructions.md)) | Logical focus order, clear spoken labels, zero unlabeled buttons | `[ ]` |
+
+*Remaining native emulator UI gaps (currently API/DB-verified only; kept honest rather than adding flaky OEM picker tests):* `N08b–f` (DocumentsUI activity & mid-upload fault injection), `N17` (requires dedicated unfinalised Section C fixture for UI `409`), `N18` (requires `payroll_enabled=true` fixture), `N19` (requires principal/director management fixture), `N12c` (PTM UI contention), and `N14d` (certificate PDF UI).

@@ -95,3 +95,20 @@ Confirmed address: **Vill. Manihari, Deoria Road, Salempur, Dist. Deoria, Uttar 
 - [ ] **Physical Android `v0.1.11+` checks complete** (`ACTION_OPEN_DOCUMENT` picker/retry, multi-page Hindi PDF, TalkBack audio listening pass, signed production APKs).
 - [ ] **Manual finance & comms approvals** (`FINANCE_VAULT_KEY`, bank/UPI destination w/ maker-checker approvers, chart of accounts, SMTP/WhatsApp consent rules; `ENABLE_LIVE_FINANCE` and `ENABLE_EXTERNAL_DELIVERY` stay OFF until signed).
 - [ ] **Legacy credential retirement & rotation** (revoke/delete unused keys listed in [`free-plan-backup-and-recovery.md §5`](../operations/free-plan-backup-and-recovery.md)).
+
+## Future Staging Release Plan — Migrations `000031` & `000032` (NOT EXECUTED)
+
+> **Authorization required:** Separate explicit owner approval is mandatory before running ANY hosted SQL or Cloudflare deploy below. The earlier `2f8d92f` deploy approval and one-time pre-`000030` Option B waiver are **spent/expired**.
+
+| Order | Artifact / Target | Exact SHA-256 Digest / Ref | Notes |
+| :---: | :--- | :--- | :--- |
+| 1 | Owner private encrypted backup + independent PG17/Storage restore of `pbabwsihoffmlujgykdp` | Runbook: [`free-plan-backup-and-recovery.md §3.1`](../operations/free-plan-backup-and-recovery.md) | Mandatory prerequisite (or backup-enabled plan + separate Storage export) |
+| 2 | Migration A: `supabase/migrations/20270102000031_phase8_login_id_atomic_audit_and_revocation.sql` | `f3ee22fd093ef49f4ae815652b34f6537c7027982c20f3ea2b85caa53070ec98` | Invalidates pre-`000031` NULL-epoch unused recovery tokens; locks deprecated `p8_issue_id_recovery_token` & `p8_mark_id_recovery_token_used` (`DEPRECATED_USE_ATOMIC_RPC`) |
+| 3 | Migration B: `supabase/migrations/20270102000032_phase8_school_director_and_udise.sql` | `3ded1bfb75a90fec8e166ef57d386a9c44d9e0ad93652cc0de1e04fda9b7ba2e` | Additive nullable `director_name` + `udise_code`; preserves published values, `draft_payload`, and `version`; zero backfill |
+| 4 | Worker candidate: `skp-school-os-staging` (from final green commit on `phase8/family-staff-mobile`, recorded in [`status.md`](status.md)) | Current live baseline: **`3f60bd5f-b685-4450-940f-4ee3d4d193f8`** (`2f8d92f`) | Deploy immediately after `000031` + `000032` in the same maintenance window |
+
+- **Pre-checks:** Confirm `pbabwsihoffmlujgykdp` migration history (`42` entries at `20261231092958`), `208/208` public RLS ON, `students=0`, `storage_objects=0`, `auth_users=1`, `verified_mfa_factors=1`, `hr_enabled=true`, `transport_enabled=true`, `SUPABASE_SECRET_KEY` `secret_text` intact, `customDomains: []`, `ENABLE_LIVE_FINANCE` OFF, `ENABLE_EXTERNAL_DELIVERY=false`.
+- **Ambiguous timeout rule:** If either migration times out, **inspect actual Postgres schema, constraints, RPCs, and `supabase_migrations` before any retry** — never blindly rerun.
+- **Rollback-unsafe compatibility warning:** Once **`000031`** is applied, older Workers (**`3f60bd5f`**, **`8aec5d9e`**, **`7498ed98`**) are **UNSAFE for rollback** because `p8_issue_id_recovery_token` and `p8_mark_id_recovery_token_used` intentionally fail closed (`DEPRECATED_USE_ATOMIC_RPC`) and older login handlers omit `login_identifier_id`/`login_identifier_epoch` session binding.
+- **Containment & forward-repair:** On regression after `000031`, contain the affected route (keep `roles.assign`/recovery paused via office process), preserve DB state and audit rows, and ship a **forward-fix Worker** — never run destructive SQL rollback or downgrade to pre-`000031` Workers.
+- **Post-checks & halt conditions:** Verify `tools/backup/skp-effective-grants-check.sql` (`18` `public.p8_*` RPCs, `0` client grants, `app_private.p8_check_login_id_eligible` unexecutable), `208/208` RLS ON, `director_name`/`udise_code` nullable with zero unintended backfill, remote non-writing checks (`236+`), and owner private AAL2 `server-status 5/5` + Login IDs + `/admin/institution`. Halt immediately on any grant drift, unexpected non-null backfill, `5xx`, or failed MFA/logout `401`.

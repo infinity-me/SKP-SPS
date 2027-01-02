@@ -154,6 +154,19 @@ Checked read-only on 2026-12-31 across `frontend/`, `backend/`, `student-fee-app
 | `backend/.env` | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Secret (legacy SMTP) | Used only by legacy `backend/utils/mailer.js` | **`OWNER-LED RETIREMENT` (revoke App Password at P9)** |
 | `student-fee-app/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_APP_VERSION` | Public config (legacy) | Used only by legacy `student-fee-app/lib/api.ts` | **`UNUSED` after P9 retirement** |
 
+### 5.1 Obsolete Credential Retirement Order (Variable Names & Services Only — Zero Values)
+
+| Order | Variable Name(s) | Service / Source | Code Status | Retirement Action & Validation |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Retired external AI (`backend/test-api-matrix.js`, `test-fetch.js`, gitignored `.env`) | Dormant / zero active runtime | Revoke keys in provider consoles first; remove from local `.env`; verify `ci.yml` AI blocklist stays green. |
+| 2 | `NEXTAUTH_SECRET`, `NEXTAUTH_URL` | Removed `next-auth` (gitignored `.env.local`, blocklist only) | Zero runtime references | Delete from local `.env.local`; rotate immediately if reused elsewhere. |
+| 3 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Legacy Google OAuth (`backend/server.js`, gitignored `.env*`) | Active only in legacy Express | Disable/revoke OAuth client in Google Cloud **only after** Phase 9 retires legacy Express. Do **not** touch Google Workspace email! |
+| 4 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Legacy Express SMTP (`backend/utils/mailer.js`) | Active only in legacy Express | Revoke App Password **after** approved school-domain SMTP replaces it at Phase 9. |
+| 5 | `JWT_SECRET`, `DATABASE_URL`, `DIRECT_URL` | Legacy Express + Prisma (`backend/prisma/schema.prisma`) | Active only in legacy Express | Retire & rotate after Render/Express shutdown at Phase 9; confirm zero runtime traffic. |
+| 6 | `NEXT_PUBLIC_API_URL` | Legacy `student-fee-app/lib/api.ts` | Active only in legacy app | Delete with `student-fee-app/` after Phase 9 sign-off. |
+
+*Note:* Zero `RAZORPAY_*` references exist in tracked code. Active/optional v2 server slots (do **NOT** retire): `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (fallback slot in `server-db.ts:28` & CI scripts), `FINANCE_VAULT_KEY`, `SMTP_*`, `WHATSAPP_*`.
+
 ## 6. Post-`000030` `unindexed_foreign_keys` (`INFO` Advisor Notes — No Hosted SQL Applied)
 
 | Table / Column | Recommendation |
